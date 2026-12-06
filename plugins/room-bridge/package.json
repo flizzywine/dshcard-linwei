@@ -1,0 +1,17 @@
+{
+  "name": "room-bridge",
+  "version": "7.4.0",
+  "private": true,
+  "type": "module",
+  "description": "一间屋子 · 林微 — 真实 28 天生理周期可视化系统 + 精细时间 + 两级地图 + 手机场景",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["dsh-tavern-plugin"]
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "format": "dshcard",
+  "formatVersion": 1,
+  "card": {
+    "version": "7.4.0",
+    "title": "林微 · 一间屋子",
+    "author": "DSH Multi-Agent Demo"
+  },
+  "requires": {
+    "tavernApi": 2
+  },
+  "plugins": [
+    {
+      "name": "room-bridge",
+      "path": "plugins/room-bridge/",
+      "purpose": "标准 6 基础工具（self/item/social + speak/feel/recall）+ 程序子系统隔离底板"
+    }
+  ]
+}
