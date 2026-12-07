@@ -24,12 +24,12 @@ const SCENES = {
   park: { id: 'park', area: 'out', pos: [4, 3], label: '晚风游乐场', icon: '🎡', unlockStage: 2, desc: '灯光渐亮的摩天轮与微风长椅（暧昧阶段解锁）。' },
 }
 
-// 地图两点移动耗时（分钟）：同室内互走 0 分钟，跨室外按坐标距离算真实通勤耗时
+// 地图两点移动耗时（分钟）：同室内互走 1 分钟，跨室外按坐标距离算真实通勤耗时
 function getTravelMinutes(fromId, toId) {
   if (!fromId || !toId || fromId === toId) return 0
   const a = SCENES[fromId], b = SCENES[toId]
   if (!a || !b) return 10
-  if (a.area === 'home' && b.area === 'home') return 0
+  if (a.area === 'home' && b.area === 'home') return 1
   const [ax, ay] = a.pos || [0, 0]
   const [bx, by] = b.pos || [0, 0]
   const dist = Math.hypot(ax - bx, ay - by)
@@ -992,6 +992,7 @@ function dispatchAction(prevState, action, target, detail = '', actor = 'player'
     if (row) row.qty += 1
     else next.inventory.push({ id: tgt, qty: 1 })
     executed.push(`购入「${def.name}」（现金 -${def.price}）`)
+    advanceClock(next, 1, executed)
     return { state: next, executed, rejected, mode: 'rule' }
   }
 
@@ -1002,6 +1003,7 @@ function dispatchAction(prevState, action, target, detail = '', actor = 'player'
     next.outfit = { ...(next.outfit || { outer: 'cardigan', top: 'tee', acc: 'socks' }), [slot]: itemId }
     next.currentAction = itemId === 'none' ? '她把外套脱下叠好搭在沙发扶手上' : `林微换上了「${def.name}」`
     executed.push(itemId === 'none' ? '脱下外套' : `林微换上「${def.name}」`)
+    advanceClock(next, 1, executed)
     return { state: next, executed, rejected, mode: 'rule' }
   }
 
@@ -2075,7 +2077,7 @@ export function apply(ctx) {
       } finally { if (fallbackSlot === slot) fallbackSlot = null }
 
       const finalState = slot.state
-      if (getAbsMinutes(finalState) === getAbsMinutes(state)) advanceClock(finalState, 5, slot.executed)
+      if (getAbsMinutes(finalState) === getAbsMinutes(state)) advanceClock(finalState, 1, slot.executed)
       evaluateStoryProgress(finalState, slot.executed)
       const prose = String(resText || '').trim()
       finalState.choices = []
