@@ -225,16 +225,20 @@ const getTimeSlotLabel = (minutes) => { const m = ((Math.round(Number(minutes) |
 const formatClock = (minutes) => { const m = ((Math.round(Number(minutes) || 0) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')} ${getTimeSlotLabel(m)}` }
 const getPhase = (state) => PHASES[clamp(state.stageIndex ?? 0, 0, PHASES.length - 1)]
 const getAffectionCap = (state) => getPhase(state).affectionCap ?? 100
-function addAffection(state, delta) {
+function clampAffection(state, delta) {
   const cap = getAffectionCap(state)
   const before = state.affection ?? 0
   const nextVal = delta >= 0
     ? Math.min(cap, Math.max(before, clamp(before + delta, 0, 100)))
     : clamp(before + delta, 0, 100)
-  state.affection = nextVal
   const actual = nextVal - before
   const capped = delta > 0 && nextVal >= cap && (before + delta) > cap
-  return { actual, capped, cap }
+  return { nextVal, actual, capped, cap }
+}
+function addAffection(state, delta) {
+  const r = clampAffection(state, delta)
+  state.affection = r.nextVal
+  return { actual: r.actual, capped: r.capped, cap: r.cap }
 }
 const fmtAffTag = (r) => {
   if (r.actual < 0) return `好感 ${r.actual}`
@@ -738,10 +742,11 @@ function createInitialState() {
     completedTasks: {},
     interactionLog: {},
     inventory: [{ id: 'tea', qty: 2 }],
-    phoneMessages: [{ id: 'm-0', from: '林微', to: '你', time: '14:52', text: '我刚把行李收拾得差不多了，以后合租请多关照。' }],
+    moveTrail: [],
+    phoneMessages: [{ id: 'm-0', from: '林微', to: '你', time: '11:52', abs: 1 * 1440 + 712, text: '我刚把行李收拾得差不多了，以后合租请多关照。' }],
     unreadPhoneMessages: [],
     phoneMoments: [
-      { id: 'mom-0', author: '林微', tag: '室友', unlockStage: 0, time: '今天 14:10', text: '搬进新公寓啦，客厅午后的阳光刚好洒在沙发上，希望新室友好相处～', liked: false, likes: ['苏晴'], comments: [{ from: '苏晴', text: '新画室采光好棒！改天去蹭茶喝' }] },
+      { id: 'mom-0', author: '林微', tag: '室友', unlockStage: 0, time: '今天 11:45', text: '搬进新公寓啦，客厅午后的阳光刚好洒在沙发上，希望新室友好相处～', liked: false, likes: ['苏晴'], comments: [{ from: '苏晴', text: '新画室采光好棒！改天去蹭茶喝' }] },
       { id: 'mom-f1', author: '阿泽', tag: '死党/同事', unlockStage: 0, time: '今天 11:30', text: '需求又改第三版了……下班谁陪我去吃烧烤，在线等一个救命恩人。', liked: false, likes: [], comments: [] },
       { id: 'mom-f2', author: '老陈', tag: '街角咖啡馆', unlockStage: 0, time: '今天 09:45', text: '新烘了一批耶加雪菲手冲豆，柑橘尾调很干净，午后靠窗位留着呢。', liked: false, likes: ['林微'], comments: [] },
       { id: 'mom-1', author: '林微', tag: '室友', unlockStage: 1, time: '昨天 19:20', text: '原来有人一起在客厅喝热茶聊天，赶稿也没那么孤单了。', liked: false, likes: ['苏晴'], comments: [] },
@@ -769,6 +774,7 @@ function advanceClock(next, mins, executed) {
   if (total >= 1440) {
     next.day += 1
     next.timeMinutes = total % 1440
+    next.moveTrail = []
     crossedDay = true
     for (const s of SUBSYSTEMS) s.onDayChange?.(next, executed)
   } else {
@@ -833,6 +839,13 @@ const SOCIAL_INTERACTIONS = {
     repeatNote: '刚抱过不久，她轻拍了拍你的背（短时间内重复不再加好感）',
     annoyNote: '你一直黏着抱个不停，林微有点吃不消地推开了你（好感 -2）',
   },
+}
+
+function getRemainingDailyActivityGain(state, key, gain, dailyCap = 1) {
+  const log = state.interactionLog || {}
+  const prev = log[key]
+  const count = prev && prev.day === state.day ? (prev.dailyEffective || 0) : 0
+  return count >= dailyCap ? 0 : gain
 }
 
 function consumeDailyActivityGain(next, key, gain, dailyCap = 1) {
@@ -1426,12 +1439,14 @@ async function deliverHeldPhoneMessages({ gameId, state, signal, agent, tavern, 
     trailingNarr = [trailingNarr, String(resText).trim().slice(0, 260)].filter(Boolean).join('\n')
   }
   const replyHM = formatClock(state.timeMinutes).slice(0, 5)
+  const replyAbs = getAbsMinutes(state)
   if (slot.phoneReplies.length) {
     const msgs = slot.phoneReplies.map((r, i) => ({
       id: `m-r-${Date.now() % 10000}-${i}`,
       from: '林微',
       to: '你',
       time: replyHM,
+      abs: replyAbs,
       text: r.text,
       ...(r.emoji ? { emoji: r.emoji } : {}),
     }))
@@ -1535,7 +1550,8 @@ export function apply(ctx) {
             return { ok: true, sent: slot.phoneReplies.length }
           }
           const replyHM = formatClock(slot.state.timeMinutes).slice(0, 5)
-          slot.state.phoneMessages = [...(slot.state.phoneMessages || []), { id: `m-r-${Date.now() % 10000}`, from: '林微', to: '你', time: replyHM, text: content, ...(emoji ? { emoji } : {}) }].slice(-20)
+          const replyAbs = getAbsMinutes(slot.state)
+          slot.state.phoneMessages = [...(slot.state.phoneMessages || []), { id: `m-r-${Date.now() % 10000}`, from: '林微', to: '你', time: replyHM, abs: replyAbs, text: content, ...(emoji ? { emoji } : {}) }].slice(-20)
           return { ok: true, sent: 1 }
         },
       },
@@ -1735,7 +1751,8 @@ export function apply(ctx) {
         if (!content) return toCleanJson({ state: working, events: [{ type: 'phone-noop' }] })
         const executed = []
         const nowHM = formatClock(working.timeMinutes).slice(0, 5)
-        working.phoneMessages = [...(working.phoneMessages || []), { id: `m-${Date.now() % 10000}`, from: '你', to: '林微', time: nowHM, text: content }].slice(-20)
+        const nowAbs = getAbsMinutes(working)
+        working.phoneMessages = [...(working.phoneMessages || []), { id: `m-${Date.now() % 10000}`, from: '你', to: '林微', time: nowHM, abs: nowAbs, text: content }].slice(-20)
         const aff = addAffection(working, 2)
         advanceClock(working, 3, executed)
         addMemory(working, `用微信给林微发消息：「${content.slice(0, 40)}」`, ['手机', '微信'])
@@ -1807,12 +1824,14 @@ export function apply(ctx) {
           trailingNarr = [trailingNarr, String(resText).trim().slice(0, 260)].filter(Boolean).join('\n')
         }
         const replyHM = formatClock(finalState.timeMinutes).slice(0, 5)
+        const replyAbs = getAbsMinutes(finalState)
         if (slot.phoneReplies.length) {
           const msgs = slot.phoneReplies.map((r, i) => ({
             id: `m-r-${Date.now() % 10000}-${i}`,
             from: '林微',
             to: '你',
             time: replyHM,
+            abs: replyAbs,
             text: r.text,
             ...(r.emoji ? { emoji: r.emoji } : {}),
           }))
@@ -1964,10 +1983,22 @@ export function apply(ctx) {
           if (perceivableByLinwei && res.executed.length) {
             after.pendingForAgent = [...(state.pendingForAgent || []), ...res.executed].slice(-5)
           }
-          after.history = [
-            ...(state.history || []).slice(-39),
-            { id: `step-${nextStep}`, step: nextStep, kind: 'ui-action', playerText: payload.label || payload.action || payload.sceneTool, narration: '', speeches: [], executed: res.executed, rejected: res.rejected, usedAi: delivered },
-          ]
+          // 单纯移动不占用 40 条剧情 history，改为记入当日 moveTrail（除非触发里程碑或补发未读微信）
+          const isPureMove = payload.action === 'move' && res.rejected.length === 0
+          if (isPureMove) {
+            const destLabel = SCENES[payload.target]?.label || payload.target
+            const prevTrail = Array.isArray(after.moveTrail) ? after.moveTrail : []
+            if (prevTrail[prevTrail.length - 1] !== destLabel) {
+              after.moveTrail = [...prevTrail, destLabel].slice(-20)
+            }
+          }
+          const hasMilestone = res.executed.some((l) => l.includes('关系跃迁') || l.includes('自动达成任务'))
+          if (!isPureMove || delivered || hasMilestone) {
+            after.history = [
+              ...(state.history || []).slice(-39),
+              { id: `step-${nextStep}`, step: nextStep, kind: 'ui-action', playerText: payload.label || payload.action || payload.sceneTool, narration: '', speeches: [], executed: res.executed, rejected: res.rejected, usedAi: delivered },
+            ]
+          }
           return toCleanJson({ state: after, events: [{ type: 'step-completed', step: nextStep, usedAi: delivered }] })
         }
 
@@ -2071,6 +2102,51 @@ export function apply(ctx) {
       const nextAppointment = nextApptRaw
         ? { id: nextApptRaw.id, time: fmtHM(nextApptRaw.timeMinutes), sceneId: nextApptRaw.sceneId, sceneLabel: SCENES[nextApptRaw.sceneId]?.label || nextApptRaw.sceneId, title: nextApptRaw.title, waitMins: nextApptRaw.abs - nowAbs }
         : null
+      const previewSceneTool = (key, baseGain, dailyCap = 0) => {
+        if (dailyCap > 0 && getRemainingDailyActivityGain(state, key, baseGain, dailyCap) === 0) {
+          return { actual: 0, capped: false, cap: phase.affectionCap ?? 100, dailyUsed: true }
+        }
+        const r = clampAffection(state, baseGain)
+        return { actual: r.actual, capped: r.capped, cap: r.cap, dailyUsed: false }
+      }
+      const previewGate = (action, target) => {
+        const reason = checkBeforeAction(action, target, state)
+        if (!reason) return { blocked: false, reason: '', need: '' }
+        if (action === 'pat' || action === 'hold_hand' || action === 'hug') {
+          const req = action === 'pat' ? { phase: 0, aff: 10 } : action === 'hold_hand' ? { phase: 2, aff: 55 } : { phase: 3, aff: 80 }
+          const parts = []
+          if (state.stageIndex < req.phase) parts.push(PHASES[req.phase].title)
+          if ((state.affection ?? 0) < req.aff) parts.push(`好感 ${req.aff}（当前 ${state.affection ?? 0}）`)
+          return { blocked: true, reason, need: parts.length ? `需：${parts.join(' · ')}` : reason }
+        }
+        if (action === 'invite' && SCENES[target]) {
+          const req = Math.max(1, SCENES[target].unlockStage)
+          if (state.stageIndex < req) return { blocked: true, reason, need: `需：${PHASES[req].title}` }
+          return { blocked: true, reason, need: '生理期婉拒外出' }
+        }
+        if (action === 'wear' && target === 'outer:none') {
+          return { blocked: true, reason, need: '生理期怕冷' }
+        }
+        return { blocked: true, reason, need: reason }
+      }
+      const affordances = {
+        sceneTools: {
+          sketch_together: previewSceneTool('sketch_together', 6, 1),
+          brew_tea: previewSceneTool('brew_tea', 5, 1),
+          order_coffee: previewSceneTool('order_coffee', 8, 0),
+          ride_wheel: previewSceneTool('ride_wheel', 12, 0),
+          hotel_checkin: previewSceneTool('hotel_checkin', 18, 0),
+        },
+        gates: {
+          pat: previewGate('pat', ''),
+          hold_hand: previewGate('hold_hand', ''),
+          hug: previewGate('hug', ''),
+          'invite:cafe': previewGate('invite', 'cafe'),
+          'invite:park': previewGate('invite', 'park'),
+          'invite:love_hotel': previewGate('invite', 'love_hotel'),
+          'wear:outer:none': previewGate('wear', 'outer:none'),
+        },
+      }
       return toCleanJson({
         state,
         clock: formatClock(state.timeMinutes ?? 720),
@@ -2078,6 +2154,7 @@ export function apply(ctx) {
         travelMins,
         dailySchedule,
         nextAppointment,
+        affordances,
         linweiScene: SCENES[sch.sceneId] || SCENES.living,
         linweiSchedule: sch,
         together: isTogether(state),
