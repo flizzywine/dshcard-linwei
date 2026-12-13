@@ -9,6 +9,8 @@ export const PHONE_STATE_CHANNEL = 'phone'
 export const PHONE_MAX_MESSAGES = 80
 export const PHONE_MAX_MOMENTS = 40
 export const PHONE_MAX_COMMENTS_PER_MOMENT = 30
+export const PROACTIVE_COOLDOWN_TURNS = 3
+export const INITIAL_PROACTIVE_TURN = -99
 const WALK_JUMPS = 8
 const WALK_STEP = 16
 
@@ -49,6 +51,7 @@ export function createInitialPhoneState() {
       },
     ],
     unreadFromLinwei: 0,
+    lastProactiveTurn: INITIAL_PROACTIVE_TURN,
   }
 }
 
@@ -82,6 +85,8 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
   const rawPresence = String(root?.日程?.林微在场状态 || '').trim()
   const presence = rawPresence || resolvePresenceStatus(clock, heroLocation, linweiLocation)
   const unavailableReason = UNAVAILABLE_PRESENCES.has(presence) ? presence : ''
+  const isApart = root?.时空?.是否同处一室 === false || presence === '各自独处'
+  const isLifeNode = Boolean(root?.系统门控?.应当注入日程 === true || root?.系统门控?.应当注入时空 === true)
 
   return {
     day,
@@ -93,6 +98,8 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
     presence,
     online: !unavailableReason,
     unavailableReason,
+    isApart,
+    isLifeNode,
   }
 }
 
@@ -157,7 +164,11 @@ export function sanitizePhoneState(raw) {
     })
 
   const unreadFromLinwei = Math.max(0, Math.floor(Number(raw.unreadFromLinwei) || 0))
-  return { version: 1, messages, moments, unreadFromLinwei }
+  const rawProactive = Number(raw.lastProactiveTurn)
+  const lastProactiveTurn = Number.isFinite(rawProactive)
+    ? Math.floor(rawProactive)
+    : INITIAL_PROACTIVE_TURN
+  return { version: 1, messages, moments, unreadFromLinwei, lastProactiveTurn }
 }
 
 /**
@@ -166,7 +177,12 @@ export function sanitizePhoneState(raw) {
  * - 若林微处于洗浴中/已入睡且未显式 force，则温和拦截，避免脏数据；
  * - 正常发送时自动附带当前游戏内时间，并把此前未读的陈言微信全部标为已读。
  */
-export function applyLinweiWechatTool(currentState, args = {}, ctxInfo = extractLinweiPhoneContext(null)) {
+export function applyLinweiWechatTool(
+  currentState,
+  args = {},
+  ctxInfo = extractLinweiPhoneContext(null),
+  options = {},
+) {
   const text = cleanText(args?.text, 800)
   const emoji = cleanText(args?.emoji, 16)
   if (!text) {
@@ -207,6 +223,9 @@ export function applyLinweiWechatTool(currentState, args = {}, ctxInfo = extract
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
   next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
+  if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
+    next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
+  }
 
   return {
     ok: true,
@@ -222,7 +241,12 @@ export function applyLinweiWechatTool(currentState, args = {}, ctxInfo = extract
  * - 若林微处于洗浴中/已入睡且未显式 force，则温和拦截，避免脏数据；
  * - 支持发新朋友圈、给指定朋友圈点赞（幂等）、或评论指定朋友圈，并同步标为林微已查看。
  */
-export function applyLinweiMomentTool(currentState, args = {}, ctxInfo = extractLinweiPhoneContext(null)) {
+export function applyLinweiMomentTool(
+  currentState,
+  args = {},
+  ctxInfo = extractLinweiPhoneContext(null),
+  options = {},
+) {
   const action = cleanText(args?.action, 16)
   if (!['post', 'like', 'comment'].includes(action)) {
     return { ok: false, error: 'action 只能是 post、like 或 comment。', state: sanitizePhoneState(currentState) }
@@ -259,6 +283,10 @@ export function applyLinweiMomentTool(currentState, args = {}, ctxInfo = extract
       createdAt: new Date().toISOString(),
     }
     next.moments = [moment, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
+    if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
+      next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
+      next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
+    }
     return { ok: true, action: 'post', state: next, moment }
   }
 
@@ -273,6 +301,10 @@ export function applyLinweiMomentTool(currentState, args = {}, ctxInfo = extract
       target.likes = [...target.likes, '林微']
     }
     target.seenByLinwei = true
+    if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
+      next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
+      next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
+    }
     return { ok: true, action: 'like', state: next, moment: target }
   }
 
@@ -287,6 +319,10 @@ export function applyLinweiMomentTool(currentState, args = {}, ctxInfo = extract
   }
   target.comments = [...target.comments, comment].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
   target.seenByLinwei = true
+  if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
+    next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
+    next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
+  }
   return { ok: true, action: 'comment', state: next, moment: target, comment }
 }
 
@@ -457,11 +493,17 @@ export function applyPlayerMomentAction(
 
 /**
  * [动态上下文提醒（0 Token 静默门控）]
- * 1. 若本轮输入以 `[手机微信]` 或 `[手机朋友圈]` 开头，动态注入「手机聊天/互动模式」精简正文指令（不污染固定前缀缓存）；
+ * 1. 若本轮输入以 `[手机微信]` 或 `[手机朋友圈]` 开头，动态注入「手机互动模式 · 二选一分支指令」；
  * 2. 当林微清醒（非洗浴/非入睡），且手机里有陈言的未读微信或未查看的朋友圈新动态/评论时，追加未读提醒；
- * 3. 普通非手机轮次且无未读时返回空串（0 Token 静默），不影响正常剧情长文写作。
+ * 3. 普通剧情轮次无未读时，若林微清醒、距上次主动互动满 3 轮冷却、且处于「各自独处」或「新时段/日程生活节点」，
+ *    轻柔注入「自主互动」提示；其余情况返回空串（0 Token 静默）。
  */
-export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhoneContext(null), input = '') {
+export function buildPhoneTurnReminder(
+  currentState,
+  ctxInfo = extractLinweiPhoneContext(null),
+  input = '',
+  currentTurn = 0,
+) {
   const trimmedInput = String(input || '').trim()
   const isWechatTurn = trimmedInput.startsWith('[手机微信]')
   const isMomentTurn = trimmedInput.startsWith('[手机朋友圈]')
@@ -523,6 +565,15 @@ export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhon
         lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post）互动。')
       }
       blocks.push(lines.join('\n'))
+    } else if (!isWechatTurn && !isMomentTurn) {
+      const turnNum = Math.max(1, Math.floor(Number(currentTurn) || 1))
+      const cooldownOk = turnNum - state.lastProactiveTurn >= PROACTIVE_COOLDOWN_TURNS
+      const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
+      if (cooldownOk && sceneTrigger) {
+        blocks.push(
+          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈；若当下没什么想发，完全不必勉强，照常写正文即可。',
+        )
+      }
     }
   }
 
@@ -539,6 +590,7 @@ export function registerLinweiPhoneModule(ctx) {
   const cache = new Map() // gameId -> { turn, state }
   const pendingByGame = new Map() // gameId -> { baseTurn, targetTurn, state, at }
   const gauges = new Map() // gameId -> { phoneTurn, mirror, pending }
+  const turnInputMeta = new Map() // gameId -> { turn, isPhoneTurn }
   const flushQueue = new Map()
 
   async function readGauge(gameId) {
@@ -814,7 +866,14 @@ export function registerLinweiPhoneModule(ctx) {
         if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
         const { state, head } = await loadPhoneState(gameId)
         const context = await readCurrentContext(gameId, head.turn)
-        const res = applyLinweiWechatTool(state, args, context)
+        const meta = turnInputMeta.get(gameId)
+        const activeTurn = meta?.turn || (head.settled ? head.turn + 1 : Math.max(1, head.turn))
+        const hasUnread = state.messages.some(m => m.sender === 'chenyan' && m.status === 'unread')
+        const markProactive = !meta?.isPhoneTurn && !hasUnread
+        const res = applyLinweiWechatTool(state, args, context, {
+          markProactive,
+          proactiveTurn: activeTurn,
+        })
         if (!res.ok) {
           return JSON.stringify({
             ok: false,
@@ -865,7 +924,13 @@ export function registerLinweiPhoneModule(ctx) {
         if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
         const { state, head } = await loadPhoneState(gameId)
         const context = await readCurrentContext(gameId, head.turn)
-        const res = applyLinweiMomentTool(state, args, context)
+        const meta = turnInputMeta.get(gameId)
+        const activeTurn = meta?.turn || (head.settled ? head.turn + 1 : Math.max(1, head.turn))
+        const markProactive = !meta?.isPhoneTurn
+        const res = applyLinweiMomentTool(state, args, context, {
+          markProactive,
+          proactiveTurn: activeTurn,
+        })
         if (!res.ok) {
           return JSON.stringify({
             ok: false,
@@ -884,16 +949,20 @@ export function registerLinweiPhoneModule(ctx) {
     })
   }
 
-  // 2. 动态上下文提醒（手机聊天/朋友圈模式精简指令 + 清醒且有未读时注入；其余 0 Token 静默）
+  // 2. 动态上下文提醒（手机互动模式二选一 + 未读提醒 + 3 轮冷却主动互动提示；其余 0 Token 静默）
   if (typeof tavern.turnSection === 'function') {
     tavern.turnSection({
       name: 'linwei-phone-inbox',
       position: 'after',
       async text({ gameId, turn, input }) {
         if (!gameId) return ''
+        const trimmed = String(input || '').trim()
+        const isPhoneTurn = trimmed.startsWith('[手机微信]') || trimmed.startsWith('[手机朋友圈]')
         const { state, head } = await loadPhoneState(gameId, Number(turn) || null)
+        const activeTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : Math.max(1, head.turn)
+        turnInputMeta.set(gameId, { turn: activeTurn, isPhoneTurn })
         const context = await readCurrentContext(gameId, Number(turn) || head.turn)
-        return buildPhoneTurnReminder(state, context, input)
+        return buildPhoneTurnReminder(state, context, input, activeTurn)
       },
     })
   }

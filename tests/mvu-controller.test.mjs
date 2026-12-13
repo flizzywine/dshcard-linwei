@@ -1933,6 +1933,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
     stat_data: makeBaseline({
       时空: { 累计天数: 2, 当前时间: '07:30', 主角位置: '开放厨房', 林微位置: '开放厨房' },
       日程: { 林微在场状态: '同处一室' },
+      系统门控: { 应当注入时空: false, 应当注入日程: false },
     }),
   })
   const reminder = buildPhoneTurnReminder(postWhileBath.state, awakeCtx)
@@ -2381,4 +2382,93 @@ test('随身手机持久化回归：前台生成中调 phone_wechat → 生成�
   const afterRewind = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
   assert.equal(afterRewind.phone.messages.length, 1, '回退到第 3 轮应还原第 3 轮快照')
   assert.equal(afterRewind.phone.messages[0].status, 'unread')
+})
+
+test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0 Token 静默、洗浴/入睡拦截与主动调用更新 lastProactiveTurn 与红点', () => {
+  const init = createInitialPhoneState()
+  assert.equal(init.lastProactiveTurn, -99)
+
+  const quietTogetherCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '12:10', 主角位置: '客厅画架', 林微位置: '客厅画架', 是否同处一室: true },
+      日程: { 林微在场状态: '同处一室' },
+      系统门控: { 应当注入时空: false, 应当注入日程: false },
+    }),
+  })
+  const apartCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '15:00', 主角位置: '公司', 林微位置: '街角咖啡馆', 是否同处一室: false },
+      日程: { 林微在场状态: '各自独处' },
+      系统门控: { 应当注入时空: false, 应当注入日程: false },
+    }),
+  })
+  const lifeNodeCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 当前时间: '08:00', 主角位置: '开放厨房', 林微位置: '开放厨房', 是否同处一室: true },
+      日程: { 林微在场状态: '同处一室' },
+      系统门控: { 应当注入时空: false, 应当注入日程: true },
+    }),
+  })
+  const bathCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 是否同处一室: false },
+      日程: { 林微在场状态: '洗浴中' },
+      系统门控: { 应当注入时空: true, 应当注入日程: true },
+    }),
+  })
+  const sleepCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 是否同处一室: false },
+      日程: { 林微在场状态: '已入睡' },
+      系统门控: { 应当注入时空: true, 应当注入日程: true },
+    }),
+  })
+
+  // 同处一室且非生活节点：0 Token 静默
+  assert.equal(buildPhoneTurnReminder(init, quietTogetherCtx, '我倒了杯水坐回沙发', 4), '')
+  // 洗浴中 / 已入睡：即使满足生活节点或独处也绝不触发主动提示
+  assert.equal(buildPhoneTurnReminder(init, bathCtx, '我在客厅看书', 4), '')
+  assert.equal(buildPhoneTurnReminder(init, sleepCtx, '我回卧室准备睡了', 4), '')
+
+  // 各自独处：放行自主互动提示
+  const apartHint = buildPhoneTurnReminder(init, apartCtx, '我在公司工位伸了个懒腰', 4)
+  assert.ok(apartHint.includes('[随身手机 · 自主互动]'))
+  assert.ok(apartHint.includes('phone_wechat'))
+  assert.ok(apartHint.includes('phone_moment'))
+
+  // 新时段/日程生活节点：即使同处一室也放行自主互动提示
+  const nodeHint = buildPhoneTurnReminder(init, lifeNodeCtx, '早安，新的一天开始了', 4)
+  assert.ok(nodeHint.includes('[随身手机 · 自主互动]'))
+
+  // 第 4 轮林微主动发微信：更新 lastProactiveTurn=4 且点亮未读红点
+  const proactiveWechat = applyLinweiWechatTool(
+    init,
+    { text: '下午咖啡馆的阳光特别好，刚画完一页分镜' },
+    apartCtx,
+    { markProactive: true, proactiveTurn: 4 },
+  )
+  assert.equal(proactiveWechat.ok, true)
+  assert.equal(proactiveWechat.state.lastProactiveTurn, 4)
+  assert.equal(proactiveWechat.state.unreadFromLinwei, 1)
+
+  // 3 轮冷却期内（第 5、6 轮）：0 Token 静默
+  assert.equal(buildPhoneTurnReminder(proactiveWechat.state, apartCtx, '继续写方案', 5), '')
+  assert.equal(buildPhoneTurnReminder(proactiveWechat.state, lifeNodeCtx, '下班准备回去', 6), '')
+
+  // 第 7 轮（7 - 4 >= 3）：冷却结束，重新放行
+  const unlockedHint = buildPhoneTurnReminder(proactiveWechat.state, apartCtx, '走出公司大楼', 7)
+  assert.ok(unlockedHint.includes('[随身手机 · 自主互动]'))
+
+  // 第 7 轮林微主动发朋友圈：同样更新 lastProactiveTurn=7 并递增未读红点
+  const proactiveMoment = applyLinweiMomentTool(
+    proactiveWechat.state,
+    { action: 'post', text: '傍晚的云像水彩晕开的橘粉色', location: '街角咖啡馆' },
+    apartCtx,
+    { markProactive: true, proactiveTurn: 7 },
+  )
+  assert.equal(proactiveMoment.ok, true)
+  assert.equal(proactiveMoment.state.lastProactiveTurn, 7)
+  assert.equal(proactiveMoment.state.unreadFromLinwei, 2)
+  assert.equal(buildPhoneTurnReminder(proactiveMoment.state, apartCtx, '路过街角', 9), '', '第 9 轮仍在 3 轮冷却内')
+  assert.ok(buildPhoneTurnReminder(proactiveMoment.state, apartCtx, '回到公寓楼下', 10).includes('[随身手机 · 自主互动]'))
 })
