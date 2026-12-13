@@ -2614,3 +2614,192 @@ test('随身手机多轮回退回归：Turn1(无消息) → Turn2(玩家发+林�
     '回退到 Turn 1 后应立即 publishState 通知前端刷新',
   )
 })
+
+test('随身手机占位消息 key 变更回归：Turn N(发午饭+消息A+占位key→最终key结算) → 冷重载 → Turn N+1(/debug+消息B+结算) → 冷重启全保留 → 回退精准还原', async () => {
+  const turnDataStore = new Map()
+  let gameDataStore = null
+  let currentTurn = 4
+  let generating = false
+  let settling = false
+  let settled = true
+  const turnKeys = new Map([[4, 'v4_final']])
+  const baseStat = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '12:10', 主角位置: '客厅沙发', 林微位置: '林微卧室', 是否同处一室: false },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  }
+  const turnVars = new Map([[4, baseStat]])
+
+  function mountInstance() {
+    const tools = new Map()
+    const handles = new Map()
+    const listeners = new Map()
+    const settledHandlers = []
+    const timelineHandlers = []
+    const sections = []
+
+    linweiPlugin.apply({
+      tavern: {
+        registerMvuController() {},
+        registerWorldbookGate() {},
+        registerTool(spec) { tools.set(spec.name, spec) },
+        turnSection(spec) { sections.push(spec) },
+        handle(name, fn) { handles.set(name, fn) },
+        on(event, fn) { listeners.set(event, fn) },
+        onTurnSettled(fn) { settledHandlers.push(fn) },
+        onTimelineChanged(fn) { timelineHandlers.push(fn) },
+        onGameRemoved() {},
+        async getTurnState() {
+          return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) || null, generating, settling, settled }
+        },
+        async getTurn({ turn }) {
+          const vars = turnVars.get(turn)
+          return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
+        },
+        async saveTurnData({ turn, textVersion, data }) {
+          const key = turnKeys.get(turn)
+          if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
+          if (textVersion && textVersion !== key) throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
+          turnDataStore.set(`${turn}:${key}`, structuredClone(data))
+          return { turn, textVersion: key }
+        },
+        async readTurnData({ turn }) {
+          for (let t = turn; t >= 1; t -= 1) {
+            const key = turnKeys.get(t)
+            const hit = key ? turnDataStore.get(`${t}:${key}`) : null
+            if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
+          }
+          return null
+        },
+        async saveGameData({ data }) { gameDataStore = structuredClone(data) },
+        async readGameData() { return structuredClone(gameDataStore) },
+        async publishState() {},
+      },
+    })
+    return { tools, handles, listeners, settledHandlers, timelineHandlers, sections }
+  }
+
+  const gameId = 'game_placeholder_key_overwrite_regression'
+  const inst1 = mountInstance()
+
+  // Turn N (Turn 8)：玩家先在手机发「一起出去吃午饭吗」
+  const playerSent = await inst1.handles.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '一起出去吃午饭吗',
+  })
+  assert.equal(playerSent.ok, true)
+  assert.equal(playerSent.triggerMainChat, true)
+
+  // 精确复现真实 DSH Tavern 宿主行为：
+  // 前台工具执行时，宿主已提前写入空占位 assistant 消息（turn=8, key='v8_placeholder', generating=false, settled=true）
+  currentTurn = 8
+  turnKeys.set(8, 'v8_placeholder')
+  turnVars.set(8, baseStat)
+  generating = false
+  settling = false
+  settled = true
+
+  await inst1.sections[0].text({
+    gameId,
+    turn: 8,
+    input: '[手机微信] 我给林微发了条微信：「一起出去吃午饭吗」',
+  })
+
+  const msgARes = JSON.parse(
+    await inst1.tools.get('phone_wechat').execute(
+      { text: '好呀，正好我也还没吃', emoji: '🍚' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(msgARes.ok, true)
+
+  // 占位阶段 UI 读取 phone:state 必须实时看到消息 A，且绝不能提前落盘到占位 key v8_placeholder
+  const midTurn8 = await inst1.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    midTurn8.phone.messages.map(m => m.text),
+    ['一起出去吃午饭吗', '好呀，正好我也还没吃'],
+  )
+  assert.equal(turnDataStore.has('8:v8_placeholder'), false, '绝不能把工具写入提前锚定到占位消息 key')
+
+  // 前台正文写完并结算：Turn 8 key 从 v8_placeholder 变为 v8_final，宿主同时触发 turn-settled（无 textVersion）与 onTurnSettled
+  turnKeys.set(8, 'v8_final')
+  settling = false
+  settled = true
+  await Promise.all([
+    Promise.resolve(inst1.listeners.get('turn-settled')?.({ event: 'turn-settled', gameId, turn: 8 })),
+    ...inst1.settledHandlers.map(fn => fn({ gameId, turn: 8, textVersion: 'v8_final', variables: baseStat })),
+  ])
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.equal(turnDataStore.has('8:v8_final'), true, 'Turn 8 结算后必须写入最终 key v8_final 的 saveTurnData')
+
+  // 模拟插件热重载（清空全部内存缓存）后进入 Turn N+1（Turn 9：/debug 她上厕所，继续给我聊天）
+  const inst2 = mountInstance()
+  currentTurn = 9
+  turnKeys.set(9, 'v9_placeholder')
+  turnVars.set(9, baseStat)
+  generating = false
+  settling = false
+  settled = true
+
+  await inst2.sections[0].text({
+    gameId,
+    turn: 9,
+    input: '/debug 她上厕所，继续给我聊天',
+  })
+
+  const msgBText = '刚在忙，才看到消息😅 今天中午我得赶画稿，随便热点东西吃就行，就不出门啦～改天一起？'
+  const msgBRes = JSON.parse(
+    await inst2.tools.get('phone_wechat').execute(
+      { text: msgBText, emoji: '😊' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(msgBRes.ok, true)
+  assert.equal(turnDataStore.has('9:v9_placeholder'), false, 'Turn 9 工具写入同样绝不能提前落盘到占位 key')
+
+  // Turn 9 正文写完并结算：key 变为 v9_final
+  turnKeys.set(9, 'v9_final')
+  await Promise.all([
+    Promise.resolve(inst2.listeners.get('turn-settled')?.({ event: 'turn-settled', gameId, turn: 9 })),
+    ...inst2.settledHandlers.map(fn => fn({ gameId, turn: 9, textVersion: 'v9_final', variables: baseStat })),
+  ])
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.equal(turnDataStore.has('9:v9_final'), true, 'Turn 9 结算后必须写入最终 key v9_final 的 saveTurnData')
+
+  // 冷重启清空全部内存缓存重读：三条消息必须按顺序完整存在，绝不覆盖上一轮消息 A
+  const inst3 = mountInstance()
+  const afterColdRestart = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    afterColdRestart.phone.messages.map(m => ({ sender: m.sender, text: m.text })),
+    [
+      { sender: 'chenyan', text: '一起出去吃午饭吗' },
+      { sender: 'linwei', text: '好呀，正好我也还没吃' },
+      { sender: 'linwei', text: msgBText },
+    ],
+    '冷重启重读后，玩家消息、消息 A、消息 B 三条必须完整按序保留',
+  )
+
+  // 回退到 Turn N（Turn 8）：消息 B 消失，玩家消息与消息 A 完整保留
+  currentTurn = 8
+  turnKeys.delete(9)
+  for (const fn of inst3.timelineHandlers) fn({ gameId, kind: 'rollback', turn: 8, textVersion: 'v8_final' })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const afterBackToN = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    afterBackToN.phone.messages.map(m => ({ sender: m.sender, text: m.text })),
+    [
+      { sender: 'chenyan', text: '一起出去吃午饭吗' },
+      { sender: 'linwei', text: '好呀，正好我也还没吃' },
+    ],
+    '回退到 Turn N 后消息 B 应消失，玩家消息与消息 A 必须完整保留',
+  )
+
+  // 再回退到 Turn N-1（Turn 4）：玩家消息与消息 A 全部干净消失
+  currentTurn = 4
+  turnKeys.delete(8)
+  inst3.listeners.get('story-rewound')?.({ gameId })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const afterBackToPrev = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterBackToPrev.phone.messages.length, 0, '回退到 Turn N-1 后消息 A 与玩家消息应全部消失')
+})
