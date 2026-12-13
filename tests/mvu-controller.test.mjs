@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import {
   createLinweiMvuController,
   LINWEI_MVU_CLASSIFICATION,
@@ -14,6 +15,15 @@ import {
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
 } from '../mvu-plugin/controller.mjs'
+import {
+  createInitialPhoneState,
+  extractLinweiPhoneContext,
+  applyLinweiWechatTool,
+  applyLinweiMomentTool,
+  applyPlayerWechatMessage,
+  applyPlayerMomentAction,
+  buildPhoneTurnReminder,
+} from '../mvu-plugin/phone.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
   buildMvuCard,
@@ -606,13 +616,13 @@ test('共同管理：林微位置默认跟随作息表、剧情覆写优先；�
   assert.equal(separated.state.时空.林微位置, '街角咖啡馆')
 })
 
-test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 4 条只读 [mvu_code]', () => {
+test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 5 条只读 [mvu_code]', () => {
   const card = buildMvuCard()
   const entries = card.data.character_book.entries
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(entries.length, 22)
+  assert.equal(entries.length, 23)
   assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
 
   assert.equal(updateList.length, 6)
@@ -666,7 +676,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     assert.equal(entry.content.includes('应当注入'), false, `${comment} 不应包含外层 if 门控判断`)
   }
 
-  assert.equal(codeList.length, 4)
+  assert.equal(codeList.length, 5)
   assert.deepEqual(
     codeList.map(e => e.comment),
     [
@@ -674,6 +684,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
       '02_[mvu_code] 时空推进与每日作息',
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
+      '05_[mvu_code] 随身手机模块',
     ],
   )
 
@@ -726,10 +737,14 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   }
   // Ensure [mvu_code] doc comment extraction stays scoped to each function (no cross-function leak)
   for (const entry of codeList) {
-    assert.ok(entry.content.length < 9500, `${entry.comment} should stay compact (got ${entry.content.length})`)
+    assert.ok(entry.content.length < 15000, `${entry.comment} should stay compact (got ${entry.content.length})`)
   }
   assert.equal(mvuUpdateEntries.length, 6)
-  assert.equal(buildMvuCodeEntries().length, 4)
+  assert.equal(buildMvuCodeEntries().length, 5)
+  const phoneCodeEntry = codeList.find(e => e.comment === '05_[mvu_code] 随身手机模块')
+  assert.ok(phoneCodeEntry.content.includes('applyLinweiWechatTool'))
+  assert.ok(phoneCodeEntry.content.includes('applyLinweiMomentTool'))
+  assert.ok(phoneCodeEntry.content.includes('buildPhoneTurnReminder'))
   assert.equal(
     entries.some(e => e.comment === '世界观与四阶段关系设定'),
     false,
@@ -1774,4 +1789,350 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   assert.equal(settled.variables.stat_data.关系.好感度, 17)
   assert.equal(settled.variables.stat_data.关系.当前阶段任务.破冰谈心, true)
   assert.equal(settled.variables.stat_data.系统门控.今日好感已涨, 2)
+})
+
+// ==================== 随身手机模块单测 ====================
+
+test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已读回执、phone_moment post/like/comment 及洗浴/入睡护栏', () => {
+  const init = createInitialPhoneState()
+  assert.equal(init.messages.length, 0)
+  assert.ok(init.moments.length >= 2, '开局应自带 1~2 条贴合人设的初始朋友圈')
+  assert.equal(init.moments[0].author, 'linwei')
+
+  const awakeCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '15:10', 主角位置: '公司', 林微位置: '街角咖啡馆' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  })
+  assert.equal(awakeCtx.gameTime, '第2天 15:10')
+  assert.equal(awakeCtx.online, true)
+  assert.equal(awakeCtx.unavailableReason, '')
+
+  // 玩家清醒时发微信：写入记录并返回主对话自然文本
+  const sent = applyPlayerWechatMessage(init, { text: '下午画稿还顺利吗？' }, awakeCtx)
+  assert.equal(sent.ok, true)
+  assert.equal(sent.held, false)
+  assert.equal(sent.triggerMainChat, true)
+  assert.ok(sent.mainChatText.includes('下午画稿还顺利吗？'))
+  assert.equal(sent.state.messages[0].status, 'unread')
+
+  // 林微通过 phone_wechat 连发两条回复，自动附带游戏时间并把陈言未读标为已读
+  const reply1 = applyLinweiWechatTool(sent.state, { text: '刚改完一版草图', emoji: '☕' }, awakeCtx)
+  assert.equal(reply1.ok, true)
+  assert.equal(reply1.markedReadCount, 1)
+  assert.equal(reply1.state.messages[0].status, 'read')
+  assert.equal(reply1.state.messages[1].gameTime, '第2天 15:10')
+  assert.equal(reply1.state.messages[1].emoji, '☕')
+  assert.equal(reply1.state.unreadFromLinwei, 1)
+
+  const reply2 = applyLinweiWechatTool(reply1.state, { text: '晚上想吃番茄牛腩吗？' }, awakeCtx)
+  assert.equal(reply2.ok, true)
+  assert.equal(reply2.markedReadCount, 0)
+  assert.equal(reply2.state.messages.length, 3)
+  assert.equal(reply2.state.unreadFromLinwei, 2)
+
+  // phone_moment：post / like / comment
+  const posted = applyLinweiMomentTool(
+    reply2.state,
+    { action: 'post', text: '咖啡馆窗外起风了，线稿刚好收尾。', location: '街角咖啡馆' },
+    awakeCtx,
+  )
+  assert.equal(posted.ok, true)
+  assert.equal(posted.moment.location, '街角咖啡馆')
+  assert.equal(posted.moment.gameTime, '第2天 15:10')
+
+  const liked = applyLinweiMomentTool(posted.state, { action: 'like', momentId: posted.moment.id }, awakeCtx)
+  assert.equal(liked.ok, true)
+  assert.deepEqual(liked.moment.likes, ['林微'])
+  // 幂等点赞不重复
+  const likedAgain = applyLinweiMomentTool(liked.state, { action: 'like', momentId: posted.moment.id }, awakeCtx)
+  assert.deepEqual(likedAgain.moment.likes, ['林微'])
+
+  const commented = applyLinweiMomentTool(
+    likedAgain.state,
+    { action: 'comment', momentId: posted.moment.id, text: '回去顺路买点番茄。' },
+    awakeCtx,
+  )
+  assert.equal(commented.ok, true)
+  assert.equal(commented.moment.comments.length, 1)
+  assert.equal(commented.moment.comments[0].authorName, '林微')
+
+  // 洗浴中 / 已入睡护栏：默认拦截工具调用，不产生脏数据
+  const bathCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 当前时间: '21:55', 主角位置: '客厅沙发', 林微位置: '浴室' },
+      日程: { 林微在场状态: '洗浴中' },
+    }),
+  })
+  const blockedWechat = applyLinweiWechatTool(commented.state, { text: '洗澡时偷回' }, bathCtx)
+  assert.equal(blockedWechat.ok, false)
+  assert.equal(blockedWechat.blocked, true)
+  assert.equal(blockedWechat.state.messages.length, commented.state.messages.length)
+
+  const sleepCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室' },
+      日程: { 林微在场状态: '已入睡' },
+    }),
+  })
+  const blockedMoment = applyLinweiMomentTool(commented.state, { action: 'post', text: '梦游发圈' }, sleepCtx)
+  assert.equal(blockedMoment.ok, false)
+  assert.equal(blockedMoment.blocked, true)
+  assert.equal(blockedMoment.state.moments.length, commented.state.moments.length)
+})
+
+test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection 按需唤醒', () => {
+  const init = createInitialPhoneState()
+  const bathCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室' },
+      日程: { 林微在场状态: '洗浴中' },
+    }),
+  })
+
+  // 洗浴中发微信：0 Token 扣押，标 unread + heldReason，不触发主对话
+  const held = applyPlayerWechatMessage(init, { text: '洗完澡记得喝杯温水' }, bathCtx)
+  assert.equal(held.ok, true)
+  assert.equal(held.held, true)
+  assert.equal(held.heldReason, '洗浴中')
+  assert.equal(held.triggerMainChat, false)
+  assert.ok(held.notice.includes('正在洗澡'))
+  assert.equal(held.state.messages[0].status, 'unread')
+
+  // 洗浴中 turnSection 必须 0 Token 静默
+  assert.equal(buildPhoneTurnReminder(held.state, bathCtx), '')
+
+  // 朋友圈一键点赞 / 取消赞：0 Token Fast Path
+  const targetId = held.state.moments[0].id
+  const likeOn = applyPlayerMomentAction(held.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  assert.equal(likeOn.ok, true)
+  assert.equal(likeOn.liked, true)
+  assert.equal(likeOn.triggerMainChat, false)
+  assert.ok(likeOn.moment.likes.includes('陈言'))
+
+  const likeOff = applyPlayerMomentAction(likeOn.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  assert.equal(likeOff.ok, true)
+  assert.equal(likeOff.liked, false)
+  assert.equal(likeOff.triggerMainChat, false)
+  assert.equal(likeOff.moment.likes.includes('陈言'), false)
+
+  // 洗浴中发朋友圈：记录为 seenByLinwei: false，不触发主对话
+  const postWhileBath = applyPlayerMomentAction(
+    likeOff.state,
+    { action: 'post', text: '煮了热牛奶放在茶几上', location: '客厅沙发', syncToChat: true },
+    bathCtx,
+  )
+  assert.equal(postWhileBath.ok, true)
+  assert.equal(postWhileBath.held, true)
+  assert.equal(postWhileBath.triggerMainChat, false)
+  assert.equal(postWhileBath.moment.seenByLinwei, false)
+
+  // 林微洗完澡/醒来后：turnSection 精准提醒未读微信与未查看朋友圈
+  const awakeCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 当前时间: '07:30', 主角位置: '开放厨房', 林微位置: '开放厨房' },
+      日程: { 林微在场状态: '同处一室' },
+    }),
+  })
+  const reminder = buildPhoneTurnReminder(postWhileBath.state, awakeCtx)
+  assert.ok(reminder.includes('洗完澡记得喝杯温水'))
+  assert.ok(reminder.includes('发于林微洗浴中时'))
+  assert.ok(reminder.includes(postWhileBath.moment.id))
+
+  // 林微回复微信并给陈言朋友圈点赞后，turnSection 恢复 0 Token 静默
+  const afterWechat = applyLinweiWechatTool(postWhileBath.state, { text: '早安，昨晚的温水看到了' }, awakeCtx)
+  const afterLike = applyLinweiMomentTool(
+    afterWechat.state,
+    { action: 'like', momentId: postWhileBath.moment.id },
+    awakeCtx,
+  )
+  assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
+})
+
+test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线回退快照恢复 / publishState 实时推送', async () => {
+  const registeredTools = new Map()
+  const registeredHandles = new Map()
+  const turnSections = []
+  const listeners = new Map()
+  const settledListeners = []
+  const timelineListeners = []
+  const published = []
+
+  // 模拟宿主按轮快照库（带 textVersion / timeline 切换）
+  let currentTurn = 1
+  let generating = false
+  const turnKeys = new Map([[1, 'v1']])
+  const turnVars = new Map([
+    [
+      1,
+      {
+        stat_data: makeBaseline({
+          时空: { 累计天数: 1, 当前时间: '14:00', 主角位置: '公司', 林微位置: '街角咖啡馆' },
+          日程: { 林微在场状态: '各自独处' },
+        }),
+      },
+    ],
+  ])
+  const turnDataStore = new Map() // `${turn}:${key}` -> data
+  let gameDataStore = null
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(spec) {
+      registeredTools.set(spec.name, spec)
+    },
+    turnSection(spec) {
+      turnSections.push(spec)
+    },
+    handle(name, fn) {
+      registeredHandles.set(name, fn)
+    },
+    on(event, fn) {
+      listeners.set(event, fn)
+    },
+    onTurnSettled(fn) {
+      settledListeners.push(fn)
+    },
+    onTimelineChanged(fn) {
+      timelineListeners.push(fn)
+    },
+    onGameRemoved() {},
+    async getTurnState() {
+      return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) || null, generating, settling: false }
+    },
+    async getTurn({ turn }) {
+      const vars = turnVars.get(turn)
+      return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
+    },
+    async saveTurnData({ turn, textVersion, data }) {
+      const key = turnKeys.get(turn)
+      if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
+      if (textVersion && textVersion !== key) throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
+      turnDataStore.set(`${turn}:${key}`, structuredClone(data))
+      return { turn, textVersion: key }
+    },
+    async readTurnData({ turn }) {
+      for (let t = turn; t >= 1; t -= 1) {
+        const key = turnKeys.get(t)
+        const hit = key ? turnDataStore.get(`${t}:${key}`) : null
+        if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
+      }
+      return null
+    },
+    async saveGameData({ data }) {
+      gameDataStore = structuredClone(data)
+    },
+    async readGameData() {
+      return structuredClone(gameDataStore)
+    },
+    async publishState(payload) {
+      published.push(payload)
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+
+  assert.ok(registeredTools.has('phone_wechat'), '应注册前台工具 phone_wechat')
+  assert.ok(registeredTools.has('phone_moment'), '应注册前台工具 phone_moment')
+  assert.deepEqual(registeredTools.get('phone_wechat').modes, ['play', 'story'])
+  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:state'))
+  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:wechat-send'))
+  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:moment-like'))
+  assert.equal(turnSections.length, 1)
+
+  const gameId = 'game_phone_test'
+  // Turn 1: 玩家发微信
+  const sendRes = await registeredHandles.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '在咖啡馆画画吗？',
+  })
+  assert.equal(sendRes.triggerMainChat, true)
+  assert.equal(sendRes.phone.messages.length, 1)
+
+  // Turn 2: 前台流式生成期间调用 phone_wechat（挂起缓冲 + 立刻 publishState）
+  generating = true
+  const toolResRaw = await registeredTools.get('phone_wechat').execute(
+    { text: '嗯，靠窗位置光线很好', emoji: '☀️' },
+    { agent: { session: { id: gameId } } },
+  )
+  const toolRes = JSON.parse(toolResRaw)
+  assert.equal(toolRes.ok, true)
+  assert.equal(toolRes.markedReadCount, 1)
+  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'phone_wechat'))
+
+  // Turn 2 结算：写入 turn 2 快照
+  generating = false
+  currentTurn = 2
+  turnKeys.set(2, 'v2')
+  turnVars.set(2, turnVars.get(1))
+  for (const fn of settledListeners) {
+    await fn({ gameId, turn: 2, textVersion: 'v2', variables: turnVars.get(2) })
+  }
+
+  const stateAtTurn2 = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(stateAtTurn2.phone.messages.length, 2)
+
+  // 剧情回退到 Turn 1（story-rewound）：手机记录应 100% 退回 Turn 1 的快照（只有 1 条未读消息）
+  currentTurn = 1
+  turnKeys.delete(2)
+  listeners.get('story-rewound')?.({ gameId })
+  // 等待异步 invalidate 完成
+  await new Promise(resolve => setTimeout(resolve, 10))
+
+  const stateAfterRewind = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(stateAfterRewind.phone.messages.length, 1, '回退到第 1 轮后，第 2 轮林微的微信回复必须随时间线消失')
+  assert.equal(stateAfterRewind.phone.messages[0].status, 'unread')
+})
+
+test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.json exports 配置', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../mvu-plugin/package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.exports['./client'], './client.js')
+  assert.equal(pkg.dsh?.client?.platform, 'web')
+  assert.ok(Array.isArray(pkg.dsh?.client?.inject) && pkg.dsh.client.inject.includes('dsh-tavern-plugin'))
+
+  const clientSource = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  // 编译语法检查
+  const script = new vm.Script(clientSource, { filename: 'mvu-plugin/client.js' })
+
+  let loadedModule = null
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(def) {
+          loadedModule = def
+        },
+      },
+    },
+    document: undefined,
+  }
+  script.runInNewContext(sandbox)
+
+  assert.ok(loadedModule, 'client.js 应调用 window.__ModuleLoader__.load')
+  assert.equal(loadedModule.id, 'linwei-mvu-controller')
+
+  const fakeReact = {
+    createElement: () => null,
+    useState: init => [init, () => {}],
+    useEffect: () => {},
+    useCallback: fn => fn,
+    useRef: init => ({ current: init }),
+  }
+  const mod = loadedModule.factory(id => (id === 'react' ? fakeReact : null))
+  assert.equal(mod.name, 'linwei-mvu-controller')
+  assert.deepEqual([...mod.inject], ['tavernUi'])
+
+  const panels = []
+  mod.apply({
+    tavernUi: {
+      registerPanel(spec) {
+        panels.push(spec)
+      },
+    },
+  })
+  assert.equal(panels.length, 1)
+  assert.equal(panels[0].id, 'linwei-phone')
+  assert.equal(panels[0].title, '随身手机')
+  assert.equal(typeof panels[0].render, 'function')
 })

@@ -9,6 +9,13 @@ import {
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
 } from '../mvu-plugin/controller.mjs'
+import {
+  applyLinweiWechatTool,
+  applyLinweiMomentTool,
+  applyPlayerWechatMessage,
+  applyPlayerMomentAction,
+  buildPhoneTurnReminder,
+} from '../mvu-plugin/phone.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
 
@@ -330,11 +337,14 @@ function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates) {
  */
 export function buildMvuCodeEntries() {
   const controllerSource = readFileSync(new URL('../mvu-plugin/controller.mjs', import.meta.url), 'utf8')
+  const phoneSource = readFileSync(new URL('../mvu-plugin/phone.mjs', import.meta.url), 'utf8')
   const spec = [
     {
       id: 11,
       comment: '01_[mvu_code] 声明式派生变量依赖图 (DAG)',
       insertion_order: 201,
+      sourceLabel: 'mvu-plugin/controller.mjs',
+      sourceText: controllerSource,
       summary:
         '【只读 · 0 Token · 源码自动生成】声明全部 16 个纯派生变量的拓扑依赖图（LINWEI_MVU_DERIVED）：涵盖时空星期/时段/在场/同处一室、28 天生理周期链、林微当前去向、关系阶段/好感上限/好感达标，以及带 when 守卫的 /系统门控/* 多维注入门控。',
       extraMarkdown: formatDerivedDagOverview(LINWEI_MVU_DERIVED),
@@ -344,6 +354,8 @@ export function buildMvuCodeEntries() {
       id: 12,
       comment: '02_[mvu_code] 时空推进与每日作息',
       insertion_order: 202,
+      sourceLabel: 'mvu-plugin/controller.mjs',
+      sourceText: controllerSource,
       summary:
         '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性作息/穿搭生成、生理期过滤外出、以及林微默认位置与陪伴延后说明维护。',
       fns: [advanceTimeAndDay, advanceCycleAndDailyState],
@@ -352,6 +364,8 @@ export function buildMvuCodeEntries() {
       id: 13,
       comment: '03_[mvu_code] 好感动态封顶与阶段晋升',
       insertion_order: 203,
+      sourceLabel: 'mvu-plugin/controller.mjs',
+      sourceText: controllerSource,
       summary:
         '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 单轮 [-8, +3] 限幅、生理期正向关怀 ×2 倍率、每日 +5 正增长硬上限（含跨日重置与旧局兼容兜底）与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
       fns: [modulateAffectionProposal, evaluateStagePromotion],
@@ -360,10 +374,28 @@ export function buildMvuCodeEntries() {
       id: 14,
       comment: '04_[mvu_code] 世界书动态开关门控',
       insertion_order: 204,
+      sourceLabel: 'mvu-plugin/controller.mjs',
+      sourceText: controllerSource,
       summary:
         '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true }) 极简前台隔离（关闭全部前台 diff 回灌，codeOnly/derived 由引擎默认隐身，foregroundHidden 仅留 2 条非 codeOnly 路径，目录仅开放 9 个生活资料字段）与 ctx.tavern.registerWorldbookGate 动态门控。',
       extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true),
       fns: [resolveLinweiWorldbookGate],
+    },
+    {
+      id: 15,
+      comment: '05_[mvu_code] 随身手机模块',
+      insertion_order: 205,
+      sourceLabel: 'mvu-plugin/phone.mjs',
+      sourceText: phoneSource,
+      summary:
+        '【只读 · 0 Token · 源码自动生成】不单开手机 Agent，直接复用主前台对话：提供 phone_wechat 与 phone_moment 两个结构化前台工具、saveTurnData 时间线安全快照、洗浴/入睡 0 Token 状态感知扣押、0 Token 点赞 Fast Path 与醒来后按需唤醒的 turnSection 提醒，配合右侧栏纯文字「随身手机」面板（mvu-plugin/client.js）。',
+      fns: [
+        applyLinweiWechatTool,
+        applyLinweiMomentTool,
+        applyPlayerWechatMessage,
+        applyPlayerMomentAction,
+        buildPhoneTurnReminder,
+      ],
     },
   ]
 
@@ -376,9 +408,9 @@ export function buildMvuCodeEntries() {
     insertion_order: item.insertion_order,
     content: [
       item.summary,
-      '来源文件：mvu-plugin/controller.mjs（由 build-mvu.mjs 自动提取真实生效源码）',
+      `来源文件：${item.sourceLabel}（由 build-mvu.mjs 自动提取真实生效源码）`,
       ...(item.extraMarkdown ? ['', item.extraMarkdown] : []),
-      ...(item.fns.length ? ['', ...item.fns.map(fn => formatCodeSnippet(controllerSource, fn))] : []),
+      ...(item.fns.length ? ['', ...item.fns.map(fn => formatCodeSnippet(item.sourceText, fn))] : []),
     ].join('\n\n'),
     extensions: {},
   }))
@@ -549,9 +581,9 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         '状态块由程序读取 MVU 快照自动展示，变量由后台结算与轻量程序控制器维护；正文严禁输出状态栏、数值面板、HTML、代码块、UpdateVariable 或任何 JSON 协议文本。',
       ].join('\n'),
       creator: 'DSH Tavern Prototype',
-      character_version: '0.4.0-mvu-derived-dag',
+      character_version: '0.5.0-mvu-phone',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG 与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController({ derived, foregroundHidden, hideAllUpdatesFromForeground: true })（彻底关闭前台变量 diff 回灌、codeOnly/derived 默认对前台隐身、/force 仅解锁非 unlisted 基础变量并由 DAG 唯一权威推导）与 ctx.tavern.registerWorldbookGate，并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机模块版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController / registerWorldbookGate 与随身手机（2 个前台工具 phone_wechat / phone_moment + 右侧栏纯文字手机面板 + 时间线安全快照 + 洗浴/入睡 0 Token 扣押），并从真实插件源码自动生成 5 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',

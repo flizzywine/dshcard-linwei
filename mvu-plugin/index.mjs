@@ -3,6 +3,7 @@ import {
   LINWEI_MVU_FOREGROUND_HIDDEN,
   resolveLinweiWorldbookGate,
 } from './controller.mjs'
+import { registerLinweiPhoneModule } from './phone.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
@@ -16,4 +17,5 @@ export function apply(ctx) {
   if (typeof ctx.tavern.registerWorldbookGate === 'function') {
     ctx.tavern.registerWorldbookGate(resolveLinweiWorldbookGate)
   }
+  registerLinweiPhoneModule(ctx)
 }
