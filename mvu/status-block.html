@@ -405,18 +405,21 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])));
   }
 
-  function getStageTasks(stageIndex, tasks) {
+  function getStageTasks(stageIndex, tasks, currentDay) {
     var t = tasks || {};
     var idx = Number(stageIndex) || 1;
+    var dayNum = Math.max(1, Math.floor(Number(currentDay) || 1));
     if (idx === 1) {
       return [
         { label: '好感达标（≥25）', done: Boolean(t.好感达标), kind: 'code' },
+        { label: '同居满 2 天（当前第 ' + dayNum + ' 天）', done: dayNum >= 2, kind: 'code' },
         { label: '破冰谈心', done: Boolean(t.破冰谈心), kind: 'llm' }
       ];
     }
     if (idx === 2) {
       return [
         { label: '好感达标（≥55）', done: Boolean(t.好感达标), kind: 'code' },
+        { label: '同居满 4 天（当前第 ' + dayNum + ' 天）', done: dayNum >= 4, kind: 'code' },
         { label: '咖啡馆偶遇或约会', done: Boolean(t.咖啡馆偶遇或约会), kind: 'code' },
         { label: '真诚安抚烦恼', done: Boolean(t.真诚安抚烦恼), kind: 'llm' }
       ];
@@ -424,6 +427,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     if (idx === 3) {
       return [
         { label: '好感达标（≥80）', done: Boolean(t.好感达标), kind: 'code' },
+        { label: '同居满 7 天（当前第 ' + dayNum + ' 天）', done: dayNum >= 7, kind: 'code' },
         { label: '正式告白回应', done: Boolean(t.正式告白回应), kind: 'llm' }
       ];
     }
@@ -699,7 +703,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
       spDelay.style.display = 'none';
     }
 
-    var tasks = getStageTasks(stageIdx, rel.当前阶段任务);
+    var tasks = getStageTasks(stageIdx, rel.当前阶段任务, day);
     var doneCount = tasks.filter(function (x) { return x.done; }).length;
     document.getElementById('ov-task-prog').textContent = doneCount + '/' + tasks.length + ' 已达成';
     renderTaskList(document.getElementById('ov-tasks'), tasks);

@@ -4,10 +4,10 @@
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
 
 export const STAGE_CONFIG = Object.freeze({
-  1: { name: '陌生合租', cap: 25 },
-  2: { name: '渐渐熟络', cap: 55 },
-  3: { name: '心照不宣', cap: 80 },
-  4: { name: '正式恋爱', cap: 100 },
+  1: { name: '陌生合租', cap: 25, minDayToPromote: 2 },
+  2: { name: '渐渐熟络', cap: 55, minDayToPromote: 4 },
+  3: { name: '心照不宣', cap: 80, minDayToPromote: 7 },
+  4: { name: '正式恋爱', cap: 100, minDayToPromote: null },
 })
 
 export const DEFAULT_TURN_MINUTES = 2
@@ -475,10 +475,11 @@ export function modulateAffectionProposal({ state, llmOperations, storyText }) {
 /**
  * [硬任务置位与四阶段自动晋升]
  * 1) 双方在「街角咖啡馆」同处一室时，自动置位硬任务 咖啡馆偶遇或约会 = true；
- * 2) 当当前阶段的全部硬任务（好感达标、咖啡馆偶遇或约会）与软任务（LLM 语义判定）均达成时，
+ * 2) 强制校验程序硬天数门槛（阶段 1→2 需累计天数 >= 2，阶段 2→3 需 >= 4，阶段 3→4 需 >= 7）；
+ * 3) 当当前阶段的全部硬任务（好感达标、同居天数达标、咖啡馆偶遇或约会）与软任务（LLM 语义判定）均达成时，
  *    自动晋升 /关系/阶段索引（1→2→3→4）。
  */
-export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime }) {
+export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay }) {
   const set = {}
   const signals = []
   const heroLoc = String(state?.时空?.主角位置 || '')
@@ -501,14 +502,23 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime }) {
   const stageInfo = STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]
   const affection = Math.round(Number(state?.关系?.好感度) || 0)
   const affectionReached = affection >= stageInfo.cap
+  const currentDay = Math.max(1, Math.floor(Number(nextDay || state?.时空?.累计天数) || 1))
+  const minDay = Number(stageInfo.minDayToPromote || 1)
+  const dayReached = currentDay >= minDay
 
-  let canPromote = false
+  let tasksReady = false
   if (stageIdx === 1) {
-    canPromote = affectionReached && Boolean(tasks.破冰谈心)
+    tasksReady = affectionReached && Boolean(tasks.破冰谈心)
   } else if (stageIdx === 2) {
-    canPromote = affectionReached && cafeDone && Boolean(tasks.真诚安抚烦恼)
+    tasksReady = affectionReached && cafeDone && Boolean(tasks.真诚安抚烦恼)
   } else if (stageIdx === 3) {
-    canPromote = affectionReached && Boolean(tasks.正式告白回应)
+    tasksReady = affectionReached && Boolean(tasks.正式告白回应)
+  }
+
+  const canPromote = tasksReady && dayReached
+
+  if (tasksReady && !dayReached && stageIdx < 4) {
+    signals.push(`阶段 ${stageIdx}→${stageIdx + 1} 需同居满 ${minDay} 天（当前第 ${currentDay} 天）`)
   }
 
   if (canPromote && stageIdx < 4) {
@@ -562,6 +572,7 @@ export function createLinweiMvuController() {
         state: ctx.state,
         nextLinweiLoc: dailyRes.nextLinweiLoc,
         nextTime: timeRes.nextTime,
+        nextDay: timeRes.nextDay,
       })
       Object.assign(set, stageRes.set)
       signals.push(...stageRes.signals)

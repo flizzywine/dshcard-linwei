@@ -195,8 +195,9 @@ test('好感度 modulate：生理期正向关怀 ×2 倍率 + 按当前阶段上
 })
 
 test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋升及好感达标重置', () => {
-  // Stage 1 -> 2 when affection >= 25 and 破冰谈心 === true
+  // Stage 1 -> 2 when day >= 2, affection >= 25 and 破冰谈心 === true
   const s1 = makeBaseline({
+    时空: { 累计天数: 2 },
     关系: {
       好感度: 23,
       阶段索引: 1,
@@ -218,9 +219,9 @@ test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋�
   assert.equal(promoted1.state.关系.阶段好感上限, 55)
   assert.equal(promoted1.state.关系.当前阶段任务.好感达标, false, '晋升后好感 25 < 55，自动重置好感达标')
 
-  // Stage 2 -> 3: café hard task auto-set when both in 街角咖啡馆 + affection >= 55 + 真诚安抚烦恼
+  // Stage 2 -> 3: day >= 4 + café hard task auto-set when both in 街角咖啡馆 + affection >= 55 + 真诚安抚烦恼
   const s2 = makeBaseline({
-    时空: { 当前时间: '14:00', 主角位置: '街角咖啡馆', 林微位置: '街角咖啡馆' },
+    时空: { 累计天数: 4, 当前时间: '14:00', 主角位置: '街角咖啡馆', 林微位置: '街角咖啡馆' },
     关系: {
       好感度: 55,
       阶段索引: 2,
@@ -237,6 +238,88 @@ test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋�
   assert.equal(promoted2.state.关系.阶段索引, 3)
   assert.equal(promoted2.state.关系.关系阶段, '心照不宣')
   assert.equal(promoted2.state.关系.阶段好感上限, 80)
+})
+
+test('程序硬天数门槛：第 1 天好感 25 且破冰谈心=true 也不晋升，跨日到第 2 天才晋升（并校验 2→3 满 4 天、3→4 满 7 天）', () => {
+  // Day 1: affection 25 + 破冰谈心 = true -> blocked by minDayToPromote = 2
+  const day1Base = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '12:08', 时段: '午后' },
+    关系: {
+      好感度: 25,
+      阶段索引: 1,
+      关系阶段: '陌生合租',
+      阶段好感上限: 25,
+      当前阶段任务: { 好感达标: true, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+  })
+  const blockedDay1 = runControllerTurn({
+    baseline: day1Base,
+    llmOperations: [{ op: 'replace', path: '/stat_data/关系/当前阶段任务/破冰谈心', value: true }],
+  })
+  assert.equal(blockedDay1.state.时空.累计天数, 1)
+  assert.equal(blockedDay1.state.关系.当前阶段任务.破冰谈心, true)
+  assert.equal(blockedDay1.state.关系.阶段索引, 1, '第 1 天未满 2 天不得晋升阶段 2')
+  assert.equal(blockedDay1.state.关系.关系阶段, '陌生合租')
+  assert.ok(blockedDay1.signals.some(s => s.includes('同居满 2 天')))
+
+  // Cross midnight from Day 1 (23:50 + 20 min -> Day 2 00:10) -> promotes to Stage 2
+  const preMidnightDay1 = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '23:50', 时段: '夜晚' },
+    关系: {
+      好感度: 25,
+      阶段索引: 1,
+      关系阶段: '陌生合租',
+      阶段好感上限: 25,
+      当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+  })
+  const promotedDay2 = runControllerTurn({
+    baseline: preMidnightDay1,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 20 }],
+  })
+  assert.equal(promotedDay2.state.时空.累计天数, 2)
+  assert.equal(promotedDay2.state.关系.阶段索引, 2, '跨日到第 2 天后自动晋升阶段 2')
+  assert.equal(promotedDay2.state.关系.关系阶段, '渐渐熟络')
+  assert.equal(promotedDay2.state.关系.阶段好感上限, 55)
+
+  // Stage 2 -> 3 blocked on Day 3, promoted on Day 4
+  const day3Base = makeBaseline({
+    时空: { 累计天数: 3, 当前时间: '14:00' },
+    关系: {
+      好感度: 55,
+      阶段索引: 2,
+      关系阶段: '渐渐熟络',
+      阶段好感上限: 55,
+      当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: false },
+    },
+  })
+  const blockedDay3 = runControllerTurn({ baseline: day3Base, llmOperations: [] })
+  assert.equal(blockedDay3.state.关系.阶段索引, 2, '第 3 天未满 4 天不得晋升阶段 3')
+  assert.ok(blockedDay3.signals.some(s => s.includes('同居满 4 天')))
+
+  // Stage 3 -> 4 blocked on Day 6, promoted on Day 7
+  const day6Base = makeBaseline({
+    时空: { 累计天数: 6, 当前时间: '20:00' },
+    关系: {
+      好感度: 80,
+      阶段索引: 3,
+      关系阶段: '心照不宣',
+      阶段好感上限: 80,
+      当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: true },
+    },
+  })
+  const blockedDay6 = runControllerTurn({ baseline: day6Base, llmOperations: [] })
+  assert.equal(blockedDay6.state.关系.阶段索引, 3, '第 6 天未满 7 天不得晋升阶段 4')
+  assert.ok(blockedDay6.signals.some(s => s.includes('同居满 7 天')))
+
+  const day7Base = makeBaseline({
+    ...day6Base,
+    时空: { ...day6Base.时空, 累计天数: 7 },
+  })
+  const promotedDay7 = runControllerTurn({ baseline: day7Base, llmOperations: [] })
+  assert.equal(promotedDay7.state.关系.阶段索引, 4, '满 7 天后晋升阶段 4')
+  assert.equal(promotedDay7.state.关系.关系阶段, '正式恋爱')
+  assert.equal(promotedDay7.state.关系.阶段好感上限, 100)
 })
 
 test('共同管理：林微位置默认跟随作息表、剧情覆写优先；陪伴延后说明分开后自动清空', () => {
@@ -410,7 +493,7 @@ test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗�
 
   // 4) Stage promotion unlocks new locations -> triggers 应当注入地点 even without moving
   const readyPromote = makeBaseline({
-    时空: { 当前时间: '12:10', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+    时空: { 累计天数: 2, 当前时间: '12:10', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
     关系: {
       好感度: 25,
       阶段索引: 1,
