@@ -457,39 +457,66 @@ export function applyPlayerMomentAction(
 
 /**
  * [动态上下文提醒（0 Token 静默门控）]
- * 当林微清醒（非洗浴/非入睡），且手机里有陈言的未读微信或未查看的朋友圈新动态/评论时，
- * 生成轻量 turnSection 提醒；其余情况返回空串（0 Token 静默）。
+ * 1. 若本轮输入以 `[手机微信]` 或 `[手机朋友圈]` 开头，动态注入「手机聊天/互动模式」精简正文指令（不污染固定前缀缓存）；
+ * 2. 当林微清醒（非洗浴/非入睡），且手机里有陈言的未读微信或未查看的朋友圈新动态/评论时，追加未读提醒；
+ * 3. 普通非手机轮次且无未读时返回空串（0 Token 静默），不影响正常剧情长文写作。
  */
-export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhoneContext(null)) {
-  if (ctxInfo.unavailableReason) return ''
-  const state = sanitizePhoneState(currentState)
-  const unreadMsgs = state.messages.filter(msg => msg.sender === 'chenyan' && msg.status === 'unread')
-  const unseenMoments = state.moments.filter(mom => mom.seenByLinwei === false)
+export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhoneContext(null), input = '') {
+  const trimmedInput = String(input || '').trim()
+  const isWechatTurn = trimmedInput.startsWith('[手机微信]')
+  const isMomentTurn = trimmedInput.startsWith('[手机朋友圈]')
+  const blocks = []
 
-  if (!unreadMsgs.length && !unseenMoments.length) return ''
-
-  const lines = ['【随身手机提醒 · 林微此刻可查看手机】']
-  if (unreadMsgs.length) {
-    lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
-    for (const msg of unreadMsgs.slice(-6)) {
-      const heldTag = msg.heldReason ? `（发于林微${msg.heldReason}时）` : ''
-      lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：「${msg.text}」`)
-    }
-    lines.push('  → 如剧情自然，可用 phone_wechat 回复（支持单轮连发，回复后会自动标为已读）。')
+  if (isWechatTurn) {
+    blocks.push(
+      [
+        '【手机聊天模式 · 精简正文指令】',
+        '- 本轮为手机微信聊天模式：请优先直接调用 phone_wechat 完成回复（可自然连发 1~2 条简短微信，贴合林微日常口吻）。',
+        '- 不需要大段描写环境、心理或推进长段故事剧情；正文仅需 1~2 句极简过场收尾（约 20~50 字，如“几秒后手机屏幕亮起，林微很快回了消息。”；若两人恰好同处一室可顺带一笔她的微表情），切忌铺陈 200~300 字长文。',
+      ].join('\n'),
+    )
+  } else if (isMomentTurn) {
+    blocks.push(
+      [
+        '【手机朋友圈互动模式 · 精简正文指令】',
+        '- 本轮为手机朋友圈互动模式：请优先直接调用 phone_moment（like / comment / post）或 phone_wechat 回应陈言的新动态/评论。',
+        '- 不需要大段描写环境、心理或推进长段故事剧情；正文仅需 1~2 句极简过场收尾（约 20~50 字，如“没过一会儿，手机顶部弹出林微的互动提醒。”），切忌铺陈 200~300 字长文。',
+      ].join('\n'),
+    )
   }
-  if (unseenMoments.length) {
-    lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
-    for (const mom of unseenMoments.slice(0, 4)) {
-      const lastCmt = mom.comments.filter(c => c.author === 'chenyan').at(-1)
-      if (mom.author === 'chenyan') {
-        lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：「${mom.text.slice(0, 80)}」`)
-      } else if (lastCmt) {
-        lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
+
+  if (!ctxInfo.unavailableReason) {
+    const state = sanitizePhoneState(currentState)
+    const unreadMsgs = state.messages.filter(msg => msg.sender === 'chenyan' && msg.status === 'unread')
+    const unseenMoments = state.moments.filter(mom => mom.seenByLinwei === false)
+
+    if (unreadMsgs.length || unseenMoments.length) {
+      const lines = ['【随身手机提醒 · 林微此刻可查看手机】']
+      if (unreadMsgs.length) {
+        lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
+        for (const msg of unreadMsgs.slice(-6)) {
+          const heldTag = msg.heldReason ? `（发于林微${msg.heldReason}时）` : ''
+          lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：「${msg.text}」`)
+        }
+        lines.push('  → 如剧情自然，可用 phone_wechat 回复（支持单轮连发，回复后会自动标为已读）。')
       }
+      if (unseenMoments.length) {
+        lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
+        for (const mom of unseenMoments.slice(0, 4)) {
+          const lastCmt = mom.comments.filter(c => c.author === 'chenyan').at(-1)
+          if (mom.author === 'chenyan') {
+            lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：「${mom.text.slice(0, 80)}」`)
+          } else if (lastCmt) {
+            lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
+          }
+        }
+        lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post）互动。')
+      }
+      blocks.push(lines.join('\n'))
     }
-    lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post）互动。')
   }
-  return lines.join('\n')
+
+  return blocks.join('\n\n')
 }
 
 export function registerLinweiPhoneModule(ctx) {
@@ -778,16 +805,16 @@ export function registerLinweiPhoneModule(ctx) {
     })
   }
 
-  // 2. 动态上下文提醒（仅清醒且有未读微信/新动态时注入；其余 0 Token 静默）
+  // 2. 动态上下文提醒（手机聊天/朋友圈模式精简指令 + 清醒且有未读时注入；其余 0 Token 静默）
   if (typeof tavern.turnSection === 'function') {
     tavern.turnSection({
       name: 'linwei-phone-inbox',
       position: 'after',
-      async text({ gameId, turn }) {
+      async text({ gameId, turn, input }) {
         if (!gameId) return ''
         const { state, head } = await loadPhoneState(gameId, Number(turn) || null)
         const context = await readCurrentContext(gameId, Number(turn) || head.turn)
-        return buildPhoneTurnReminder(state, context)
+        return buildPhoneTurnReminder(state, context, input)
       },
     })
   }

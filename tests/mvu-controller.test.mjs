@@ -1948,6 +1948,18 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
     awakeCtx,
   )
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
+  assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx, '早安，今天想吃什么？'), '', '普通非手机轮次且无未读时应 0 Token 静默')
+
+  // [手机微信] / [手机朋友圈] 轮次：动态注入精简正文指令，避免长文铺陈
+  const wechatModePrompt = buildPhoneTurnReminder(afterLike.state, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上买点草莓？」')
+  assert.ok(wechatModePrompt.includes('手机聊天模式'))
+  assert.ok(wechatModePrompt.includes('phone_wechat'))
+  assert.ok(wechatModePrompt.includes('不需要大段描写'))
+
+  const momentModePrompt = buildPhoneTurnReminder(afterLike.state, awakeCtx, '[手机朋友圈] 我发了条新朋友圈：「楼下花开了」')
+  assert.ok(momentModePrompt.includes('手机朋友圈互动模式'))
+  assert.ok(momentModePrompt.includes('phone_moment'))
+  assert.ok(momentModePrompt.includes('不需要大段描写'))
 })
 
 test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线回退快照恢复 / publishState 实时推送', async () => {
@@ -2050,6 +2062,11 @@ test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线�
   })
   assert.equal(sendRes.triggerMainChat, true)
   assert.equal(sendRes.phone.messages.length, 1)
+
+  // turnSection 收到 [手机微信] 输入时注入精简正文指令 + 未读提醒
+  const secWechat = await turnSections[0].text({ gameId, turn: 1, input: sendRes.mainChatText })
+  assert.ok(secWechat.includes('手机聊天模式'))
+  assert.ok(secWechat.includes('在咖啡馆画画吗？'))
 
   // Turn 2: 前台流式生成期间调用 phone_wechat（挂起缓冲 + 立刻 publishState）
   generating = true
