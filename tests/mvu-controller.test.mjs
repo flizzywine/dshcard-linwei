@@ -1951,14 +1951,19 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx, '早安，今天想吃什么？'), '', '普通非手机轮次且无未读时应 0 Token 静默')
 
-  // [手机微信] / [手机朋友圈] 轮次：动态注入二选一分支指令（分支 A 模仿真实人类不限条数与长短+简洁 Markdown 引用行逐条列出；分支 B 不回手机改为输出正文）
+  // [手机微信] / [手机朋友圈] 轮次：动态注入二选一分支指令（分支 A 模仿真实人类不限条数与长短+独立 Markdown 引用块空行分隔；分支 B 不回手机改为输出正文）
   const wechatModePrompt = buildPhoneTurnReminder(afterLike.state, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上买点草莓？」')
   assert.ok(wechatModePrompt.includes('分支 A'))
   assert.ok(wechatModePrompt.includes('条数与长短不限'))
   assert.equal(wechatModePrompt.includes('1~3 次'), false, '不应硬性限制回复条数为 1~3 次')
   assert.ok(wechatModePrompt.includes('不写多余环境描写或故事剧情推进'))
-  assert.ok(wechatModePrompt.includes('Markdown 引用行'))
+  assert.ok(wechatModePrompt.includes('Markdown 引用块'))
   assert.ok(wechatModePrompt.includes('> **林微**（微信）：消息原文'))
+  assert.ok(wechatModePrompt.includes('两条之间必须空一行'))
+  assert.ok(
+    wechatModePrompt.includes('> **林微**（微信）：好呀，正好我也还没吃 😊\n\n     > **林微**（微信）：不过我下午一点半要去咖啡馆写生'),
+    '应包含多条独立引用块之间空一行的示范',
+  )
   assert.equal(wechatModePrompt.includes('📱 林微回复了微信。'), false, '不应再要求输出机械的「📱 林微回复了微信。」占位')
   assert.ok(wechatModePrompt.includes('分支 B'))
   assert.ok(wechatModePrompt.includes('不调用 phone_wechat'))
@@ -1973,8 +1978,9 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.ok(momentModePrompt.includes('分支 A'))
   assert.ok(momentModePrompt.includes('phone_moment'))
   assert.ok(momentModePrompt.includes('不写多余环境描写或故事剧情推进'))
-  assert.ok(momentModePrompt.includes('Markdown 引用行'))
+  assert.ok(momentModePrompt.includes('Markdown 引用块'))
   assert.ok(momentModePrompt.includes('> **林微**（朋友圈）：动态/评论内容'))
+  assert.ok(momentModePrompt.includes('多条之间必须空一行'))
   assert.equal(momentModePrompt.includes('📱 林微互动了朋友圈。'), false, '不应再要求输出机械的「📱 林微互动了朋友圈。」占位')
   assert.ok(momentModePrompt.includes('分支 B'))
 })
