@@ -381,6 +381,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   )
   for (const entry of updateList) {
     assert.equal(entry.content.includes('<%'), false, `${entry.comment} 应为纯中文零 EJS`)
+    assert.doesNotMatch(
+      entry.content,
+      /mvu_submit_update|operations|op=|JSON\s*Patch|整对象替换|精确路径/i,
+      `${entry.comment} 不应包含引擎底层协议套话`,
+    )
   }
 
   assert.equal(dynamicWorldbookEntries.length, 11)
