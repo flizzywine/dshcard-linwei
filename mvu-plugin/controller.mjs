@@ -58,34 +58,18 @@ export const PERIOD_OUTFITS = Object.freeze([
 ])
 
 /**
- * 变量双维度权属声明：
- * - codeOnly（仅程序管理，后台 LLM 完全不可见，越权写入自动剥离）
- * - coManaged（共同管理：LLM 按剧情提议/覆写，程序执行调制与默认推进）
+ * 变量双维度权属声明（非派生部分）：
+ * - codeOnly：仅由 tick 推进或硬门槛置位的有状态程序变量；所有 derived DAG 目标路径由引擎自动归入 codeOnly，无需重复声明
+ * - coManaged：共同管理变量（LLM 按剧情提议/覆写，程序执行调制与默认推进）
  * - 未列出的变量默认归属仅 LLM 管理
  */
 export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   codeOnly: [
     '/时空/累计天数',
     '/时空/当前时间',
-    '/时空/星期',
-    '/时空/时段',
-    '/时空/是否同处一室',
     '/日程/今日作息概要',
-    '/日程/林微当前去向',
-    '/日程/林微在场状态',
-    '/生理周期/周期天数',
-    '/生理周期/周期阶段',
-    '/生理周期/体感状态',
     '/关系/阶段索引',
-    '/关系/关系阶段',
-    '/关系/阶段好感上限',
-    '/关系/当前阶段任务/好感达标',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
-    '/系统门控/时空注入计数',
-    '/系统门控/应当注入时空',
-    '/系统门控/距上次时空注入轮数',
-    '/系统门控/应当注入日程',
-    '/系统门控/应当注入地点',
   ],
   coManaged: [
     '/关系/好感度',
@@ -107,12 +91,6 @@ function hasOperationOn(ops, targetPath) {
   return ops.some(op => normalizePointer(op?.path) === target)
 }
 
-function hasExplicitPath(explicitPaths, targetPath) {
-  if (!Array.isArray(explicitPaths) || !explicitPaths.length) return false
-  const target = normalizePointer(targetPath)
-  return explicitPaths.some(p => normalizePointer(p) === target)
-}
-
 export function parseClockMinutes(clockText) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
   if (!match) return 12 * 60
@@ -128,48 +106,25 @@ export function formatClockMinutes(totalMinutes) {
   return `${hh}:${mm}`
 }
 
-/**
- * [时空推进与跨日级联]
- * 由 LLM 提交的 /时空/本轮经过分钟 驱动时钟推进并自动按 24:00 跨日进位；
- * 若本轮 LLM 未修改 本轮经过分钟，则默认推进 +2 分钟（彻底避免 LLM 算 60 进制）。
- */
-export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperations }) {
-  const baseMinutes = parseClockMinutes(baseline?.时空?.当前时间)
-  const touchedElapsed =
-    hasOperationOn(llmOperations, '/时空/本轮经过分钟') ||
-    hasOperationOn(toolOperations, '/时空/本轮经过分钟')
-  const rawElapsed = touchedElapsed ? Number(state?.时空?.本轮经过分钟) : DEFAULT_TURN_MINUTES
-  const elapsedMinutes = Number.isFinite(rawElapsed)
-    ? Math.max(0, Math.min(720, Math.round(rawElapsed)))
-    : DEFAULT_TURN_MINUTES
-
-  const nextTotal = baseMinutes + elapsedMinutes
-  const daysAdded = Math.floor(nextTotal / 1440)
-  const nextTime = formatClockMinutes(nextTotal)
-  const baseDay = Math.max(1, Math.floor(Number(baseline?.时空?.累计天数) || 1))
-  const nextDay = baseDay + daysAdded
-
-  return { elapsedMinutes, daysAdded, nextTime, nextDay }
+export function computeCycleDay(day) {
+  const normalizedDay = Math.max(1, Math.floor(Number(day) || 1))
+  return ((((INITIAL_CYCLE_DAY - 1 + (normalizedDay - 1)) % 28) + 28) % 28) + 1
 }
 
-/**
- * [时空派生字段重算]
- * 根据累计天数、当前时间、双方位置与在场状态，纯函数派生星期、时段与是否同处一室。
- */
-export function deriveTimeSpaceFields(state, presenceStatus) {
-  const day = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
-  const weekday = WEEKDAYS[(day - 1) % 7]
-  const timeSlot = resolveTimeSlot(state?.时空?.当前时间)
+export function resolveCyclePhase(cycleDay) {
+  const day = Math.max(1, Math.min(28, Math.floor(Number(cycleDay) || 1)))
+  if (day <= 5) return '生理期'
+  if (day <= 13) return '卵泡期'
+  if (day <= 16) return '排卵期'
+  if (day >= 25) return '经前敏感'
+  return '黄体期'
+}
 
-  const heroLoc = String(state?.时空?.主角位置 || '')
-  const linweiLoc = String(state?.时空?.林微位置 || '')
-  const isTogether = Boolean(heroLoc && heroLoc === linweiLoc && presenceStatus === '同处一室')
-
-  return {
-    '/时空/星期': weekday,
-    '/时空/时段': timeSlot,
-    '/时空/是否同处一室': isTogether,
-  }
+export function resolveCycleSensation(cycleDay, cyclePhase) {
+  const phase = String(cyclePhase || resolveCyclePhase(cycleDay))
+  if (phase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
+  if (phase === '经前敏感') return '情绪略微脆弱，更需要温柔倾听'
+  return '平稳'
 }
 
 export function resolveTimeSlot(clockText) {
@@ -186,151 +141,6 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
   if (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) return '洗浴中'
   if (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60)) return '已入睡'
   return heroLoc && heroLoc === linweiLoc ? '同处一室' : '各自独处'
-}
-
-/**
- * [纯程序多维注入门控]
- * 维护 /系统门控/*（codeOnly，后台 LLM 与状态栏均不可见），供 registerWorldbookGate 统一控制前台时空/日程/地点条目的动态开关：
- * 1) 应当注入时空：跨日、跨时段、本轮经过分钟 >= 30、主角或林微位置/在场变化、或距上次注入轮数 >= 5 时放行并递增计数；其余短对话静默；
- * 2) 应当注入日程：跨日、日程段切换或陪伴延后说明变化时放行，其余轮次静默；
- * 3) 应当注入地点：主角/林微地点变化或阶段晋升解锁新地点时放行，其余轮次静默；
- * 4) 兼容旧局兜底：若旧局 stat_data 快照中尚无 系统门控 对象（官方 MVU 严格 schema 禁止凭空新增顶层键），安全跳过写入。
- */
-export function evaluateInjectionGates({
-  baseline,
-  state,
-  timeRes,
-  dailyRes,
-  nextStageIdx,
-}) {
-  const gateState = state?.系统门控
-  if (!gateState || typeof gateState !== 'object' || Array.isArray(gateState)) {
-    return {}
-  }
-
-  const prevSlot = String(baseline?.时空?.时段 || resolveTimeSlot(baseline?.时空?.当前时间))
-  const nextSlot = resolveTimeSlot(timeRes.nextTime)
-  const prevHeroLoc = String(baseline?.时空?.主角位置 || '')
-  const nextHeroLoc = String(state?.时空?.主角位置 || '')
-  const prevLinweiLoc = String(baseline?.时空?.林微位置 || '')
-  const curLinweiLoc = String(dailyRes?.nextLinweiLoc || state?.时空?.林微位置 || '')
-  const prevPresence = String(
-    baseline?.日程?.林微在场状态 || resolvePresenceStatus(baseline?.时空?.当前时间, prevHeroLoc, prevLinweiLoc),
-  )
-  const nextPresence = resolvePresenceStatus(timeRes.nextTime, nextHeroLoc, curLinweiLoc)
-
-  const prevGap = Math.max(0, Math.floor(Number(baseline?.系统门控?.距上次时空注入轮数 ?? gateState.距上次时空注入轮数) || 0))
-  const prevCount = Math.max(0, Math.floor(Number(baseline?.系统门控?.时空注入计数 ?? gateState.时空注入计数) || 0))
-
-  const locationChanged = prevHeroLoc !== nextHeroLoc || prevLinweiLoc !== curLinweiLoc
-  const shouldInjectTimeSpace =
-    timeRes.daysAdded > 0 ||
-    prevSlot !== nextSlot ||
-    timeRes.elapsedMinutes >= 30 ||
-    locationChanged ||
-    prevPresence !== nextPresence ||
-    prevGap >= 5
-
-  const prevCycleDay = Math.max(1, Math.min(28, Math.floor(Number(baseline?.生理周期?.周期天数) || 1)))
-  const prevSchedSlot = resolveScheduleSlot(baseline?.时空?.当前时间, baseline?.日程?.今日作息概要, prevCycleDay <= 5)
-  const nextSchedSlot = resolveScheduleSlot(timeRes.nextTime, dailyRes?.scheduleSummary, dailyRes?.nextCycleDay <= 5)
-  const prevDelay = String(baseline?.日程?.陪伴延后说明 || '无').trim() || '无'
-  const nextDelay = String(dailyRes?.delayNote || state?.日程?.陪伴延后说明 || '无').trim() || '无'
-  const shouldInjectSchedule =
-    timeRes.daysAdded > 0 ||
-    prevSchedSlot.location !== nextSchedSlot.location ||
-    prevSchedSlot.activity !== nextSchedSlot.activity ||
-    prevDelay !== nextDelay
-
-  const prevStageIdx = Math.max(1, Math.min(4, Math.floor(Number(baseline?.关系?.阶段索引) || 1)))
-  const curStageIdx = Math.max(1, Math.min(4, Math.floor(Number(nextStageIdx || state?.关系?.阶段索引) || 1)))
-  const shouldInjectLocations = locationChanged || curStageIdx !== prevStageIdx
-
-  return {
-    '/系统门控/应当注入时空': shouldInjectTimeSpace,
-    ...(shouldInjectTimeSpace
-      ? {
-          '/系统门控/时空注入计数': prevCount + 1,
-          '/系统门控/距上次时空注入轮数': 0,
-        }
-      : {
-          '/系统门控/距上次时空注入轮数': prevGap + 1,
-        }),
-    '/系统门控/应当注入日程': shouldInjectSchedule,
-    '/系统门控/应当注入地点': shouldInjectLocations,
-  }
-}
-
-/**
- * [生理周期与每日作息跨日推进]
- * 跨日时按 (prev % 28) + 1 推进周期天数，并用 seededRandom('daily-schedule') / ('daily-outfit')
- * 确定性生成次日作息与穿搭；生理期（第 1~5 天）自动过滤外出写生改为室内休息，并切换保暖居家穿搭。
- */
-export function advanceCycleAndDailyState({
-  baseline,
-  state,
-  daysAdded,
-  nextTime,
-  llmOperations,
-  toolOperations,
-  seededRandom,
-}) {
-  const set = {}
-  const signals = []
-  const baseCycleDay = Math.max(1, Math.min(28, Math.floor(Number(baseline?.生理周期?.周期天数) || 1)))
-  const nextCycleDay = daysAdded > 0 ? ((baseCycleDay - 1 + daysAdded) % 28) + 1 : baseCycleDay
-  const isPeriod = nextCycleDay <= 5
-
-  let scheduleSummary = String(state?.日程?.今日作息概要 || NORMAL_DAILY_SCHEDULES[0].summary)
-
-  if (daysAdded > 0) {
-    set['/生理周期/周期天数'] = nextCycleDay
-    const schedulePool = isPeriod ? PERIOD_DAILY_SCHEDULES : NORMAL_DAILY_SCHEDULES
-    const pickedSchedule = seededRandom('daily-schedule').pick(schedulePool)
-    scheduleSummary = pickedSchedule.summary
-    set['/日程/今日作息概要'] = scheduleSummary
-
-    const outfitTouched =
-      hasOperationOn(llmOperations, '/记忆与扩展/预留扩展/当前衣着简述') ||
-      hasOperationOn(toolOperations, '/记忆与扩展/预留扩展/当前衣着简述')
-    if (!outfitTouched) {
-      const outfitPool = isPeriod ? PERIOD_OUTFITS : NORMAL_OUTFITS
-      set['/记忆与扩展/预留扩展/当前衣着简述'] = seededRandom('daily-outfit').pick(outfitPool)
-    }
-
-    const cycleTag = isPeriod ? '（生理期，下午改为室内休息）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
-    signals.push(`跨日进入第 ${Math.max(1, Number(baseline?.时空?.累计天数 || 1) + daysAdded)} 天${cycleTag}`)
-  }
-
-  // 解析当前时刻对应的默认作息地点与陪伴延后清理
-  const minutes = parseClockMinutes(nextTime)
-  const delayTouched = hasOperationOn(llmOperations, '/日程/陪伴延后说明')
-  const locTouched = hasOperationOn(llmOperations, '/时空/林微位置')
-  let delayNote = String(state?.日程?.陪伴延后说明 || '无').trim() || '无'
-
-  const heroLoc = String(state?.时空?.主角位置 || '')
-  const currentLinweiLoc = String(state?.时空?.林微位置 || '')
-  const isBedOrBath = minutes >= 21 * 60 + 45 || minutes < 7 * 60
-
-  if (!delayTouched && delayNote !== '无') {
-    if (daysAdded > 0 || isBedOrBath || (heroLoc && currentLinweiLoc && heroLoc !== currentLinweiLoc)) {
-      delayNote = '无'
-      set['/日程/陪伴延后说明'] = '无'
-    }
-  }
-
-  const slot = resolveScheduleSlot(nextTime, scheduleSummary, isPeriod)
-  let nextLinweiLoc = currentLinweiLoc || slot.location
-  if (!locTouched) {
-    if (delayNote !== '无' && !isBedOrBath && daysAdded === 0) {
-      nextLinweiLoc = currentLinweiLoc || slot.location
-    } else {
-      nextLinweiLoc = slot.location
-      if (nextLinweiLoc !== currentLinweiLoc) set['/时空/林微位置'] = nextLinweiLoc
-    }
-  }
-
-  return { set, signals, nextCycleDay, nextLinweiLoc, delayNote, scheduleSummary }
 }
 
 export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
@@ -369,87 +179,106 @@ export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
 }
 
 /**
- * [生理周期与日程派生重算]
- * 1) 由 /时空/累计天数 联动推算 /生理周期/周期天数（以第 1 天 = 周期第 27 天为基准按 28 天循环）；
- *    若本轮（如 /force）显式修改了 /生理周期/周期天数，则优先保留显式值；
- * 2) 根据最终生效的周期天数派生 5 阶段与体感文案；
- * 3) 根据当前时间、双方位置与陪伴延后说明派生在场状态与当前去向。
+ * [时空推进与跨日级联]
+ * 由 LLM 提交的 /时空/本轮经过分钟 驱动时钟推进并自动按 24:00 跨日进位；
+ * 若本轮 LLM 未修改 本轮经过分钟，则默认推进 +2 分钟（彻底避免 LLM 算 60 进制）。
  */
-export function deriveCycleAndScheduleFields(state, { baseline, explicitPaths } = {}) {
-  const rawStateCycleDay = Number(state?.生理周期?.周期天数)
-  const stateCycleDay = Number.isFinite(rawStateCycleDay)
-    ? Math.max(1, Math.min(28, Math.floor(rawStateCycleDay)))
-    : null
+export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperations }) {
+  const baseMinutes = parseClockMinutes(baseline?.时空?.当前时间)
+  const touchedElapsed =
+    hasOperationOn(llmOperations, '/时空/本轮经过分钟') ||
+    hasOperationOn(toolOperations, '/时空/本轮经过分钟')
+  const rawElapsed = touchedElapsed ? Number(state?.时空?.本轮经过分钟) : DEFAULT_TURN_MINUTES
+  const elapsedMinutes = Number.isFinite(rawElapsed)
+    ? Math.max(0, Math.min(720, Math.round(rawElapsed)))
+    : DEFAULT_TURN_MINUTES
+
+  const nextTotal = baseMinutes + elapsedMinutes
+  const daysAdded = Math.floor(nextTotal / 1440)
+  const nextTime = formatClockMinutes(nextTotal)
   const baseDay = Math.max(1, Math.floor(Number(baseline?.时空?.累计天数) || 1))
-  const stateDay = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
-  const dayDelta = baseline ? stateDay - baseDay : 0
+  const nextDay = baseDay + daysAdded
+
+  return { elapsedMinutes, daysAdded, nextTime, nextDay }
+}
+
+/**
+ * [每日作息、穿搭与陪伴延后推进]
+ * 跨日时用 seededRandom('daily-schedule') / ('daily-outfit') 确定性生成次日作息与穿搭；
+ * 生理期（第 1~5 天）自动过滤外出写生改为室内休息，并切换保暖居家穿搭；
+ * 非跨日时按当前时刻作息表更新林微默认位置，并在分开/就寝/洗浴时自动清理陪伴延后说明。
+ */
+export function advanceCycleAndDailyState({
+  baseline,
+  state,
+  daysAdded,
+  nextDay,
+  nextTime,
+  llmOperations,
+  toolOperations,
+  seededRandom,
+}) {
+  const set = {}
+  const signals = []
+  const resolvedNextDay = Math.max(
+    1,
+    Math.floor(Number(nextDay || Number(baseline?.时空?.累计天数 || 1) + daysAdded) || 1),
+  )
   const baseCycleDay = Number.isFinite(Number(baseline?.生理周期?.周期天数))
     ? Math.max(1, Math.min(28, Math.floor(Number(baseline.生理周期.周期天数))))
-    : ((((INITIAL_CYCLE_DAY - 1 + (baseDay - 1)) % 28) + 28) % 28) + 1
-  const cycleDayExplicit =
-    hasExplicitPath(explicitPaths, '/生理周期/周期天数') ||
-    Boolean(baseline && stateCycleDay !== null && stateCycleDay !== baseCycleDay)
+    : computeCycleDay(baseline?.时空?.累计天数 || 1)
+  const nextCycleDay = daysAdded > 0 ? computeCycleDay(resolvedNextDay) : baseCycleDay
+  const isPeriod = nextCycleDay <= 5
 
-  let cycleDay
-  if (cycleDayExplicit && stateCycleDay !== null) {
-    cycleDay = stateCycleDay
-  } else if (baseline && dayDelta !== 0) {
-    cycleDay = ((((baseCycleDay - 1 + dayDelta) % 28) + 28) % 28) + 1
-  } else if (stateCycleDay !== null) {
-    cycleDay = stateCycleDay
-  } else {
-    cycleDay = ((((INITIAL_CYCLE_DAY - 1 + (stateDay - 1)) % 28) + 28) % 28) + 1
+  let scheduleSummary = String(state?.日程?.今日作息概要 || NORMAL_DAILY_SCHEDULES[0].summary)
+
+  if (daysAdded > 0) {
+    const schedulePool = isPeriod ? PERIOD_DAILY_SCHEDULES : NORMAL_DAILY_SCHEDULES
+    const pickedSchedule = seededRandom('daily-schedule').pick(schedulePool)
+    scheduleSummary = pickedSchedule.summary
+    set['/日程/今日作息概要'] = scheduleSummary
+
+    const outfitTouched =
+      hasOperationOn(llmOperations, '/记忆与扩展/预留扩展/当前衣着简述') ||
+      hasOperationOn(toolOperations, '/记忆与扩展/预留扩展/当前衣着简述')
+    if (!outfitTouched) {
+      const outfitPool = isPeriod ? PERIOD_OUTFITS : NORMAL_OUTFITS
+      set['/记忆与扩展/预留扩展/当前衣着简述'] = seededRandom('daily-outfit').pick(outfitPool)
+    }
+
+    const cycleTag = isPeriod ? '（生理期，下午改为室内休息）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
+    signals.push(`跨日进入第 ${resolvedNextDay} 天${cycleTag}`)
   }
 
-  let phase = '黄体期'
-  if (cycleDay <= 5) phase = '生理期'
-  else if (cycleDay <= 13) phase = '卵泡期'
-  else if (cycleDay <= 16) phase = '排卵期'
-  else if (cycleDay >= 25) phase = '经前敏感'
+  // 解析当前时刻对应的默认作息地点与陪伴延后清理
+  const minutes = parseClockMinutes(nextTime)
+  const delayTouched = hasOperationOn(llmOperations, '/日程/陪伴延后说明')
+  const locTouched = hasOperationOn(llmOperations, '/时空/林微位置')
+  let delayNote = String(state?.日程?.陪伴延后说明 || '无').trim() || '无'
 
-  const sensation =
-    phase === '生理期'
-      ? '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
-      : phase === '经前敏感'
-        ? '情绪略微脆弱，更需要温柔倾听'
-        : '平稳'
-
-  const clockText = String(state?.时空?.当前时间 || '12:00')
-  const minutes = parseClockMinutes(clockText)
   const heroLoc = String(state?.时空?.主角位置 || '')
-  const linweiLoc = String(state?.时空?.林微位置 || '')
-  const delayNote = String(state?.日程?.陪伴延后说明 || '无').trim()
+  const currentLinweiLoc = String(state?.时空?.林微位置 || '')
+  const isBedOrBath = minutes >= 21 * 60 + 45 || minutes < 7 * 60
 
-  let presenceStatus = heroLoc && heroLoc === linweiLoc ? '同处一室' : '各自独处'
-  if (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) {
-    presenceStatus = '洗浴中'
-  } else if (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60)) {
-    presenceStatus = '已入睡'
+  if (!delayTouched && delayNote !== '无') {
+    if (daysAdded > 0 || isBedOrBath || (heroLoc && currentLinweiLoc && heroLoc !== currentLinweiLoc)) {
+      delayNote = '无'
+      set['/日程/陪伴延后说明'] = '无'
+    }
   }
 
-  const slot = resolveScheduleSlot(clockText, state?.日程?.今日作息概要, phase === '生理期')
-  let currentActivity = slot.activity
-  if (presenceStatus === '洗浴中') {
-    currentActivity = '正在浴室洗热水澡'
-  } else if (presenceStatus === '已入睡') {
-    currentActivity = '已在卧室休息入睡'
-  } else if (delayNote && delayNote !== '无') {
-    currentActivity = `在${linweiLoc}陪伴陈言（${delayNote}）`
-  } else if (linweiLoc && linweiLoc !== slot.location) {
-    currentActivity = `在${linweiLoc}活动`
+  const slot = resolveScheduleSlot(nextTime, scheduleSummary, isPeriod)
+  let nextLinweiLoc = currentLinweiLoc || slot.location
+  if (!locTouched) {
+    if (delayNote !== '无' && !isBedOrBath && daysAdded === 0) {
+      nextLinweiLoc = currentLinweiLoc || slot.location
+    } else {
+      nextLinweiLoc = slot.location
+      if (nextLinweiLoc !== currentLinweiLoc) set['/时空/林微位置'] = nextLinweiLoc
+    }
   }
 
-  return {
-    cycleDay,
-    presenceStatus,
-    set: {
-      ...(!cycleDayExplicit ? { '/生理周期/周期天数': cycleDay } : {}),
-      '/生理周期/周期阶段': phase,
-      '/生理周期/体感状态': sensation,
-      '/日程/林微在场状态': presenceStatus,
-      '/日程/林微当前去向': currentActivity,
-    },
-  }
+  return { set, signals, nextCycleDay, nextLinweiLoc, delayNote, scheduleSummary }
 }
 
 /**
@@ -567,19 +396,198 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay
 }
 
 /**
- * [关系派生字段重算]
- * 根据阶段索引同步关系阶段名称与阶段好感上限（25/55/80/100），并重算好感达标状态。
+ * [声明式派生变量依赖图（MVU Derived DAG）]
+ * 全部 16 个纯派生变量由 DSH Tavern 引擎按拓扑顺序自动级联求值：
+ * - 自动归类为 codeOnly（后台 LLM 不可见，非 /force 越权写入自动剥离）；
+ * - /force 显式覆写中间节点（如 /生理周期/周期天数=15）时，引擎自动保护该节点不被上游覆盖，并立即按新值重算下游；
+ * - /系统门控/* 全部挂载 when: ({ has }) => has('/系统门控') 守卫，兼容旧局缺少容器时安全跳过。
  */
-export function deriveRelationshipFields(state) {
-  const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(state?.关系?.阶段索引) || 1)))
-  const stageInfo = STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]
-  const affection = Math.round(Number(state?.关系?.好感度) || 0)
-  return {
-    '/关系/关系阶段': stageInfo.name,
-    '/关系/阶段好感上限': stageInfo.cap,
-    '/关系/当前阶段任务/好感达标': affection >= stageInfo.cap,
-  }
-}
+export const LINWEI_MVU_DERIVED = Object.freeze({
+  '/时空/星期': {
+    deps: ['/时空/累计天数'],
+    description: '由累计天数按 7 天循环推算星期（第 1 天为周一）',
+    compute: ({ get }) => WEEKDAYS[(Math.max(1, Math.floor(Number(get('/时空/累计天数')) || 1)) - 1) % 7],
+  },
+  '/时空/时段': {
+    deps: ['/时空/当前时间'],
+    description: '由当前时间映射为深夜 / 上午 / 午后 / 傍晚 / 夜晚',
+    compute: ({ get }) => resolveTimeSlot(get('/时空/当前时间')),
+  },
+  '/日程/林微在场状态': {
+    deps: ['/时空/当前时间', '/时空/主角位置', '/时空/林微位置'],
+    description: '结合当前时间与双方位置判断同处一室、各自独处、洗浴中或已入睡',
+    compute: ({ get }) =>
+      resolvePresenceStatus(
+        get('/时空/当前时间'),
+        String(get('/时空/主角位置') || ''),
+        String(get('/时空/林微位置') || ''),
+      ),
+  },
+  '/时空/是否同处一室': {
+    deps: ['/时空/主角位置', '/时空/林微位置', '/日程/林微在场状态'],
+    description: '判断陈言与林微是否在同一地点且处于同处一室状态',
+    compute: ({ get }) => {
+      const heroLoc = String(get('/时空/主角位置') || '')
+      const linweiLoc = String(get('/时空/林微位置') || '')
+      return Boolean(heroLoc && heroLoc === linweiLoc && get('/日程/林微在场状态') === '同处一室')
+    },
+  },
+  '/生理周期/周期天数': {
+    deps: ['/时空/累计天数'],
+    description: '由累计天数按 28 天周期循环推算（第 1 天对应周期第 27 天）',
+    compute: ({ get }) => computeCycleDay(get('/时空/累计天数')),
+  },
+  '/生理周期/周期阶段': {
+    deps: ['/生理周期/周期天数'],
+    description: '由周期天数映射 5 阶段：生理期(1-5)/卵泡期(6-13)/排卵期(14-16)/黄体期(17-24)/经前敏感(25-28)',
+    compute: ({ get }) => resolveCyclePhase(get('/生理周期/周期天数')),
+  },
+  '/生理周期/体感状态': {
+    deps: ['/生理周期/周期天数', '/生理周期/周期阶段'],
+    description: '由周期天数与周期阶段映射生理期/经前敏感体感与情绪提示',
+    compute: ({ get }) => resolveCycleSensation(get('/生理周期/周期天数'), get('/生理周期/周期阶段')),
+  },
+  '/日程/林微当前去向': {
+    deps: [
+      '/时空/当前时间',
+      '/时空/林微位置',
+      '/日程/今日作息概要',
+      '/日程/陪伴延后说明',
+      '/日程/林微在场状态',
+      '/生理周期/周期阶段',
+    ],
+    description: '综合时刻、作息表、在场状态、陪伴延后与生理期状态派生林微当前去向文案',
+    compute: ({ get }) => {
+      const clockText = String(get('/时空/当前时间') || '12:00')
+      const linweiLoc = String(get('/时空/林微位置') || '')
+      const delayNote = String(get('/日程/陪伴延后说明') || '无').trim()
+      const presenceStatus = String(get('/日程/林微在场状态') || '')
+      const isPeriod = String(get('/生理周期/周期阶段') || '') === '生理期'
+      const slot = resolveScheduleSlot(clockText, get('/日程/今日作息概要'), isPeriod)
+      if (presenceStatus === '洗浴中') return '正在浴室洗热水澡'
+      if (presenceStatus === '已入睡') return '已在卧室休息入睡'
+      if (delayNote && delayNote !== '无') return `在${linweiLoc}陪伴陈言（${delayNote}）`
+      if (linweiLoc && linweiLoc !== slot.location) return `在${linweiLoc}活动`
+      return slot.activity
+    },
+  },
+  '/关系/关系阶段': {
+    deps: ['/关系/阶段索引'],
+    description: '由阶段索引(1-4)映射关系阶段名称（陌生合租 / 渐渐熟络 / 心照不宣 / 正式恋爱）',
+    compute: ({ get }) => {
+      const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(get('/关系/阶段索引')) || 1)))
+      return (STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]).name
+    },
+  },
+  '/关系/阶段好感上限': {
+    deps: ['/关系/阶段索引'],
+    description: '由阶段索引(1-4)映射当前阶段好感度上限（25 / 55 / 80 / 100）',
+    compute: ({ get }) => {
+      const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(get('/关系/阶段索引')) || 1)))
+      return (STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]).cap
+    },
+  },
+  '/关系/当前阶段任务/好感达标': {
+    deps: ['/关系/好感度', '/关系/阶段好感上限'],
+    description: '判断当前好感度是否达到本阶段好感上限',
+    compute: ({ get }) => Math.round(Number(get('/关系/好感度')) || 0) >= Number(get('/关系/阶段好感上限') || 25),
+  },
+  '/系统门控/应当注入时空': {
+    deps: ['/时空/累计天数', '/时空/当前时间', '/时空/时段', '/时空/主角位置', '/时空/林微位置', '/日程/林微在场状态'],
+    when: ({ has }) => has('/系统门控'),
+    description: '跨日、跨时段、本轮经过≥30分钟、位置/在场变化或距上次注入≥5轮时放行时空条目注入',
+    compute: ({ get, getPrevious }) => {
+      const prevDay = Math.max(1, Math.floor(Number(getPrevious('/时空/累计天数')) || 1))
+      const nextDay = Math.max(1, Math.floor(Number(get('/时空/累计天数')) || 1))
+      const prevTime = getPrevious('/时空/当前时间')
+      const nextTime = get('/时空/当前时间')
+      const prevSlot = String(getPrevious('/时空/时段') || resolveTimeSlot(prevTime))
+      const nextSlot = String(get('/时空/时段') || resolveTimeSlot(nextTime))
+      const elapsedMinutes = Math.max(
+        0,
+        nextDay * 1440 + parseClockMinutes(nextTime) - (prevDay * 1440 + parseClockMinutes(prevTime)),
+      )
+      const prevHeroLoc = String(getPrevious('/时空/主角位置') || '')
+      const nextHeroLoc = String(get('/时空/主角位置') || '')
+      const prevLinweiLoc = String(getPrevious('/时空/林微位置') || '')
+      const nextLinweiLoc = String(get('/时空/林微位置') || '')
+      const locationChanged = prevHeroLoc !== nextHeroLoc || prevLinweiLoc !== nextLinweiLoc
+      const prevPresence = String(
+        getPrevious('/日程/林微在场状态') || resolvePresenceStatus(prevTime, prevHeroLoc, prevLinweiLoc),
+      )
+      const nextPresence = String(get('/日程/林微在场状态') || '')
+      const prevGap = Math.max(0, Math.floor(Number(getPrevious('/系统门控/距上次时空注入轮数')) || 0))
+      return Boolean(
+        nextDay !== prevDay ||
+          prevSlot !== nextSlot ||
+          elapsedMinutes >= 30 ||
+          locationChanged ||
+          prevPresence !== nextPresence ||
+          prevGap >= 5,
+      )
+    },
+  },
+  '/系统门控/时空注入计数': {
+    deps: ['/系统门控/应当注入时空'],
+    when: ({ has }) => has('/系统门控'),
+    description: '本轮放行时空注入时累计递增 1',
+    compute: ({ get, getPrevious }) => {
+      const prevCount = Math.max(0, Math.floor(Number(getPrevious('/系统门控/时空注入计数')) || 0))
+      return get('/系统门控/应当注入时空') ? prevCount + 1 : prevCount
+    },
+  },
+  '/系统门控/距上次时空注入轮数': {
+    deps: ['/系统门控/应当注入时空'],
+    when: ({ has }) => has('/系统门控'),
+    description: '本轮放行时空注入时归零，否则递增 1 供 5 轮防遗忘门控判定',
+    compute: ({ get, getPrevious }) => {
+      const prevGap = Math.max(0, Math.floor(Number(getPrevious('/系统门控/距上次时空注入轮数')) || 0))
+      return get('/系统门控/应当注入时空') ? 0 : prevGap + 1
+    },
+  },
+  '/系统门控/应当注入日程': {
+    deps: ['/时空/累计天数', '/时空/当前时间', '/日程/今日作息概要', '/日程/陪伴延后说明', '/生理周期/周期天数'],
+    when: ({ has }) => has('/系统门控'),
+    description: '跨日、日程段切换或陪伴延后说明变化时放行日程条目注入',
+    compute: ({ get, getPrevious }) => {
+      const prevDay = Math.max(1, Math.floor(Number(getPrevious('/时空/累计天数')) || 1))
+      const nextDay = Math.max(1, Math.floor(Number(get('/时空/累计天数')) || 1))
+      const prevCycleDay = Math.max(1, Math.min(28, Math.floor(Number(getPrevious('/生理周期/周期天数')) || 1)))
+      const nextCycleDay = Math.max(1, Math.min(28, Math.floor(Number(get('/生理周期/周期天数')) || 1)))
+      const prevSchedSlot = resolveScheduleSlot(
+        getPrevious('/时空/当前时间'),
+        getPrevious('/日程/今日作息概要'),
+        prevCycleDay <= 5,
+      )
+      const nextSchedSlot = resolveScheduleSlot(
+        get('/时空/当前时间'),
+        get('/日程/今日作息概要'),
+        nextCycleDay <= 5,
+      )
+      const prevDelay = String(getPrevious('/日程/陪伴延后说明') || '无').trim() || '无'
+      const nextDelay = String(get('/日程/陪伴延后说明') || '无').trim() || '无'
+      return Boolean(
+        nextDay !== prevDay ||
+          prevSchedSlot.location !== nextSchedSlot.location ||
+          prevSchedSlot.activity !== nextSchedSlot.activity ||
+          prevDelay !== nextDelay,
+      )
+    },
+  },
+  '/系统门控/应当注入地点': {
+    deps: ['/时空/主角位置', '/时空/林微位置', '/关系/阶段索引'],
+    when: ({ has }) => has('/系统门控'),
+    description: '主角/林微地点变化或阶段变化解锁新地点时放行地点条目注入',
+    compute: ({ get, getPrevious }) => {
+      const locationChanged =
+        String(getPrevious('/时空/主角位置') || '') !== String(get('/时空/主角位置') || '') ||
+        String(getPrevious('/时空/林微位置') || '') !== String(get('/时空/林微位置') || '')
+      const prevStageIdx = Math.max(1, Math.min(4, Math.floor(Number(getPrevious('/关系/阶段索引')) || 1)))
+      const curStageIdx = Math.max(1, Math.min(4, Math.floor(Number(get('/关系/阶段索引')) || 1)))
+      return Boolean(locationChanged || curStageIdx !== prevStageIdx)
+    },
+  },
+})
 
 /**
  * [世界书动态开关门控]
@@ -629,6 +637,7 @@ export function createLinweiMvuController() {
   return {
     name: 'linwei-mvu-controller',
     classification: LINWEI_MVU_CLASSIFICATION,
+    derived: LINWEI_MVU_DERIVED,
     modulate(ctx) {
       return modulateAffectionProposal(ctx)
     },
@@ -643,6 +652,7 @@ export function createLinweiMvuController() {
       const dailyRes = advanceCycleAndDailyState({
         ...ctx,
         daysAdded: timeRes.daysAdded,
+        nextDay: timeRes.nextDay,
         nextTime: timeRes.nextTime,
       })
       Object.assign(set, dailyRes.set)
@@ -657,52 +667,7 @@ export function createLinweiMvuController() {
       Object.assign(set, stageRes.set)
       signals.push(...stageRes.signals)
 
-      const gateSet = evaluateInjectionGates({
-        baseline: ctx.baseline,
-        state: ctx.state,
-        timeRes,
-        dailyRes,
-        nextStageIdx: stageRes.set['/关系/阶段索引'] || ctx.state?.关系?.阶段索引,
-      })
-      Object.assign(set, gateSet)
-
       return { set, signals }
-    },
-    derive(ctx) {
-      const cycleAndSched = deriveCycleAndScheduleFields(ctx.state, {
-        baseline: ctx.baseline,
-        explicitPaths: ctx.explicitPaths,
-      })
-      const timeSpace = deriveTimeSpaceFields(ctx.state, cycleAndSched.presenceStatus)
-      const relationship = deriveRelationshipFields(ctx.state)
-      const set = {
-        ...timeSpace,
-        ...cycleAndSched.set,
-        ...relationship,
-      }
-      if (ctx.forceBypass) {
-        const baseDay = Math.max(1, Math.floor(Number(ctx.baseline?.时空?.累计天数) || 1))
-        const nextDay = Math.max(1, Math.floor(Number(ctx.state?.时空?.累计天数) || 1))
-        const gateSet = evaluateInjectionGates({
-          baseline: ctx.baseline,
-          state: ctx.state,
-          timeRes: {
-            daysAdded: Math.abs(nextDay - baseDay),
-            elapsedMinutes: 0,
-            nextTime: String(ctx.state?.时空?.当前时间 || '12:00'),
-            nextDay,
-          },
-          dailyRes: {
-            nextCycleDay: cycleAndSched.cycleDay,
-            nextLinweiLoc: String(ctx.state?.时空?.林微位置 || ''),
-            delayNote: String(ctx.state?.日程?.陪伴延后说明 || '无'),
-            scheduleSummary: String(ctx.state?.日程?.今日作息概要 || ''),
-          },
-          nextStageIdx: ctx.state?.关系?.阶段索引,
-        })
-        Object.assign(set, gateSet)
-      }
-      return { set }
     },
   }
 }

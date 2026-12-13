@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import {
   createLinweiMvuController,
   LINWEI_MVU_CLASSIFICATION,
+  LINWEI_MVU_DERIVED,
   advanceTimeAndDay,
   advanceCycleAndDailyState,
   modulateAffectionProposal,
@@ -20,6 +21,28 @@ import {
   initialVariables,
   mvuUpdateEntries,
 } from '../mvu/card-source.mjs'
+
+function resolveDshTavernDomainModule(relPath) {
+  const candidates = [
+    `/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/${relPath}`,
+    `/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/${relPath}`,
+  ]
+  const found = candidates.find(p => existsSync(p))
+  assert.ok(found, `dsh-tavern domain module ${relPath} should exist`)
+  return found
+}
+
+const {
+  buildMvuDependencyGraph,
+  compileMvuDerivedGraph,
+  mergeDerivedAutoClassification,
+} = await import(pathToFileURL(resolveDshTavernDomainModule('mvu-derived-graph.js')).href)
+const { createMvuSettlementModule } = await import(
+  pathToFileURL(resolveDshTavernDomainModule('mvu-background-settlement.js')).href,
+)
+const { isCodeOwnedPath, isCoManagedPath } = await import(
+  pathToFileURL(resolveDshTavernDomainModule('mvu-classification.js')).href,
+)
 
 function makeSeededRandom(seedParts) {
   let counter = 0
@@ -59,6 +82,16 @@ function applySet(state, set) {
     cur[segs.at(-1)] = structuredClone(value)
   }
   return next
+}
+
+function readPointer(root, ptr) {
+  const segs = String(ptr || '').replace(/^\/stat_data\//, '/').split('/').filter(Boolean)
+  let cur = root
+  for (const seg of segs) {
+    if (!cur || typeof cur !== 'object' || !(seg in cur)) return { exists: false, value: undefined }
+    cur = cur[seg]
+  }
+  return { exists: true, value: cur }
 }
 
 function runControllerTurn({ baseline, llmOperations = [], storyText = '', turn = 1, chatId = 'chat-1', branchId = 'main' }) {
@@ -103,22 +136,40 @@ function runControllerTurn({ baseline, llmOperations = [], storyText = '', turn 
   })
   state = applySet(state, tickOut?.set)
 
-  // Stage 3: derive
-  const deriveOut = ctrl.derive({
-    baseline,
-    state,
-    turn,
-    chatId,
-    branchId,
-    seededRandom,
+  // Stage 3a: declarative derived DAG evaluated in real compiled topological order
+  const compiledDag = compileMvuDerivedGraph(ctrl.derived, {
+    owner: 'linwei-mvu-controller',
+    name: ctrl.name,
+    classification: ctrl.classification,
   })
-  state = applySet(state, deriveOut?.set)
+  const deriveSet = {}
+  for (const node of compiledDag.evaluators) {
+    const evalCtx = {
+      get: p => readPointer(state, p).value,
+      has: p => readPointer(state, p).exists,
+      getPrevious: p => readPointer(baseline, p).value,
+      state: structuredClone(state),
+      previousState: structuredClone(baseline),
+      baseline: structuredClone(baseline),
+      turn,
+      chatId,
+      branchId,
+      seededRandom,
+      forceBypass: false,
+      explicitPaths: [],
+    }
+    if (typeof node.when === 'function' && !node.when(evalCtx)) continue
+    const nextVal = node.compute(evalCtx)
+    if (nextVal === undefined) continue
+    deriveSet[node.path] = nextVal
+    state = applySet(state, { [node.path]: nextVal })
+  }
 
   return {
     state,
     tickSet: tickOut?.set || {},
-    deriveSet: deriveOut?.set || {},
-    signals: [...(modOut?.signals || []), ...(tickOut?.signals || []), ...(deriveOut?.signals || [])],
+    deriveSet,
+    signals: [...(modOut?.signals || []), ...(tickOut?.signals || [])],
     modulated: modOut?.modulated || [],
   }
 }
@@ -422,23 +473,25 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   assert.deepEqual(
     codeList.map(e => e.comment),
     [
-      '01_[mvu_code] 时空推进与跨日级联',
-      '02_[mvu_code] 生理周期与每日作息',
+      '01_[mvu_code] 声明式派生变量依赖图 (DAG)',
+      '02_[mvu_code] 时空推进与每日作息',
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
     ],
   )
 
+  const dagEntry = codeList[0]
+  for (const [derivedPath, def] of Object.entries(LINWEI_MVU_DERIVED)) {
+    assert.ok(dagEntry.content.includes(derivedPath), `DAG [mvu_code] 应列出派生节点 ${derivedPath}`)
+    assert.ok(dagEntry.content.includes(def.description), `DAG [mvu_code] 应包含中文说明 ${derivedPath}`)
+  }
+
   const rawSource = readFileSync(new URL('../mvu-plugin/controller.mjs', import.meta.url), 'utf8')
   for (const fnName of [
     'advanceTimeAndDay',
-    'deriveTimeSpaceFields',
-    'evaluateInjectionGates',
     'advanceCycleAndDailyState',
-    'deriveCycleAndScheduleFields',
     'modulateAffectionProposal',
     'evaluateStagePromotion',
-    'deriveRelationshipFields',
     'resolveLinweiWorldbookGate',
   ]) {
     assert.ok(rawSource.includes(`export function ${fnName}`), `${fnName} exists in controller.mjs`)
@@ -448,12 +501,16 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration matches LINWEI_MVU_CLASSIFICATION
+  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (16) + coManaged (4)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 21)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
+  assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 16)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
   for (const p of LINWEI_MVU_CLASSIFICATION.codeOnly) {
     assert.deepEqual(extCls[p], { llm: false, code: true })
+  }
+  for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
+    assert.deepEqual(extCls[p], { llm: false, code: true, kind: 'derived' })
   }
   for (const p of LINWEI_MVU_CLASSIFICATION.coManaged) {
     assert.deepEqual(extCls[p], { llm: true, code: true })
@@ -889,67 +946,206 @@ test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展
   assert.ok(displayStat.时空 && displayStat.日程 && displayStat.生理周期 && displayStat.关系 && displayStat.记忆与扩展)
 })
 
-function runForceDeriveTurn({ baseline, forceOperations = [], turn = 1, chatId = 'chat-force', branchId = 'main' }) {
-  const ctrl = createLinweiMvuController()
-  const seededRandom = ruleId => makeSeededRandom([chatId, branchId, String(turn), ruleId])
-  let state = structuredClone(baseline)
-  const explicitPaths = []
-  for (const op of forceOperations) {
-    explicitPaths.push(op.path)
-    const segs = op.path.replace(/^\/stat_data\//, '/').split('/').filter(Boolean)
-    let cur = state
-    for (const seg of segs.slice(0, -1)) cur = cur[seg]
-    cur[segs.at(-1)] = structuredClone(op.value)
+function makeMockSettlementRuntime(appliedLog = []) {
+  return {
+    async settleMvuUpdate({ baselineVariables, command, validate }) {
+      const match = /<JSONPatch>([\s\S]*?)<\/JSONPatch>/.exec(command)
+      const ops = match ? JSON.parse(match[1]) : []
+      appliedLog.push(ops)
+      const after = structuredClone(baselineVariables)
+      for (const op of ops) {
+        const segs = String(op.path)
+          .replace(/^\/stat_data/, '')
+          .split('/')
+          .filter(Boolean)
+          .map(s => s.replace(/~1/g, '/').replace(/~0/g, '~'))
+        let parent = after.stat_data
+        for (const key of segs.slice(0, -1)) {
+          if (!parent[key] || typeof parent[key] !== 'object') parent[key] = {}
+          parent = parent[key]
+        }
+        const last = segs.at(-1)
+        if (op.op === 'delta') {
+          parent[last] = Number(((parent[last] || 0) + op.value).toPrecision(12))
+        } else if (op.op === 'remove') {
+          delete parent[last]
+        } else {
+          parent[last] = structuredClone(op.value)
+        }
+      }
+      const validation = validate({ before: baselineVariables, after })
+      return {
+        variables: after,
+        validation,
+        rejected: validation.failures.length > 0,
+        diagnostics: [],
+        effect: { changes: [] },
+      }
+    },
   }
-
-  // /force skips modulate & tick, runs only derive with explicit-path protection
-  const deriveOut = ctrl.derive({
-    baseline,
-    state,
-    turn,
-    chatId,
-    branchId,
-    seededRandom,
-    forceBypass: true,
-    explicitPaths,
-  })
-  const explicitNorm = new Set(explicitPaths.map(p => p.replace(/^\/stat_data\//, '/')))
-  const filteredSet = {}
-  for (const [ptr, val] of Object.entries(deriveOut?.set || {})) {
-    const norm = ptr.replace(/^\/stat_data\//, '/')
-    if (explicitNorm.has(norm)) continue
-    filteredSet[ptr] = val
-  }
-  state = applySet(state, filteredSet)
-  return { state, deriveSet: filteredSet }
 }
 
-test('/force 跳过 tick 仅跑 derive：改累计天数=4/阶段=3/好感=65 时联动生理周期日=2/生理期/周四/心照不宣/上限80，并点亮对应世界书', () => {
+function makeEngineController() {
+  const ctrl = createLinweiMvuController()
+  const derivedGraph = compileMvuDerivedGraph(ctrl.derived, {
+    owner: 'linwei-mvu-controller',
+    name: ctrl.name,
+    classification: ctrl.classification,
+  })
+  const classification = mergeDerivedAutoClassification(ctrl.classification, derivedGraph)
+  return {
+    owner: 'linwei-mvu-controller',
+    ...ctrl,
+    classification,
+    derivedGraph,
+  }
+}
+
+test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
+  const ctrl = createLinweiMvuController()
+  assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
+  for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
+    assert.equal(
+      LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),
+      false,
+      `derived 目标路径 ${p} 不应在 classification.codeOnly 中重复声明`,
+    )
+  }
+
+  const engineCtrl = makeEngineController()
+  const graph = buildMvuDependencyGraph([engineCtrl], { classification: engineCtrl.classification })
+  assert.equal(graph.order.length, 16)
+  assert.equal(graph.controllers.length, 1)
+  assert.equal(graph.controllers[0].derivedCount, 16)
+  assert.equal(graph.controllers[0].hasDerive, false)
+
+  // Verify topological invariants across all multi-hop chains
+  const idx = p => graph.order.indexOf(p)
+  assert.ok(idx('/生理周期/周期天数') < idx('/生理周期/周期阶段'))
+  assert.ok(idx('/生理周期/周期阶段') < idx('/生理周期/体感状态'))
+  assert.ok(idx('/生理周期/周期天数') < idx('/生理周期/体感状态'))
+  assert.ok(idx('/日程/林微在场状态') < idx('/时空/是否同处一室'))
+  assert.ok(idx('/日程/林微在场状态') < idx('/日程/林微当前去向'))
+  assert.ok(idx('/生理周期/周期阶段') < idx('/日程/林微当前去向'))
+  assert.ok(idx('/关系/阶段好感上限') < idx('/关系/当前阶段任务/好感达标'))
+  assert.ok(idx('/时空/时段') < idx('/系统门控/应当注入时空'))
+  assert.ok(idx('/日程/林微在场状态') < idx('/系统门控/应当注入时空'))
+  assert.ok(idx('/系统门控/应当注入时空') < idx('/系统门控/时空注入计数'))
+  assert.ok(idx('/系统门控/应当注入时空') < idx('/系统门控/距上次时空注入轮数'))
+  assert.ok(idx('/生理周期/周期天数') < idx('/系统门控/应当注入日程'))
+
+  // Verify auto-classification puts all 16 derived paths into codeOnly without clobbering coManaged
+  for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
+    assert.equal(isCodeOwnedPath(engineCtrl.classification, p), true, `${p} 自动归类为 codeOnly`)
+  }
+  for (const p of LINWEI_MVU_CLASSIFICATION.coManaged) {
+    assert.equal(isCoManagedPath(engineCtrl.classification, p), true, `${p} 保持 coManaged`)
+  }
+})
+
+test('真实引擎 mvu-background-settlement.js：正常游玩 tick + derived DAG 联动正确', async () => {
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+
+  const base = makeBaseline({
+    时空: { 累计天数: 2, 星期: '周二', 当前时间: '23:50', 时段: '夜晚', 主角位置: '客厅沙发', 林微位置: '林微卧室' },
+    生理周期: { 周期天数: 28, 周期阶段: '经前敏感', 体感状态: '情绪略微脆弱，更需要温柔倾听' },
+    关系: { 好感度: 20, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
+    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+  })
+
+  const res = await mod.resumeVariables({
+    operationId: 'op-normal-dag',
+    chatId: 'c1',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's1',
+    turn: 5,
+    messageId: 5,
+    swipeId: 0,
+    storyText: '陈言递上一杯热茶，两人聊完已过午夜。',
+    currentVariables: { stat_data: base },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 25 },
+        { op: 'delta', path: '/stat_data/关系/好感度', value: 4 },
+      ],
+    },
+  })
+
+  assert.equal(res.receipt.status, 'updated')
+  assert.equal(res.variables.stat_data.时空.累计天数, 3)
+  assert.equal(res.variables.stat_data.时空.当前时间, '00:15')
+  assert.equal(res.variables.stat_data.时空.星期, '周三')
+  assert.equal(res.variables.stat_data.时空.时段, '深夜')
+  assert.equal(res.variables.stat_data.生理周期.周期天数, 1)
+  assert.equal(res.variables.stat_data.生理周期.周期阶段, '生理期')
+  assert.match(res.variables.stat_data.生理周期.体感状态, /怕冷/)
+  assert.equal(res.variables.stat_data.关系.好感度, 25, '经前敏感贴心关怀 ×2 后按阶段1上限25动态封顶')
+  assert.equal(res.variables.stat_data.关系.当前阶段任务.好感达标, true)
+  assert.equal(res.variables.stat_data.系统门控.应当注入时空, true)
+  assert.equal(res.variables.stat_data.系统门控.时空注入计数, 2)
+  assert.equal(res.variables.stat_data.系统门控.距上次时空注入轮数, 0)
+  assert.equal(res.variables.stat_data.系统门控.应当注入日程, true)
+  assert.ok(res.receipt.derivedGraphEval, 'receipt 应包含 derivedGraphEval 摘要')
+  assert.deepEqual(res.receipt.derivedGraphEval.skippedExplicitPaths, [])
+})
+
+test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、好感度=65：DAG 按拓扑顺序全链路联动并点亮世界书门控', async () => {
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+
   const base = makeBaseline({
     系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
   })
-  const res = runForceDeriveTurn({
-    baseline: base,
-    forceOperations: [
-      { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
-      { op: 'replace', path: '/stat_data/关系/阶段索引', value: 3 },
-      { op: 'replace', path: '/stat_data/关系/好感度', value: 65 },
-    ],
+
+  const res = await mod.resumeVariables({
+    operationId: 'op-force-cascade',
+    chatId: 'c1',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's1',
+    turn: 2,
+    messageId: 2,
+    swipeId: 0,
+    storyText: '调试跳转到第4天、阶段3、好感65。',
+    currentVariables: { stat_data: base },
+    mvuControllers: [engineCtrl],
+    debugDirective: { instruction: '累计天数=4 阶段索引=3 好感度=65', mode: 'force', forceBypass: true },
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
+        { op: 'replace', path: '/stat_data/关系/阶段索引', value: 3 },
+        { op: 'replace', path: '/stat_data/关系/好感度', value: 65 },
+      ],
+    },
   })
 
-  assert.equal(res.state.时空.累计天数, 4)
-  assert.equal(res.state.时空.星期, '周四')
-  assert.equal(res.state.生理周期.周期天数, 2, '第1天=27 -> 第4天应联动为周期第2天')
-  assert.equal(res.state.生理周期.周期阶段, '生理期')
-  assert.match(res.state.生理周期.体感状态, /怕冷/)
-  assert.equal(res.state.关系.关系阶段, '心照不宣')
-  assert.equal(res.state.关系.阶段好感上限, 80)
-  assert.equal(res.state.关系.当前阶段任务.好感达标, false)
-  assert.equal(res.state.系统门控.应当注入时空, true)
-  assert.equal(res.state.系统门控.应当注入日程, true)
-  assert.equal(res.state.系统门控.应当注入地点, true)
+  const s = res.variables.stat_data
+  assert.equal(s.时空.累计天数, 4)
+  assert.equal(s.时空.星期, '周四')
+  assert.equal(s.生理周期.周期天数, 2, '第1天=27 -> 第4天应由 DAG 自动联动为周期第2天')
+  assert.equal(s.生理周期.周期阶段, '生理期')
+  assert.match(s.生理周期.体感状态, /怕冷/)
+  assert.equal(s.关系.关系阶段, '心照不宣')
+  assert.equal(s.关系.阶段好感上限, 80)
+  assert.equal(s.关系.当前阶段任务.好感达标, false)
+  assert.equal(s.系统门控.应当注入时空, true)
+  assert.equal(s.系统门控.时空注入计数, 2)
+  assert.equal(s.系统门控.距上次时空注入轮数, 0)
+  assert.equal(s.系统门控.应当注入日程, true)
+  assert.equal(s.系统门控.应当注入地点, true)
+  assert.deepEqual(res.receipt.derivedGraphEval.skippedExplicitPaths, [])
 
-  const fgGate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: res.state })
+  const fgGate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: s })
   assert.equal(fgGate['[生理] 生理期体感'], true, 'registerWorldbookGate 应点亮生理期体感')
   assert.equal(fgGate['[生理] 经前敏感体感'], false)
   assert.equal(fgGate['[阶段3] 心照不宣边界'], true, 'registerWorldbookGate 应点亮阶段3边界')
@@ -958,45 +1154,103 @@ test('/force 跳过 tick 仅跑 derive：改累计天数=4/阶段=3/好感=65 �
   assert.equal(fgGate['[地点] 晚风游乐场'], true)
 })
 
-test('/force 显式修改周期天数=15（单改或同改天数）：保留显式周期天数=15 且联动平稳体感，不触发经期世界书', () => {
-  // Case 1: Only override 周期天数 = 15
-  const base = makeBaseline()
-  const onlyCycle = runForceDeriveTurn({
-    baseline: base,
-    forceOperations: [{ op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 }],
+test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天数不被累计天数盖回，且下游周期阶段/体感状态立刻按 15 联动重算', async () => {
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
   })
-  assert.equal(onlyCycle.state.生理周期.周期天数, 15)
-  assert.equal(onlyCycle.state.生理周期.周期阶段, '排卵期')
-  assert.equal(onlyCycle.state.生理周期.体感状态, '平稳')
-  const gate1 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: onlyCycle.state })
+
+  // Case 1: Only override 周期天数 = 15 (累计天数 remains 1 which would compute 27)
+  const base = makeBaseline()
+  const onlyCycle = await mod.resumeVariables({
+    operationId: 'op-force-cycle-15',
+    chatId: 'c1',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's1',
+    turn: 2,
+    messageId: 2,
+    swipeId: 0,
+    storyText: '强制把生理周期设为第15天。',
+    currentVariables: { stat_data: base },
+    mvuControllers: [engineCtrl],
+    debugDirective: { instruction: '周期天数=15', mode: 'force', forceBypass: true },
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 }],
+    },
+  })
+  assert.equal(onlyCycle.variables.stat_data.生理周期.周期天数, 15, '显式周期天数=15 不被累计天数盖回 27')
+  assert.equal(onlyCycle.variables.stat_data.生理周期.周期阶段, '排卵期')
+  assert.equal(onlyCycle.variables.stat_data.生理周期.体感状态, '平稳')
+  assert.deepEqual(onlyCycle.receipt.derivedGraphEval.skippedExplicitPaths, ['/生理周期/周期天数'])
+  assert.deepEqual(onlyCycle.receipt.protectedDerivePaths, ['/stat_data/生理周期/周期天数'])
+  const gate1 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: onlyCycle.variables.stat_data })
   assert.equal(gate1['[生理] 生理期体感'], false)
   assert.equal(gate1['[生理] 经前敏感体感'], false)
 
-  // Case 2: Override BOTH 累计天数 = 4 AND 周期天数 = 15 -> 15 must NOT be overwritten by day-based 2
-  const bothChanged = runForceDeriveTurn({
-    baseline: base,
-    forceOperations: [
-      { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
-      { op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 },
-    ],
+  // Case 2: Override BOTH 累计天数 = 4 AND 周期天数 = 15 -> 15 protected from day-based 2, downstream cascades from 15
+  const bothChanged = await mod.resumeVariables({
+    operationId: 'op-force-both-15',
+    chatId: 'c1',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's1',
+    turn: 3,
+    messageId: 3,
+    swipeId: 0,
+    storyText: '同时跳到第4天且强制设为周期第15天。',
+    currentVariables: { stat_data: base },
+    mvuControllers: [engineCtrl],
+    debugDirective: { instruction: '累计天数=4 且 周期天数=15', mode: 'force', forceBypass: true },
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
+        { op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 },
+      ],
+    },
   })
-  assert.equal(bothChanged.state.时空.累计天数, 4)
-  assert.equal(bothChanged.state.时空.星期, '周四')
-  assert.equal(bothChanged.state.生理周期.周期天数, 15, '显式指定的周期天数 15 必须优先于天数推算值 2')
-  assert.equal(bothChanged.state.生理周期.周期阶段, '排卵期')
-  assert.equal(bothChanged.state.生理周期.体感状态, '平稳')
-  const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: bothChanged.state })
+  assert.equal(bothChanged.variables.stat_data.时空.累计天数, 4)
+  assert.equal(bothChanged.variables.stat_data.时空.星期, '周四')
+  assert.equal(bothChanged.variables.stat_data.生理周期.周期天数, 15, '显式指定的周期天数 15 必须优先于天数推算值 2')
+  assert.equal(bothChanged.variables.stat_data.生理周期.周期阶段, '排卵期')
+  assert.equal(bothChanged.variables.stat_data.生理周期.体感状态, '平稳')
+  assert.deepEqual(bothChanged.receipt.derivedGraphEval.skippedExplicitPaths, ['/生理周期/周期天数'])
+  const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: bothChanged.variables.stat_data })
   assert.equal(gate2['[生理] 生理期体感'], false)
   assert.equal(gate2['[生理] 经前敏感体感'], false)
 
-  // Case 3: Legacy chat without 系统门控 under /force does not emit 系统门控 writes
+  // Case 3: Legacy chat without 系统门控 under /force skips all 5 /系统门控/* nodes cleanly via when() guard
   const legacyBase = makeBaseline()
   delete legacyBase.系统门控
-  const legacyForce = runForceDeriveTurn({
-    baseline: legacyBase,
-    forceOperations: [{ op: 'replace', path: '/stat_data/时空/累计天数', value: 4 }],
+  const legacyForce = await mod.resumeVariables({
+    operationId: 'op-force-legacy',
+    chatId: 'c1',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's1',
+    turn: 4,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '旧局强制跳到第4天。',
+    currentVariables: { stat_data: legacyBase },
+    mvuControllers: [engineCtrl],
+    debugDirective: { instruction: '累计天数=4', mode: 'force', forceBypass: true },
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/累计天数', value: 4 }],
+    },
   })
-  assert.equal(legacyForce.state.生理周期.周期天数, 2)
-  assert.equal(legacyForce.state.生理周期.周期阶段, '生理期')
-  assert.equal('系统门控' in legacyForce.state, false)
+  assert.equal(legacyForce.variables.stat_data.生理周期.周期天数, 2)
+  assert.equal(legacyForce.variables.stat_data.生理周期.周期阶段, '生理期')
+  assert.equal('系统门控' in legacyForce.variables.stat_data, false)
+  assert.equal(legacyForce.receipt.derivedGraphEval.skippedGuardPaths.length, 5)
+  for (const p of [
+    '/系统门控/应当注入时空',
+    '/系统门控/时空注入计数',
+    '/系统门控/距上次时空注入轮数',
+    '/系统门控/应当注入日程',
+    '/系统门控/应当注入地点',
+  ]) {
+    assert.ok(legacyForce.receipt.derivedGraphEval.skippedGuardPaths.includes(p))
+  }
 })

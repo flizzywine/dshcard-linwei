@@ -1,14 +1,11 @@
 import { readFileSync } from 'node:fs'
 import {
   LINWEI_MVU_CLASSIFICATION,
+  LINWEI_MVU_DERIVED,
   advanceTimeAndDay,
-  deriveTimeSpaceFields,
-  evaluateInjectionGates,
   advanceCycleAndDailyState,
-  deriveCycleAndScheduleFields,
   modulateAffectionProposal,
   evaluateStagePromotion,
-  deriveRelationshipFields,
   resolveLinweiWorldbookGate,
 } from '../mvu-plugin/controller.mjs'
 
@@ -89,7 +86,7 @@ export const initialVariables = {
         周期阶段: { values: ['生理期', '卵泡期', '排卵期', '黄体期', '经前敏感'] },
       },
       classification: {
-        周期天数: { llm: false, code: true, kind: 'stateful' },
+        周期天数: { llm: false, code: true, kind: 'derived' },
         周期阶段: { llm: false, code: true, kind: 'derived' },
         体感状态: { llm: false, code: true, kind: 'derived' },
       },
@@ -174,11 +171,11 @@ export const initialVariables = {
         应当注入地点: { values: [true, false] },
       },
       classification: {
-        时空注入计数: { llm: false, code: true, kind: 'stateful' },
-        应当注入时空: { llm: false, code: true, kind: 'stateful' },
-        距上次时空注入轮数: { llm: false, code: true, kind: 'stateful' },
-        应当注入日程: { llm: false, code: true, kind: 'stateful' },
-        应当注入地点: { llm: false, code: true, kind: 'stateful' },
+        时空注入计数: { llm: false, code: true, kind: 'derived' },
+        应当注入时空: { llm: false, code: true, kind: 'derived' },
+        距上次时空注入轮数: { llm: false, code: true, kind: 'derived' },
+        应当注入日程: { llm: false, code: true, kind: 'derived' },
+        应当注入地点: { llm: false, code: true, kind: 'derived' },
       },
     },
   },
@@ -280,6 +277,23 @@ function formatCodeSnippet(sourceText, fn) {
   return `${header}\n\n\`\`\`js\n${fn.toString()}\n\`\`\``
 }
 
+function formatDerivedDagOverview(derivedSpec) {
+  const rows = [
+    '### 声明式变量依赖图（MVU Derived DAG）',
+    '共 ' + Object.keys(derivedSpec).length + ' 个声明式派生节点（自动归入 codeOnly，引擎按拓扑顺序级联求值，`/force` 显式覆写中间节点自动保护并重算下游）：',
+    '',
+    '| 派生目标路径 | 上游依赖 (deps) | 守卫 (when) | 说明 |',
+    '| --- | --- | --- | --- |',
+  ]
+  for (const [targetPath, def] of Object.entries(derivedSpec)) {
+    const depsText = Array.isArray(def.deps) && def.deps.length ? def.deps.map(d => `\`${d}\``).join(', ') : '无'
+    const guardText = typeof def.when === 'function' ? '`has(/系统门控)`' : '无'
+    const desc = String(def.description || '').replace(/\|/g, '\\|')
+    rows.push(`| \`${targetPath}\` | ${depsText} | ${guardText} | ${desc} |`)
+  }
+  return rows.join('\n')
+}
+
 /**
  * 从真实插件源码（mvu-plugin/controller.mjs）自动生成只读 [mvu_code] 世界书条目（Single Source of Truth）。
  * 这些条目由 DSH Tavern 在前后台全程 0 Token 屏蔽，仅在世界书编辑器中供作者与玩家只读审阅。
@@ -289,27 +303,28 @@ export function buildMvuCodeEntries() {
   const spec = [
     {
       id: 11,
-      comment: '01_[mvu_code] 时空推进与跨日级联',
+      comment: '01_[mvu_code] 声明式派生变量依赖图 (DAG)',
       insertion_order: 201,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间、/时空/累计天数、/时空/星期、/时空/时段、/时空/是否同处一室 的自动推进与派生计算，以及 /系统门控/* 多维纯程序注入门控（时空/日程/地点，含旧局无门控键时的安全跳过兜底）。',
-      fns: [advanceTimeAndDay, deriveTimeSpaceFields, evaluateInjectionGates],
+        '【只读 · 0 Token · 源码自动生成】声明全部 16 个纯派生变量的拓扑依赖图（LINWEI_MVU_DERIVED）：涵盖时空星期/时段/在场/同处一室、28 天生理周期链、林微当前去向、关系阶段/好感上限/好感达标，以及带 when 守卫的 /系统门控/* 多维注入门控。',
+      extraMarkdown: formatDerivedDagOverview(LINWEI_MVU_DERIVED),
+      fns: [],
     },
     {
       id: 12,
-      comment: '02_[mvu_code] 生理周期与每日作息',
+      comment: '02_[mvu_code] 时空推进与每日作息',
       insertion_order: 202,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /生理周期/* 28 天循环与体感映射、跨日 seededRandom 确定性作息/穿搭生成、生理期过滤外出、以及林微位置与陪伴延后说明的自动维护。',
-      fns: [advanceCycleAndDailyState, deriveCycleAndScheduleFields],
+        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性作息/穿搭生成、生理期过滤外出、以及林微默认位置与陪伴延后说明维护。',
+      fns: [advanceTimeAndDay, advanceCycleAndDailyState],
     },
     {
       id: 13,
       comment: '03_[mvu_code] 好感动态封顶与阶段晋升',
       insertion_order: 203,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 生理期正向关怀 ×2 倍率与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）、四阶段自动晋升及关系派生同步。',
-      fns: [modulateAffectionProposal, evaluateStagePromotion, deriveRelationshipFields],
+        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 生理期正向关怀 ×2 倍率与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
+      fns: [modulateAffectionProposal, evaluateStagePromotion],
     },
     {
       id: 14,
@@ -331,8 +346,8 @@ export function buildMvuCodeEntries() {
     content: [
       item.summary,
       '来源文件：mvu-plugin/controller.mjs（由 build-mvu.mjs 自动提取真实生效源码）',
-      '',
-      ...item.fns.map(fn => formatCodeSnippet(controllerSource, fn)),
+      ...(item.extraMarkdown ? ['', item.extraMarkdown] : []),
+      ...(item.fns.length ? ['', ...item.fns.map(fn => formatCodeSnippet(controllerSource, fn))] : []),
     ].join('\n\n'),
     extensions: {},
   }))
@@ -445,6 +460,9 @@ function buildExternalClassification() {
   for (const path of LINWEI_MVU_CLASSIFICATION.codeOnly) {
     map[path] = { llm: false, code: true }
   }
+  for (const path of Object.keys(LINWEI_MVU_DERIVED)) {
+    map[path] = { llm: false, code: true, kind: 'derived' }
+  }
   for (const path of LINWEI_MVU_CLASSIFICATION.coManaged) {
     map[path] = { llm: true, code: true }
   }
@@ -500,9 +518,9 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         '状态块由程序读取 MVU 快照自动展示，变量由后台结算与轻量程序控制器维护；正文严禁输出状态栏、数值面板、HTML、代码块、UpdateVariable 或任何 JSON 协议文本。',
       ].join('\n'),
       creator: 'DSH Tavern Prototype',
-      character_version: '0.3.0-mvu-worldbook-gate',
+      character_version: '0.4.0-mvu-derived-dag',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 轻量程序控制与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController 与 ctx.tavern.registerWorldbookGate，将阶段边界、生理体感、可用地点与阶段软任务全部拆分为零 EJS 条件分支的纯中文独立条目（仅保留 2 条极简时空/日程插值条目），并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG 与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController({ derived }) 声明式派生依赖图（16 个纯派生节点拓扑级联求值、/force 显式覆写自动保护）与 ctx.tavern.registerWorldbookGate，并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',
