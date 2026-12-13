@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同居女友（林微）· 纯文字状态块</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;min-height:0;background:transparent;color:#2c353d;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"PingFang SC","Microsoft YaHei",monospace;text-shadow:none}
+.box{border:1px solid #d5dce2;border-radius:8px;background:#f8fafb;padding:12px 14px}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px dashed #cfd8e0;font-weight:600;color:#1e293b}
+.badge{color:#475569;font-weight:500}
+.grid{display:grid;grid-template-columns:92px minmax(0,1fr);gap:4px 10px;margin:0}
+.k{color:#64748b}
+.v{margin:0;overflow-wrap:anywhere;color:#1e293b}
+.sep{border:0;border-top:1px dashed #dce3ea;margin:8px 0}
+.tasks{display:flex;flex-wrap:wrap;gap:4px 12px}
+.task-done{color:#2f6f4e}
+.task-todo{color:#64748b}
+.foot{margin-top:8px;padding-top:6px;border-top:1px dashed #dce3ea;font-size:12px;color:#64748b}
+</style>
+</head>
+<body>
+<div class="box" role="region" aria-label="同居状态块">
+  <div class="head">
+    <span id="time-line">第 1 天 · 周一 12:00（午后）</span>
+    <span id="stage-line" class="badge">阶段 1/4 · 陌生合租</span>
+  </div>
+  <dl class="grid">
+    <dt class="k">位置与在场</dt><dd class="v" id="loc-line">读取中…</dd>
+    <dt class="k">林微去向</dt><dd class="v" id="sched-line">读取中…</dd>
+    <dt class="k">好感与心境</dt><dd class="v" id="aff-line">读取中…</dd>
+    <dt class="k">生理周期</dt><dd class="v" id="cycle-line">读取中…</dd>
+    <dt class="k">阶段任务</dt><dd class="v" id="tasks-line">读取中…</dd>
+  </dl>
+  <hr class="sep">
+  <dl class="grid">
+    <dt class="k">最近事件</dt><dd class="v" id="event-line">等待 MVU 初始化…</dd>
+    <dt class="k">衣着 / 约定</dt><dd class="v" id="extra-line">读取中…</dd>
+  </dl>
+  <div class="foot" id="foot-note">纯文字 MVU 原型状态块 · 后台结算后自动刷新</div>
+</div>
+<script>
+(function () {
+  function str(v, fallback) {
+    return v === undefined || v === null || v === '' ? (fallback || '—') : String(v);
+  }
+  function renderTasks(container, stageIndex, tasks) {
+    container.replaceChildren();
+    var t = tasks || {};
+    var idx = Number(stageIndex) || 1;
+    var list = [];
+    if (idx === 1) {
+      list = [
+        ['好感达标（≥25）', Boolean(t.好感达标)],
+        ['破冰谈心', Boolean(t.破冰谈心)]
+      ];
+    } else if (idx === 2) {
+      list = [
+        ['好感达标（≥55）', Boolean(t.好感达标)],
+        ['咖啡馆偶遇/约会', Boolean(t.咖啡馆偶遇或约会)],
+        ['真诚安抚烦恼', Boolean(t.真诚安抚烦恼)]
+      ];
+    } else if (idx === 3) {
+      list = [
+        ['好感达标（≥80）', Boolean(t.好感达标)],
+        ['正式告白回应', Boolean(t.正式告白回应)]
+      ];
+    } else {
+      list = [['已进入正式恋爱自由日常', true]];
+    }
+    var wrap = document.createElement('span');
+    wrap.className = 'tasks';
+    for (var i = 0; i < list.length; i++) {
+      var item = document.createElement('span');
+      item.className = list[i][1] ? 'task-done' : 'task-todo';
+      item.textContent = (list[i][1] ? '[✓] ' : '[ ] ') + list[i][0];
+      wrap.appendChild(item);
+    }
+    container.appendChild(wrap);
+  }
+  function render() {
+    var payload = Mvu.getMvuData({ type: 'message', message_id: 'latest' });
+    var data = payload && payload.stat_data;
+    if (!data || !data.时空) return;
+    var ts = data.时空 || {};
+    var sch = data.日程 || {};
+    var cyc = data.生理周期 || {};
+    var rel = data.关系 || {};
+    var mem = data.记忆与扩展 || {};
+    var ext = mem.预留扩展 || {};
+
+    document.getElementById('time-line').textContent =
+      '第 ' + str(ts.累计天数, '1') + ' 天 · ' + str(ts.星期, '周一') + ' ' + str(ts.当前时间, '12:00') + '（' + str(ts.时段, '午后') + '）';
+    document.getElementById('stage-line').textContent =
+      '阶段 ' + str(rel.阶段索引, '1') + '/4 · ' + str(rel.关系阶段, '陌生合租');
+
+    var togetherTag = ts.是否同处一室 === true ? '同处一室' : '未同处一室';
+    document.getElementById('loc-line').textContent =
+      '陈言：' + str(ts.主角位置) + ' ｜ 林微：' + str(ts.林微位置) + '（' + str(sch.林微在场状态, togetherTag) + '）';
+
+    var schedText = str(sch.林微当前去向);
+    if (sch.陪伴延后说明 && sch.陪伴延后说明 !== '无') {
+      schedText += '（延后陪伴：' + String(sch.陪伴延后说明) + '）';
+    }
+    document.getElementById('sched-line').textContent = schedText;
+
+    document.getElementById('aff-line').textContent =
+      '好感 ' + str(rel.好感度, '0') + ' / ' + str(rel.阶段好感上限, '25') + ' ｜ 心境：' + str(rel.林微心境);
+
+    var feel = cyc.体感状态 && cyc.体感状态 !== '平稳' ? ' · ' + String(cyc.体感状态) : '';
+    document.getElementById('cycle-line').textContent =
+      str(cyc.周期阶段) + '（第 ' + str(cyc.周期天数, '1') + '/28 天）' + feel;
+
+    renderTasks(document.getElementById('tasks-line'), rel.阶段索引, rel.当前阶段任务);
+
+    document.getElementById('event-line').textContent = str(mem.最近事件);
+    var appt = ext.待办约定 && ext.待办约定 !== '无' ? ' ｜ 约定：' + String(ext.待办约定) : '';
+    document.getElementById('extra-line').textContent = str(ext.当前衣着简述) + appt;
+  }
+  async function start() {
+    await waitGlobalInitialized('Mvu');
+    var events = new Set([
+      Mvu.events.VARIABLE_INITIALIZED,
+      Mvu.events.VARIABLE_UPDATE_ENDED
+    ]);
+    if (typeof tavern_events === 'object' && tavern_events) {
+      var vals = Object.values(tavern_events);
+      for (var i = 0; i < vals.length; i++) events.add(vals[i]);
+    }
+    events.forEach(function (ev) { eventOn(ev, render); });
+    render();
+  }
+  start().catch(function (err) {
+    document.getElementById('foot-note').textContent = '状态块读取失败：' + (err && err.message ? err.message : String(err));
+  });
+})();
+</script>
+</body>
+</html>
