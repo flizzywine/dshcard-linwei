@@ -821,3 +821,70 @@ test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runti
   assert.match(sch2, /（延后陪伴：推迟去咖啡馆，先喝完热茶）/)
   assert.match(sch2, /今日作息：/)
 })
+
+test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展示视图彻底隐藏，正常变量变更不受影响', async () => {
+  const visCandidates = [
+    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/mvu-visibility.js',
+    '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/mvu-visibility.js',
+  ]
+  const visPath = visCandidates.find(p => existsSync(p))
+  assert.ok(visPath, 'dsh-tavern mvu-visibility.js should exist')
+  const {
+    extractCardMvuVisibility,
+    maskMvuReceipt,
+    maskMvuStatDataForDisplay,
+  } = await import(pathToFileURL(visPath).href)
+
+  const card = buildMvuCard()
+  assert.deepEqual(card.data.extensions.dsh_tavern.mvuVisibility, { '/系统门控': 'unlisted' })
+  const visibility = extractCardMvuVisibility(card)
+  assert.ok(visibility && visibility['/系统门控'], 'extractCardMvuVisibility 应提取 /系统门控 规则')
+  assert.equal(visibility['/系统门控'].mode, 'unlisted')
+
+  // 1) Mixed receipt: /系统门控/* completely stripped from changes & sideEffects; normal changes preserved
+  const mixedReceipt = {
+    status: 'updated',
+    changes: [
+      { path: '/stat_data/时空/当前时间', operation: 'replace', before: '12:00', after: '12:02' },
+      { path: '/stat_data/关系/好感度', operation: 'replace', before: '15', after: '18' },
+      { path: '/stat_data/系统门控/应当注入时空', operation: 'replace', before: 'true', after: 'false' },
+      { path: '/stat_data/系统门控/距上次时空注入轮数', operation: 'replace', before: '0', after: '1' },
+      { path: '/stat_data/系统门控/应当注入日程', operation: 'replace', before: 'true', after: 'false' },
+      { path: '/stat_data/系统门控/应当注入地点', operation: 'replace', before: 'true', after: 'false' },
+      { path: '/系统门控/时空注入计数', operation: 'replace', before: '1', after: '2' },
+    ],
+    sideEffects: [
+      { path: '/stat_data/系统门控/距上次时空注入轮数', operation: 'replace', before: '0', after: '1' },
+      { path: '/stat_data/时空/时段', operation: 'replace', before: '上午', after: '午后' },
+    ],
+  }
+  const maskedMixed = maskMvuReceipt(mixedReceipt, visibility)
+  assert.equal(maskedMixed.status, 'updated')
+  assert.deepEqual(
+    maskedMixed.changes.map(c => c.path),
+    ['/stat_data/时空/当前时间', '/stat_data/关系/好感度'],
+    '回执 changes 中 /系统门控/* 全部消失，正常变量完整保留',
+  )
+  assert.deepEqual(
+    maskedMixed.sideEffects.map(c => c.path),
+    ['/stat_data/时空/时段'],
+    '回执 sideEffects 中 /系统门控/* 全部消失，正常派生变量完整保留',
+  )
+
+  // 2) Gate-only receipt: status degrades to unchanged with empty changes
+  const gateOnlyReceipt = {
+    status: 'updated',
+    changes: [
+      { path: '/stat_data/系统门控/应当注入时空', operation: 'replace', before: 'true', after: 'false' },
+      { path: '/stat_data/系统门控/距上次时空注入轮数', operation: 'replace', before: '0', after: '1' },
+    ],
+  }
+  const maskedGateOnly = maskMvuReceipt(gateOnlyReceipt, visibility)
+  assert.equal(maskedGateOnly.status, 'unchanged')
+  assert.deepEqual(maskedGateOnly.changes, [])
+
+  // 3) Display stat_data omits 整个 系统门控 子树
+  const displayStat = maskMvuStatDataForDisplay(makeBaseline(), visibility)
+  assert.equal('系统门控' in displayStat, false, '展示视图应完全省略 系统门控 子树')
+  assert.ok(displayStat.时空 && displayStat.日程 && displayStat.生理周期 && displayStat.关系 && displayStat.记忆与扩展)
+})

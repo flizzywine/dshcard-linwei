@@ -182,6 +182,11 @@ export const initialVariables = {
       },
     },
   },
+  $meta: {
+    visibility: {
+      '/系统门控': 'unlisted',
+    },
+  },
 }
 
 // 拆分后的 6 条精简 [mvu_update] 规则（3 条常驻 + 3 条由 registerWorldbookGate 按阶段与完成态动态开关的纯中文软任务条目，仅保留纯业务规则）
@@ -523,6 +528,9 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
           assetBindings: { boundPackIds: [] },
           stage: { enabled: false },
           mvuClassification: buildExternalClassification(),
+          mvuVisibility: {
+            '/系统门控': 'unlisted',
+          },
         },
         tavern_helper: {
           scripts: [],
