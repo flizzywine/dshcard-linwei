@@ -151,16 +151,15 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 .kind-code{background:var(--violet-soft);color:var(--violet);border:1px solid var(--violet-border)}
 .kind-llm{background:var(--bg-pill);color:var(--ink-3);border:1px solid var(--border)}
 
-/* Cycle ruler */
-.cycle-ruler-wrap{position:relative;padding-top:13px;padding-bottom:2px}
-.cycle-cursor{position:absolute;top:0;transform:translateX(-50%);font-size:10px;line-height:1;font-weight:800;color:var(--ink)}
-.cycle-bar{display:flex;height:9px;border-radius:999px;overflow:hidden;gap:2px}
-.cycle-seg{height:100%;border-radius:2px;opacity:.32;transition:opacity 180ms ease}
-.cycle-seg.active{opacity:1}
-.cycle-legend{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
-.cycle-item{padding:4px 3px;border-radius:6px;text-align:center;font-size:10px;border:1px solid transparent;color:var(--ink-3);background:var(--bg-card)}
-.cycle-item.active{border-color:var(--rose-border);background:var(--rose-soft);color:var(--ink);font-weight:700}
-.cycle-days{font-size:9.5px;opacity:.78;display:block;font-variant-numeric:tabular-nums}
+/* Cycle phases */
+.cycle-legend{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.cycle-item{position:relative;overflow:hidden;padding:8px 4px 6px;border-radius:8px;text-align:center;font-size:10.5px;border:1px solid var(--border-soft);color:var(--ink-3);background:var(--bg-card);display:flex;flex-direction:column;align-items:center;gap:2px;transition:all 160ms ease}
+.cycle-item::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:var(--phase-color,var(--border));opacity:.45;transition:opacity 160ms ease}
+.cycle-item.active{border-color:var(--phase-color,var(--rose-border));background:color-mix(in srgb,var(--phase-color,var(--rose)) 11%,var(--bg-card));color:var(--ink);font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.cycle-item.active::before{opacity:1;height:4px}
+.cycle-name{line-height:1.25}
+.cycle-days{font-size:9.5px;opacity:.76;display:block;font-variant-numeric:tabular-nums}
+.cycle-badge{margin-top:2px;font-size:9.5px;line-height:1.2;padding:1px 5px;border-radius:999px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff;background:var(--phase-color,var(--rose))}
 .cycle-note{font-size:11.5px;padding:6px 8px;border-radius:7px;background:var(--bg-card);border:1px solid var(--border-soft);color:var(--ink-2)}
 .cycle-note.quiet{color:var(--ink-3);font-size:11px}
 
@@ -200,7 +199,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
       </div>
       <div class="pill-row">
         <span class="pill pill-emerald" id="h-presence">同处一室</span>
-        <span class="pill" id="h-cycle-mini">经前敏感 · D27/28</span>
+        <span class="pill" id="h-cycle-mini">经前敏感 · 第 27/28 天</span>
       </div>
     </div>
     <div class="rel-col">
@@ -306,12 +305,8 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 
       <div class="card">
         <div class="card-hd">
-          <span>28 天生理周期标尺</span>
+          <span>28 天生理周期</span>
           <span class="card-sub" id="cyc-label">经前敏感 · 第 27/28 天</span>
-        </div>
-        <div class="cycle-ruler-wrap">
-          <div class="cycle-cursor" id="cyc-cursor" style="left:94%">▼</div>
-          <div class="cycle-bar" id="cyc-bar"></div>
         </div>
         <div class="cycle-legend" id="cyc-legend"></div>
         <div class="cycle-note" id="cyc-note">平稳</div>
@@ -571,30 +566,33 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 
   function renderCycle(phaseName, cycleDay, sensation) {
     var day = Math.max(1, Math.min(28, Number(cycleDay) || 1));
-    var pct = Math.min(97, Math.max(3, ((day - 0.5) / 28) * 100));
-    document.getElementById('cyc-cursor').style.left = pct.toFixed(1) + '%';
     document.getElementById('cyc-label').textContent = str(phaseName, '平稳') + ' · 第 ' + day + '/28 天';
 
-    var bar = document.getElementById('cyc-bar');
     var legend = document.getElementById('cyc-legend');
-    bar.replaceChildren();
     legend.replaceChildren();
     CYCLE_PHASES.forEach(function (p) {
       var active = p.name === phaseName;
-      var seg = document.createElement('div');
-      seg.className = 'cycle-seg' + (active ? ' active' : '');
-      seg.style.flex = String(p.span);
-      seg.style.background = p.color;
-      seg.title = p.name + ' (' + p.days + ')';
-      bar.appendChild(seg);
-
       var item = document.createElement('div');
       item.className = 'cycle-item' + (active ? ' active' : '');
-      item.textContent = p.name;
+      item.style.setProperty('--phase-color', p.color);
+
+      var nameEl = document.createElement('span');
+      nameEl.className = 'cycle-name';
+      nameEl.textContent = p.name;
+      item.appendChild(nameEl);
+
       var sub = document.createElement('span');
       sub.className = 'cycle-days';
       sub.textContent = p.days;
       item.appendChild(sub);
+
+      if (active) {
+        var badge = document.createElement('span');
+        badge.className = 'cycle-badge';
+        badge.textContent = '当前 · 第 ' + day + ' 天';
+        item.appendChild(badge);
+      }
+
       legend.appendChild(item);
     });
 
@@ -674,7 +672,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     presEl.className = 'pill ' + (presence === '同处一室' ? 'pill-emerald' : presence === '各自独处' ? 'pill-amber' : 'pill-violet');
 
     var cycMini = document.getElementById('h-cycle-mini');
-    cycMini.textContent = cyclePhase + ' · D' + cycleDay + '/28';
+    cycMini.textContent = cyclePhase + ' · 第 ' + Math.max(1, Math.min(28, cycleDay)) + '/28 天';
     cycMini.className = 'pill' + (cyclePhase === '生理期' ? ' pill-rose' : cyclePhase === '经前敏感' ? ' pill-amber' : '');
 
     document.getElementById('h-stage').textContent = '阶段 ' + stageIdx + '/4 · ' + stageName;
