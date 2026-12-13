@@ -11,6 +11,7 @@ export const STAGE_CONFIG = Object.freeze({
 })
 
 export const DEFAULT_TURN_MINUTES = 2
+export const INITIAL_CYCLE_DAY = 27
 export const CARE_KEYWORDS_RE = /热茶|热水|热饮|红糖|姜茶|暖水袋|暖宝宝|揉肚子|照顾|关心|安抚|陪伴|体贴|盖被|煮粥|煮汤|温水|抱抱/
 
 export const NORMAL_DAILY_SCHEDULES = Object.freeze([
@@ -104,6 +105,12 @@ function hasOperationOn(ops, targetPath) {
   if (!Array.isArray(ops) || !ops.length) return false
   const target = normalizePointer(targetPath)
   return ops.some(op => normalizePointer(op?.path) === target)
+}
+
+function hasExplicitPath(explicitPaths, targetPath) {
+  if (!Array.isArray(explicitPaths) || !explicitPaths.length) return false
+  const target = normalizePointer(targetPath)
+  return explicitPaths.some(p => normalizePointer(p) === target)
 }
 
 export function parseClockMinutes(clockText) {
@@ -363,10 +370,37 @@ export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
 
 /**
  * [生理周期与日程派生重算]
- * 根据周期天数派生 5 阶段与体感文案；根据时间、双方位置与陪伴延后说明派生在场状态与当前去向。
+ * 1) 由 /时空/累计天数 联动推算 /生理周期/周期天数（以第 1 天 = 周期第 27 天为基准按 28 天循环）；
+ *    若本轮（如 /force）显式修改了 /生理周期/周期天数，则优先保留显式值；
+ * 2) 根据最终生效的周期天数派生 5 阶段与体感文案；
+ * 3) 根据当前时间、双方位置与陪伴延后说明派生在场状态与当前去向。
  */
-export function deriveCycleAndScheduleFields(state) {
-  const cycleDay = Math.max(1, Math.min(28, Math.floor(Number(state?.生理周期?.周期天数) || 1)))
+export function deriveCycleAndScheduleFields(state, { baseline, explicitPaths } = {}) {
+  const rawStateCycleDay = Number(state?.生理周期?.周期天数)
+  const stateCycleDay = Number.isFinite(rawStateCycleDay)
+    ? Math.max(1, Math.min(28, Math.floor(rawStateCycleDay)))
+    : null
+  const baseDay = Math.max(1, Math.floor(Number(baseline?.时空?.累计天数) || 1))
+  const stateDay = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
+  const dayDelta = baseline ? stateDay - baseDay : 0
+  const baseCycleDay = Number.isFinite(Number(baseline?.生理周期?.周期天数))
+    ? Math.max(1, Math.min(28, Math.floor(Number(baseline.生理周期.周期天数))))
+    : ((((INITIAL_CYCLE_DAY - 1 + (baseDay - 1)) % 28) + 28) % 28) + 1
+  const cycleDayExplicit =
+    hasExplicitPath(explicitPaths, '/生理周期/周期天数') ||
+    Boolean(baseline && stateCycleDay !== null && stateCycleDay !== baseCycleDay)
+
+  let cycleDay
+  if (cycleDayExplicit && stateCycleDay !== null) {
+    cycleDay = stateCycleDay
+  } else if (baseline && dayDelta !== 0) {
+    cycleDay = ((((baseCycleDay - 1 + dayDelta) % 28) + 28) % 28) + 1
+  } else if (stateCycleDay !== null) {
+    cycleDay = stateCycleDay
+  } else {
+    cycleDay = ((((INITIAL_CYCLE_DAY - 1 + (stateDay - 1)) % 28) + 28) % 28) + 1
+  }
+
   let phase = '黄体期'
   if (cycleDay <= 5) phase = '生理期'
   else if (cycleDay <= 13) phase = '卵泡期'
@@ -406,8 +440,10 @@ export function deriveCycleAndScheduleFields(state) {
   }
 
   return {
+    cycleDay,
     presenceStatus,
     set: {
+      ...(!cycleDayExplicit ? { '/生理周期/周期天数': cycleDay } : {}),
       '/生理周期/周期阶段': phase,
       '/生理周期/体感状态': sensation,
       '/日程/林微在场状态': presenceStatus,
@@ -633,16 +669,40 @@ export function createLinweiMvuController() {
       return { set, signals }
     },
     derive(ctx) {
-      const cycleAndSched = deriveCycleAndScheduleFields(ctx.state)
+      const cycleAndSched = deriveCycleAndScheduleFields(ctx.state, {
+        baseline: ctx.baseline,
+        explicitPaths: ctx.explicitPaths,
+      })
       const timeSpace = deriveTimeSpaceFields(ctx.state, cycleAndSched.presenceStatus)
       const relationship = deriveRelationshipFields(ctx.state)
-      return {
-        set: {
-          ...timeSpace,
-          ...cycleAndSched.set,
-          ...relationship,
-        },
+      const set = {
+        ...timeSpace,
+        ...cycleAndSched.set,
+        ...relationship,
       }
+      if (ctx.forceBypass) {
+        const baseDay = Math.max(1, Math.floor(Number(ctx.baseline?.时空?.累计天数) || 1))
+        const nextDay = Math.max(1, Math.floor(Number(ctx.state?.时空?.累计天数) || 1))
+        const gateSet = evaluateInjectionGates({
+          baseline: ctx.baseline,
+          state: ctx.state,
+          timeRes: {
+            daysAdded: Math.abs(nextDay - baseDay),
+            elapsedMinutes: 0,
+            nextTime: String(ctx.state?.时空?.当前时间 || '12:00'),
+            nextDay,
+          },
+          dailyRes: {
+            nextCycleDay: cycleAndSched.cycleDay,
+            nextLinweiLoc: String(ctx.state?.时空?.林微位置 || ''),
+            delayNote: String(ctx.state?.日程?.陪伴延后说明 || '无'),
+            scheduleSummary: String(ctx.state?.日程?.今日作息概要 || ''),
+          },
+          nextStageIdx: ctx.state?.关系?.阶段索引,
+        })
+        Object.assign(set, gateSet)
+      }
+      return { set }
     },
   }
 }

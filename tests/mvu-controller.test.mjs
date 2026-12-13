@@ -888,3 +888,115 @@ test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展
   assert.equal('系统门控' in displayStat, false, '展示视图应完全省略 系统门控 子树')
   assert.ok(displayStat.时空 && displayStat.日程 && displayStat.生理周期 && displayStat.关系 && displayStat.记忆与扩展)
 })
+
+function runForceDeriveTurn({ baseline, forceOperations = [], turn = 1, chatId = 'chat-force', branchId = 'main' }) {
+  const ctrl = createLinweiMvuController()
+  const seededRandom = ruleId => makeSeededRandom([chatId, branchId, String(turn), ruleId])
+  let state = structuredClone(baseline)
+  const explicitPaths = []
+  for (const op of forceOperations) {
+    explicitPaths.push(op.path)
+    const segs = op.path.replace(/^\/stat_data\//, '/').split('/').filter(Boolean)
+    let cur = state
+    for (const seg of segs.slice(0, -1)) cur = cur[seg]
+    cur[segs.at(-1)] = structuredClone(op.value)
+  }
+
+  // /force skips modulate & tick, runs only derive with explicit-path protection
+  const deriveOut = ctrl.derive({
+    baseline,
+    state,
+    turn,
+    chatId,
+    branchId,
+    seededRandom,
+    forceBypass: true,
+    explicitPaths,
+  })
+  const explicitNorm = new Set(explicitPaths.map(p => p.replace(/^\/stat_data\//, '/')))
+  const filteredSet = {}
+  for (const [ptr, val] of Object.entries(deriveOut?.set || {})) {
+    const norm = ptr.replace(/^\/stat_data\//, '/')
+    if (explicitNorm.has(norm)) continue
+    filteredSet[ptr] = val
+  }
+  state = applySet(state, filteredSet)
+  return { state, deriveSet: filteredSet }
+}
+
+test('/force 跳过 tick 仅跑 derive：改累计天数=4/阶段=3/好感=65 时联动生理周期日=2/生理期/周四/心照不宣/上限80，并点亮对应世界书', () => {
+  const base = makeBaseline({
+    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+  })
+  const res = runForceDeriveTurn({
+    baseline: base,
+    forceOperations: [
+      { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
+      { op: 'replace', path: '/stat_data/关系/阶段索引', value: 3 },
+      { op: 'replace', path: '/stat_data/关系/好感度', value: 65 },
+    ],
+  })
+
+  assert.equal(res.state.时空.累计天数, 4)
+  assert.equal(res.state.时空.星期, '周四')
+  assert.equal(res.state.生理周期.周期天数, 2, '第1天=27 -> 第4天应联动为周期第2天')
+  assert.equal(res.state.生理周期.周期阶段, '生理期')
+  assert.match(res.state.生理周期.体感状态, /怕冷/)
+  assert.equal(res.state.关系.关系阶段, '心照不宣')
+  assert.equal(res.state.关系.阶段好感上限, 80)
+  assert.equal(res.state.关系.当前阶段任务.好感达标, false)
+  assert.equal(res.state.系统门控.应当注入时空, true)
+  assert.equal(res.state.系统门控.应当注入日程, true)
+  assert.equal(res.state.系统门控.应当注入地点, true)
+
+  const fgGate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: res.state })
+  assert.equal(fgGate['[生理] 生理期体感'], true, 'registerWorldbookGate 应点亮生理期体感')
+  assert.equal(fgGate['[生理] 经前敏感体感'], false)
+  assert.equal(fgGate['[阶段3] 心照不宣边界'], true, 'registerWorldbookGate 应点亮阶段3边界')
+  assert.equal(fgGate['[阶段1] 陌生合租边界'], false)
+  assert.equal(fgGate['[地点] 街角咖啡馆'], true)
+  assert.equal(fgGate['[地点] 晚风游乐场'], true)
+})
+
+test('/force 显式修改周期天数=15（单改或同改天数）：保留显式周期天数=15 且联动平稳体感，不触发经期世界书', () => {
+  // Case 1: Only override 周期天数 = 15
+  const base = makeBaseline()
+  const onlyCycle = runForceDeriveTurn({
+    baseline: base,
+    forceOperations: [{ op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 }],
+  })
+  assert.equal(onlyCycle.state.生理周期.周期天数, 15)
+  assert.equal(onlyCycle.state.生理周期.周期阶段, '排卵期')
+  assert.equal(onlyCycle.state.生理周期.体感状态, '平稳')
+  const gate1 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: onlyCycle.state })
+  assert.equal(gate1['[生理] 生理期体感'], false)
+  assert.equal(gate1['[生理] 经前敏感体感'], false)
+
+  // Case 2: Override BOTH 累计天数 = 4 AND 周期天数 = 15 -> 15 must NOT be overwritten by day-based 2
+  const bothChanged = runForceDeriveTurn({
+    baseline: base,
+    forceOperations: [
+      { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
+      { op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 },
+    ],
+  })
+  assert.equal(bothChanged.state.时空.累计天数, 4)
+  assert.equal(bothChanged.state.时空.星期, '周四')
+  assert.equal(bothChanged.state.生理周期.周期天数, 15, '显式指定的周期天数 15 必须优先于天数推算值 2')
+  assert.equal(bothChanged.state.生理周期.周期阶段, '排卵期')
+  assert.equal(bothChanged.state.生理周期.体感状态, '平稳')
+  const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: bothChanged.state })
+  assert.equal(gate2['[生理] 生理期体感'], false)
+  assert.equal(gate2['[生理] 经前敏感体感'], false)
+
+  // Case 3: Legacy chat without 系统门控 under /force does not emit 系统门控 writes
+  const legacyBase = makeBaseline()
+  delete legacyBase.系统门控
+  const legacyForce = runForceDeriveTurn({
+    baseline: legacyBase,
+    forceOperations: [{ op: 'replace', path: '/stat_data/时空/累计天数', value: 4 }],
+  })
+  assert.equal(legacyForce.state.生理周期.周期天数, 2)
+  assert.equal(legacyForce.state.生理周期.周期阶段, '生理期')
+  assert.equal('系统门控' in legacyForce.state, false)
+})
