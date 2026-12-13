@@ -128,7 +128,7 @@ export const initialVariables = {
         },
       },
       classification: {
-        好感度: { llm: true, code: true, hint: '按正文提交变化提议（-8~+8），生理期倍率与阶段封顶由程序处理' },
+        好感度: { llm: true, code: true, hint: '默认 0 分制，按正文真实情绪价值提交变化提议（-8~+3），生理期倍率、每日 +5 上限与阶段封顶由程序处理' },
         阶段索引: { llm: false, code: true, kind: 'stateful' },
         关系阶段: { llm: false, code: true, kind: 'derived' },
         阶段好感上限: { llm: false, code: true, kind: 'derived' },
@@ -162,6 +162,8 @@ export const initialVariables = {
     距上次时空注入轮数: 0,
     应当注入日程: true,
     应当注入地点: true,
+    今日好感已涨: 0,
+    今日好感统计日: 1,
     $meta: {
       limits: {
         时空注入计数: { min: 0, integer: true },
@@ -169,6 +171,8 @@ export const initialVariables = {
         距上次时空注入轮数: { min: 0, integer: true },
         应当注入日程: { values: [true, false] },
         应当注入地点: { values: [true, false] },
+        今日好感已涨: { min: 0, integer: true },
+        今日好感统计日: { min: 1, integer: true },
       },
       classification: {
         时空注入计数: { llm: false, code: true, kind: 'derived' },
@@ -176,6 +180,8 @@ export const initialVariables = {
         距上次时空注入轮数: { llm: false, code: true, kind: 'derived' },
         应当注入日程: { llm: false, code: true, kind: 'derived' },
         应当注入地点: { llm: false, code: true, kind: 'derived' },
+        今日好感已涨: { llm: false, code: true, kind: 'stateful' },
+        今日好感统计日: { llm: false, code: true, kind: 'stateful' },
       },
     },
   },
@@ -206,11 +212,12 @@ export const mvuUpdateEntries = [
     enabled: true,
     insertion_order: 102,
     content: [
-      '1. /关系/好感度：仅按本轮互动诚意增减，单轮范围 -8 ~ +8。',
-      '   - 礼貌寒暄 / 日常搭话：+1 ~ +3',
-      '   - 真诚走心交流 / 贴心照顾：+4 ~ +6（极佳温情时刻可至 +8）',
-      '   - 冒犯 / 越界 / 冷漠敷衍：-2 ~ -8',
-      '   - 无需自行计算阶段好感上限或生理期加倍，程序会自动处理倍率与封顶。',
+      '1. /关系/好感度：实行「默认 0 分制」，宁缺毋滥，单轮按真实情绪价值评分（单轮范围 -8 ~ +3）：',
+      '   - 默认变化为 0：普通日常寒暄、客套问答、随口夸一句、单轮无实质推进的闲聊一律不加分（0）；',
+      '   - +1 ~ +2：有真诚倾听、细心照顾、记住她的习惯/生理期递热饮、认真交流画稿等带来真实情绪价值的举动；',
+      '   - +3（单轮上限，极罕见）：仅在关键时刻雪中送炭、兑现重要约定或深度情感突破时给出；',
+      '   - -1 ~ -6（扣分比加分容易，严重冒犯可至 -8）：冒犯、越界、敷衍、冷漠、食言或无视边界；',
+      '   - 无需自行计算每日上限、阶段好感上限或生理期加倍，程序会自动处理倍率、每日 +5 上限与阶段封顶。',
       '2. /关系/林微心境：按本轮正文氛围取限定枚举之一（礼貌克制 / 放松温和 / 微红脸颊 / 眉眼弯弯 / 依恋亲昵 / 略显无奈 / 疲惫敏感）。',
     ].join('\n'),
   },
@@ -323,7 +330,7 @@ export function buildMvuCodeEntries() {
       comment: '03_[mvu_code] 好感动态封顶与阶段晋升',
       insertion_order: 203,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 生理期正向关怀 ×2 倍率与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
+        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 单轮 [-8, +3] 限幅、生理期正向关怀 ×2 倍率、每日 +5 正增长硬上限（含跨日重置与旧局兼容兜底）与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
       fns: [modulateAffectionProposal, evaluateStagePromotion],
     },
     {

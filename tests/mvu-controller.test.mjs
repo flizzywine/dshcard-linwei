@@ -120,6 +120,16 @@ function runControllerTurn({ baseline, llmOperations = [], storyText = '', turn 
     if (op.op === 'delta') cur[last] = cur[last] + op.value
     else cur[last] = structuredClone(op.value)
   }
+  if (modOut?.codeDeltas && typeof modOut.codeDeltas === 'object') {
+    for (const [ptr, delta] of Object.entries(modOut.codeDeltas)) {
+      if (typeof delta !== 'number' || !Number.isFinite(delta) || delta === 0) continue
+      const segs = ptr.replace(/^\/stat_data\//, '/').split('/').filter(Boolean)
+      let cur = state
+      for (const seg of segs.slice(0, -1)) cur = cur[seg]
+      const last = segs.at(-1)
+      cur[last] = cur[last] + delta
+    }
+  }
 
   // Stage 2b: tick
   const tickOut = ctrl.tick({
@@ -167,6 +177,7 @@ function runControllerTurn({ baseline, llmOperations = [], storyText = '', turn 
 
   return {
     state,
+    codeDeltas: modOut?.codeDeltas || {},
     tickSet: tickOut?.set || {},
     deriveSet,
     signals: [...(modOut?.signals || []), ...(tickOut?.signals || [])],
@@ -218,23 +229,24 @@ test('跨日生理周期 (prev % 28) + 1 取模回绕，生理期过滤外出且
   assert.deepEqual(run1.state, run2.state, '同一 seed 下跨日作息与穿搭 100% 可复现')
 })
 
-test('好感度 modulate：生理期正向关怀 ×2 倍率 + 按当前阶段上限（25/55/80/100）动态封顶', () => {
+test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 倍率 + 按当前阶段上限（25/55/80/100）动态封顶', () => {
   const stage1Base = makeBaseline({
     生理周期: { 周期天数: 2, 周期阶段: '生理期' },
-    关系: { 好感度: 18, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
+    关系: { 好感度: 22, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
   })
   const res1 = runControllerTurn({
     baseline: stage1Base,
     llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 5 }],
     storyText: '陈言顺手泡了一杯温热的红糖姜茶递给她。',
   })
-  // 18 + 5*2 = 28 -> dynamically capped to 25
+  // +5 -> single-turn clamped to +3 -> *2 = +6 -> 22 + 6 = 28 -> stage cap 25 (netGain 3 <= daily cap 5)
   assert.equal(res1.state.关系.好感度, 25)
   assert.equal(res1.state.关系.当前阶段任务.好感达标, true)
+  assert.equal(res1.state.系统门控.今日好感已涨, 3)
   assert.ok(res1.signals.some(s => s.includes('×2')))
   assert.ok(res1.signals.some(s => s.includes('上限 25')))
 
-  // Without care keywords during normal phase -> no multiplier
+  // Without care keywords during normal phase -> +5 single-turn clamped to +3
   const stage2Base = makeBaseline({
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
     关系: { 好感度: 40, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
@@ -244,8 +256,168 @@ test('好感度 modulate：生理期正向关怀 ×2 倍率 + 按当前阶段上
     llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 5 }],
     storyText: '两人聊了聊最近的画稿进度。',
   })
-  assert.equal(res2.state.关系.好感度, 45)
+  assert.equal(res2.state.关系.好感度, 43)
   assert.equal(res2.state.关系.当前阶段任务.好感达标, false)
+  assert.equal(res2.state.系统门控.今日好感已涨, 3)
+})
+
+test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保留、同日连续累加封顶、跨日重置与旧存档安全兜底', async () => {
+  // 1) Single-turn clamp: +8 -> +3; negative -6 preserved completely (and -10 clamped to -8)
+  const base = makeBaseline({
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const clampedPos = runControllerTurn({
+    baseline: base,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 8 }],
+    storyText: '两人在客厅认真讨论了插画分镜。',
+  })
+  assert.equal(clampedPos.state.关系.好感度, 33, '单轮正增量 +8 应被硬限幅为 +3')
+  assert.equal(clampedPos.state.系统门控.今日好感已涨, 3)
+  assert.equal(clampedPos.state.系统门控.今日好感统计日, 1)
+
+  const preservedNeg = runControllerTurn({
+    baseline: base,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: -6 }],
+    storyText: '陈言敷衍冷漠地打断了她的话。',
+  })
+  assert.equal(preservedNeg.state.关系.好感度, 24, '负向增量 -6 应完整保留')
+  assert.equal(preservedNeg.state.系统门控.今日好感已涨, 0, '扣分不消耗今日正增长额度')
+
+  // 2) Same-day consecutive interactions: +3 (3/5) -> +3 clamped to +2 (5/5) -> +2 clamped to 0 (5/5)
+  const day1Start = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '12:00' },
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const t1 = runControllerTurn({
+    baseline: day1Start,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
+    storyText: '认真倾听她的画稿构思。',
+    turn: 1,
+  })
+  assert.equal(t1.state.关系.好感度, 33)
+  assert.equal(t1.state.系统门控.今日好感已涨, 3)
+  assert.equal(t1.state.系统门控.今日好感统计日, 1)
+
+  const t2 = runControllerTurn({
+    baseline: t1.state,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
+    storyText: '细心记住她喜欢的茶并泡了一杯。',
+    turn: 2,
+  })
+  assert.equal(t2.state.关系.好感度, 35, '同日第 2 轮提交 +3 应被每日 +5 护栏压到 +2')
+  assert.equal(t2.state.系统门控.今日好感已涨, 5)
+  assert.ok(t2.signals.some(s => s.includes('每日上限 +5')))
+
+  const t3 = runControllerTurn({
+    baseline: t2.state,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 2 }],
+    storyText: '继续顺手帮她整理画具。',
+    turn: 3,
+  })
+  assert.equal(t3.state.关系.好感度, 35, '同日已涨满 5 分后第 3 轮提交 +2 应被压到 0')
+  assert.equal(t3.state.系统门控.今日好感已涨, 5)
+  assert.ok(t3.signals.some(s => s.includes('每日上限 +5')))
+
+  // 3) Cross-day via tick resets 今日好感已涨 to 0 and unlocks fresh +5 quota on Day 2 (verified on real settlement engine)
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+  const lateDay1 = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '23:50', 时段: '夜晚' },
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 35, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+    系统门控: {
+      时空注入计数: 1,
+      应当注入时空: false,
+      距上次时空注入轮数: 1,
+      应当注入日程: false,
+      应当注入地点: false,
+      今日好感已涨: 5,
+      今日好感统计日: 1,
+    },
+  })
+  const crossDayRes = await mod.resumeVariables({
+    operationId: 'op-cross-day-reset',
+    chatId: 'c-quota',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-quota',
+    turn: 4,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '道晚安后各自休息，迎来第二天。',
+    currentVariables: { stat_data: lateDay1 },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
+        { op: 'delta', path: '/stat_data/关系/好感度', value: 2 },
+      ],
+    },
+  })
+  assert.equal(crossDayRes.receipt.status, 'updated')
+  assert.equal(crossDayRes.variables.stat_data.时空.累计天数, 2)
+  assert.equal(crossDayRes.variables.stat_data.关系.好感度, 35, '跨日当轮仍受第 1 天剩余额度 0 约束')
+  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感已涨, 0, '跨日后今日好感已涨自动清零')
+  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感统计日, 2)
+
+  // Next turn on Day 2: +3 works normally and updates 今日好感已涨 = 3
+  const day2Res = await mod.resumeVariables({
+    operationId: 'op-day2-gain',
+    chatId: 'c-quota',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-quota',
+    turn: 5,
+    messageId: 5,
+    swipeId: 0,
+    storyText: '次日清晨认真帮她一起核对商稿细节。',
+    currentVariables: crossDayRes.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
+    },
+  })
+  assert.equal(day2Res.receipt.status, 'updated')
+  assert.equal(day2Res.variables.stat_data.关系.好感度, 38, '次日重新获得 +5 额度，+3 正常生效')
+  assert.equal(day2Res.variables.stat_data.系统门控.今日好感已涨, 3)
+  assert.equal(day2Res.variables.stat_data.系统门控.今日好感统计日, 2)
+
+  // 4) Legacy save: 系统门控 exists with old 5 keys but lacks 今日好感已涨 / 今日好感统计日
+  const legacyGateSave = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '12:00' },
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  delete legacyGateSave.系统门控.今日好感已涨
+  delete legacyGateSave.系统门控.今日好感统计日
+
+  const legacyTurn = runControllerTurn({
+    baseline: legacyGateSave,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 8 }],
+    storyText: '旧存档正常互动。',
+    turn: 1,
+  })
+  assert.equal(legacyTurn.state.关系.好感度, 33, '旧存档仍执行单轮 [-8, +3] 限幅')
+  assert.equal('今日好感已涨' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感已涨 键')
+  assert.equal('今日好感统计日' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感统计日 键')
+  assert.deepEqual(legacyTurn.codeDeltas, {})
+  assert.equal('/系统门控/今日好感已涨' in legacyTurn.tickSet, false)
+  assert.equal('/系统门控/今日好感统计日' in legacyTurn.tickSet, false)
+
+  // Legacy save cross-day also must not write missing quota keys
+  const legacyCross = runControllerTurn({
+    baseline: { ...legacyGateSave, 时空: { ...legacyGateSave.时空, 当前时间: '23:50' } },
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 }],
+    turn: 2,
+  })
+  assert.equal(legacyCross.state.时空.累计天数, 2)
+  assert.equal('今日好感已涨' in legacyCross.state.系统门控, false)
+  assert.equal('今日好感统计日' in legacyCross.state.系统门控, false)
 })
 
 test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋升及好感达标重置', () => {
@@ -501,11 +673,17 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (16) + coManaged (4)
+  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (4)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 16)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
+  const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与心境')
+  assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
+  assert.ok(affectionRuleEntry.content.includes('-8 ~ +3'))
+  const affectionCodeEntry = codeList.find(e => e.comment === '03_[mvu_code] 好感动态封顶与阶段晋升')
+  assert.ok(affectionCodeEntry.content.includes('DAILY_AFFECTION_GAIN_CAP'))
+  assert.ok(affectionCodeEntry.content.includes('今日好感已涨'))
   for (const p of LINWEI_MVU_CLASSIFICATION.codeOnly) {
     assert.deepEqual(extCls[p], { llm: false, code: true })
   }
@@ -1004,7 +1182,7 @@ function makeEngineController() {
 test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
   const ctrl = createLinweiMvuController()
   assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(
       LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),
