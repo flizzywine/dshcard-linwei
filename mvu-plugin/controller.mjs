@@ -80,6 +80,11 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
     '/关系/阶段好感上限',
     '/关系/当前阶段任务/好感达标',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
+    '/_门控/时空注入计数',
+    '/_门控/应当注入时空',
+    '/_门控/距上次时空注入轮数',
+    '/_门控/应当注入日程',
+    '/_门控/应当注入地点',
   ],
   coManaged: [
     '/关系/好感度',
@@ -147,12 +152,7 @@ export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperatio
 export function deriveTimeSpaceFields(state, presenceStatus) {
   const day = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
   const weekday = WEEKDAYS[(day - 1) % 7]
-  const minutes = parseClockMinutes(state?.时空?.当前时间)
-  let timeSlot = '夜晚'
-  if (minutes < 6 * 60) timeSlot = '深夜'
-  else if (minutes < 11 * 60) timeSlot = '上午'
-  else if (minutes < 17 * 60) timeSlot = '午后'
-  else if (minutes < 19 * 60) timeSlot = '傍晚'
+  const timeSlot = resolveTimeSlot(state?.时空?.当前时间)
 
   const heroLoc = String(state?.时空?.主角位置 || '')
   const linweiLoc = String(state?.时空?.林微位置 || '')
@@ -162,6 +162,89 @@ export function deriveTimeSpaceFields(state, presenceStatus) {
     '/时空/星期': weekday,
     '/时空/时段': timeSlot,
     '/时空/是否同处一室': isTogether,
+  }
+}
+
+export function resolveTimeSlot(clockText) {
+  const minutes = parseClockMinutes(clockText)
+  if (minutes < 6 * 60) return '深夜'
+  if (minutes < 11 * 60) return '上午'
+  if (minutes < 17 * 60) return '午后'
+  if (minutes < 19 * 60) return '傍晚'
+  return '夜晚'
+}
+
+export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
+  const minutes = parseClockMinutes(clockText)
+  if (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) return '洗浴中'
+  if (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60)) return '已入睡'
+  return heroLoc && heroLoc === linweiLoc ? '同处一室' : '各自独处'
+}
+
+/**
+ * [纯程序多维注入门控]
+ * 维护 /_门控/*（codeOnly，后台 LLM 与状态栏均不可见），统一控制前台 3 条按需 EJS 动态条目的放行与静默：
+ * 1) 应当注入时空：跨日、跨时段、本轮经过分钟 >= 30、主角或林微位置/在场变化、或距上次注入轮数 >= 5 时放行并递增计数；其余短对话静默；
+ * 2) 应当注入日程：跨日、日程段切换或陪伴延后说明变化时放行，其余轮次静默；
+ * 3) 应当注入地点：主角/林微地点变化或阶段晋升解锁新地点时放行，其余轮次静默。
+ */
+export function evaluateInjectionGates({
+  baseline,
+  state,
+  timeRes,
+  dailyRes,
+  nextStageIdx,
+}) {
+  const prevSlot = String(baseline?.时空?.时段 || resolveTimeSlot(baseline?.时空?.当前时间))
+  const nextSlot = resolveTimeSlot(timeRes.nextTime)
+  const prevHeroLoc = String(baseline?.时空?.主角位置 || '')
+  const nextHeroLoc = String(state?.时空?.主角位置 || '')
+  const prevLinweiLoc = String(baseline?.时空?.林微位置 || '')
+  const curLinweiLoc = String(dailyRes?.nextLinweiLoc || state?.时空?.林微位置 || '')
+  const prevPresence = String(
+    baseline?.日程?.林微在场状态 || resolvePresenceStatus(baseline?.时空?.当前时间, prevHeroLoc, prevLinweiLoc),
+  )
+  const nextPresence = resolvePresenceStatus(timeRes.nextTime, nextHeroLoc, curLinweiLoc)
+
+  const prevGap = Math.max(0, Math.floor(Number(baseline?._门控?.距上次时空注入轮数) || 0))
+  const prevCount = Math.max(0, Math.floor(Number(baseline?._门控?.时空注入计数) || 0))
+
+  const locationChanged = prevHeroLoc !== nextHeroLoc || prevLinweiLoc !== curLinweiLoc
+  const shouldInjectTimeSpace =
+    timeRes.daysAdded > 0 ||
+    prevSlot !== nextSlot ||
+    timeRes.elapsedMinutes >= 30 ||
+    locationChanged ||
+    prevPresence !== nextPresence ||
+    prevGap >= 5
+
+  const prevCycleDay = Math.max(1, Math.min(28, Math.floor(Number(baseline?.生理周期?.周期天数) || 1)))
+  const prevSchedSlot = resolveScheduleSlot(baseline?.时空?.当前时间, baseline?.日程?.今日作息概要, prevCycleDay <= 5)
+  const nextSchedSlot = resolveScheduleSlot(timeRes.nextTime, dailyRes?.scheduleSummary, dailyRes?.nextCycleDay <= 5)
+  const prevDelay = String(baseline?.日程?.陪伴延后说明 || '无').trim() || '无'
+  const nextDelay = String(dailyRes?.delayNote || state?.日程?.陪伴延后说明 || '无').trim() || '无'
+  const shouldInjectSchedule =
+    timeRes.daysAdded > 0 ||
+    prevSchedSlot.location !== nextSchedSlot.location ||
+    prevSchedSlot.activity !== nextSchedSlot.activity ||
+    prevDelay !== nextDelay
+
+  const prevStageIdx = Math.max(1, Math.min(4, Math.floor(Number(baseline?.关系?.阶段索引) || 1)))
+  const curStageIdx = Math.max(1, Math.min(4, Math.floor(Number(nextStageIdx || state?.关系?.阶段索引) || 1)))
+  const shouldInjectLocations = locationChanged || curStageIdx !== prevStageIdx
+
+  return {
+    '/_门控/应当注入时空': shouldInjectTimeSpace,
+    ...(shouldInjectTimeSpace
+      ? {
+          '/_门控/时空注入计数': prevCount + 1,
+          '/_门控/距上次时空注入轮数': 0,
+        }
+      : {
+          '/_门控/距上次时空注入轮数': prevGap + 1,
+        }),
+    '/_门控/应当注入日程': shouldInjectSchedule,
+    '/_门控/应当注入地点': shouldInjectLocations,
   }
 }
 
@@ -476,6 +559,15 @@ export function createLinweiMvuController() {
       })
       Object.assign(set, stageRes.set)
       signals.push(...stageRes.signals)
+
+      const gateSet = evaluateInjectionGates({
+        baseline: ctx.baseline,
+        state: ctx.state,
+        timeRes,
+        dailyRes,
+        nextStageIdx: stageRes.set['/关系/阶段索引'] || ctx.state?.关系?.阶段索引,
+      })
+      Object.assign(set, gateSet)
 
       return { set, signals }
     },

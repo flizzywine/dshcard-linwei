@@ -10,7 +10,13 @@ import {
   modulateAffectionProposal,
   evaluateStagePromotion,
 } from '../mvu-plugin/controller.mjs'
-import { buildMvuCard, buildMvuCodeEntries, initialVariables, mvuUpdateEntries } from '../mvu/card-source.mjs'
+import {
+  buildMvuCard,
+  buildMvuCodeEntries,
+  dynamicWorldbookEntries,
+  initialVariables,
+  mvuUpdateEntries,
+} from '../mvu/card-source.mjs'
 
 function makeSeededRandom(seedParts) {
   let counter = 0
@@ -295,6 +301,7 @@ test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_cod
   for (const fnName of [
     'advanceTimeAndDay',
     'deriveTimeSpaceFields',
+    'evaluateInjectionGates',
     'advanceCycleAndDailyState',
     'deriveCycleAndScheduleFields',
     'modulateAffectionProposal',
@@ -310,7 +317,7 @@ test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_cod
 
   // Ensure classification declaration matches LINWEI_MVU_CLASSIFICATION
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 16)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 21)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
   for (const p of LINWEI_MVU_CLASSIFICATION.codeOnly) {
     assert.deepEqual(extCls[p], { llm: false, code: true })
@@ -320,8 +327,160 @@ test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_cod
   }
   // Ensure [mvu_code] doc comment extraction stays scoped to each function (no cross-function leak)
   for (const entry of codeList) {
-    assert.ok(entry.content.length < 8000, `${entry.comment} should stay compact (got ${entry.content.length})`)
+    assert.ok(entry.content.length < 9500, `${entry.comment} should stay compact (got ${entry.content.length})`)
   }
   assert.equal(mvuUpdateEntries.length, 4)
+  assert.equal(dynamicWorldbookEntries.length, 5)
   assert.equal(buildMvuCodeEntries().length, 3)
+  assert.equal(
+    entries.some(e => e.comment === '世界观与四阶段关系设定'),
+    false,
+    'old static lorebook entry should be removed',
+  )
+})
+
+function renderEjsTemplate(template, statData) {
+  const getvar = (pathStr, opts = {}) => {
+    const segs = String(pathStr || '').split('.').filter(Boolean)
+    let cur = { stat_data: statData }
+    for (const seg of segs) {
+      if (cur === null || cur === undefined || !Object.prototype.hasOwnProperty.call(cur, seg)) {
+        return opts.defaults
+      }
+      cur = cur[seg]
+    }
+    return cur === undefined ? opts.defaults : cur
+  }
+  let code = 'let __out = "";\n'
+  const re = /<%(=)?([\s\S]*?)(-)?%>/g
+  let last = 0
+  let m
+  while ((m = re.exec(template)) !== null) {
+    const literal = template.slice(last, m.index)
+    if (literal) code += `__out += ${JSON.stringify(literal)};\n`
+    const isExpr = m[1] === '='
+    const body = m[2]
+    const trimNewline = m[3] === '-'
+    if (isExpr) code += `__out += String(${body});\n`
+    else code += `${body}\n`
+    last = re.lastIndex
+    if (trimNewline && template[last] === '\n') last += 1
+  }
+  const tail = template.slice(last)
+  if (tail) code += `__out += ${JSON.stringify(tail)};\n`
+  code += 'return __out;'
+  return new Function('getvar', code)(getvar)
+}
+
+test('纯程序门控 /_门控/*：短对话静默、满 5 轮防遗忘、跨时段/日程切换/地点变化/阶段晋升放行', () => {
+  // 1) Normal short turn (default +2 min, same slot, same location) -> all 3 gates silent, gap increments
+  let cur = makeBaseline({ 时空: { 累计天数: 1, 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' } })
+  for (let i = 1; i <= 5; i++) {
+    const res = runControllerTurn({ baseline: cur, llmOperations: [], turn: i })
+    assert.equal(res.state._门控.应当注入时空, false, `quiet turn ${i} should silence time-space`)
+    assert.equal(res.state._门控.应当注入日程, false, `quiet turn ${i} should silence schedule`)
+    assert.equal(res.state._门控.应当注入地点, false, `quiet turn ${i} should silence locations`)
+    assert.equal(res.state._门控.距上次时空注入轮数, i)
+    assert.equal(res.state._门控.时空注入计数, 1)
+    cur = res.state
+  }
+
+  // 2) Next turn (prevGap === 5) triggers anti-forgetting time-space injection and resets gap
+  const antiForget = runControllerTurn({ baseline: cur, llmOperations: [], turn: 6 })
+  assert.equal(antiForget.state._门控.应当注入时空, true)
+  assert.equal(antiForget.state._门控.时空注入计数, 2)
+  assert.equal(antiForget.state._门控.距上次时空注入轮数, 0)
+  assert.equal(antiForget.state._门控.应当注入日程, false)
+  assert.equal(antiForget.state._门控.应当注入地点, false)
+
+  // 3) Schedule slot switch (13:25 -> 13:35) triggers schedule + location + time-space gates
+  const beforeSwitch = makeBaseline({
+    时空: { 当前时间: '13:25', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+  })
+  const switched = runControllerTurn({
+    baseline: beforeSwitch,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
+  })
+  assert.equal(switched.state._门控.应当注入日程, true)
+  assert.equal(switched.state._门控.应当注入地点, true)
+  assert.equal(switched.state._门控.应当注入时空, true)
+
+  // 4) Stage promotion unlocks new locations -> triggers 应当注入地点 even without moving
+  const readyPromote = makeBaseline({
+    时空: { 当前时间: '12:10', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+    关系: {
+      好感度: 25,
+      阶段索引: 1,
+      关系阶段: '陌生合租',
+      阶段好感上限: 25,
+      当前阶段任务: { 好感达标: true, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 1, 应当注入日程: false, 应当注入地点: false },
+  })
+  const promoted = runControllerTurn({
+    baseline: readyPromote,
+    llmOperations: [{ op: 'replace', path: '/stat_data/关系/当前阶段任务/破冰谈心', value: true }],
+  })
+  assert.equal(promoted.state.关系.阶段索引, 2)
+  assert.equal(promoted.state._门控.应当注入地点, true)
+})
+
+test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲染与 0 Token 空串静默', () => {
+  const byComment = Object.fromEntries(dynamicWorldbookEntries.map(e => [e.comment, e.content]))
+
+  // 01_[动态] 当前关系阶段边界: stage 1 never leaks stage 2/3/4
+  const s1State = makeBaseline({ 关系: { 阶段索引: 1 } })
+  const stage1Out = renderEjsTemplate(byComment['01_[动态] 当前关系阶段边界'], s1State)
+  assert.match(stage1Out, /1\/4 陌生合租/)
+  assert.doesNotMatch(stage1Out, /渐渐熟络|心照不宣|正式恋爱|晚风游乐场/)
+
+  const s3State = makeBaseline({ 关系: { 阶段索引: 3 } })
+  const stage3Out = renderEjsTemplate(byComment['01_[动态] 当前关系阶段边界'], s3State)
+  assert.match(stage3Out, /3\/4 心照不宣/)
+  assert.doesNotMatch(stage3Out, /陌生合租|正式恋爱/)
+
+  // 02_[动态] 当前生理体感: empty string on stable phases, non-empty on 生理期 / 经前敏感
+  const stableState = makeBaseline({ 生理周期: { 周期天数: 10, 周期阶段: '卵泡期' } })
+  assert.equal(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], stableState).trim(), '')
+  const periodState = makeBaseline({ 生理周期: { 周期天数: 2, 周期阶段: '生理期' } })
+  assert.match(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], periodState), /生理期/)
+  const pmsState = makeBaseline({ 生理周期: { 周期天数: 27, 周期阶段: '经前敏感' } })
+  assert.match(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], pmsState), /经前敏感/)
+
+  // 03 / 04 / 05 gated entries: empty string when gates are false
+  const silentState = makeBaseline({
+    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+  })
+  assert.equal(renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], silentState).trim(), '')
+  assert.equal(renderEjsTemplate(byComment['04_[动态] 今日日程与去向'], silentState).trim(), '')
+  assert.equal(renderEjsTemplate(byComment['05_[动态] 当前可用地点'], silentState).trim(), '')
+
+  // 03 / 04 / 05 when gates are true
+  const openStateS1 = makeBaseline({
+    关系: { 阶段索引: 1 },
+    _门控: { 时空注入计数: 2, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+  })
+  const tsOut = renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], openStateS1)
+  assert.match(tsOut, /第 1 天 · 周一 12:00（午后）/)
+  assert.match(tsOut, /客厅画架/)
+
+  const schOut = renderEjsTemplate(byComment['04_[动态] 今日日程与去向'], openStateS1)
+  assert.match(schOut, /今日日程与去向/)
+  assert.match(schOut, /客厅画架/)
+
+  const locOutS1 = renderEjsTemplate(byComment['05_[动态] 当前可用地点'], openStateS1)
+  assert.match(locOutS1, /当前可用地点/)
+  assert.doesNotMatch(locOutS1, /林微卧室|晚风游乐场/, '阶段 1 不暴露未解锁地点')
+
+  const openStateS3 = makeBaseline({
+    关系: { 阶段索引: 3 },
+    时空: { 主角位置: '街角咖啡馆' },
+    _门控: { 时空注入计数: 3, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+  })
+  const locOutS3 = renderEjsTemplate(byComment['05_[动态] 当前可用地点'], openStateS3)
+  assert.match(locOutS3, /林微卧室/)
+  assert.match(locOutS3, /街角咖啡馆/)
+  assert.match(locOutS3, /晚风游乐场/)
+  assert.match(locOutS3, /城市室外（街角咖啡馆）/)
 })

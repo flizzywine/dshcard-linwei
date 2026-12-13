@@ -3,6 +3,7 @@ import {
   LINWEI_MVU_CLASSIFICATION,
   advanceTimeAndDay,
   deriveTimeSpaceFields,
+  evaluateInjectionGates,
   advanceCycleAndDailyState,
   deriveCycleAndScheduleFields,
   modulateAffectionProposal,
@@ -157,6 +158,29 @@ export const initialVariables = {
       },
     },
   },
+  _门控: {
+    时空注入计数: 1,
+    应当注入时空: true,
+    距上次时空注入轮数: 0,
+    应当注入日程: true,
+    应当注入地点: true,
+    $meta: {
+      limits: {
+        时空注入计数: { min: 0, integer: true },
+        应当注入时空: { values: [true, false] },
+        距上次时空注入轮数: { min: 0, integer: true },
+        应当注入日程: { values: [true, false] },
+        应当注入地点: { values: [true, false] },
+      },
+      classification: {
+        时空注入计数: { llm: false, code: true, kind: 'stateful' },
+        应当注入时空: { llm: false, code: true, kind: 'stateful' },
+        距上次时空注入轮数: { llm: false, code: true, kind: 'stateful' },
+        应当注入日程: { llm: false, code: true, kind: 'stateful' },
+        应当注入地点: { llm: false, code: true, kind: 'stateful' },
+      },
+    },
+  },
 }
 
 // 拆分后的 4 条精简 [mvu_update] 规则（已彻底删除所有由程序接管的公式与心算说明）
@@ -243,8 +267,8 @@ export function buildMvuCodeEntries() {
       comment: '01_[mvu_code] 时空推进与跨日级联',
       insertion_order: 201,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间、/时空/累计天数、/时空/星期、/时空/时段、/时空/是否同处一室 的自动推进与派生计算。',
-      fns: [advanceTimeAndDay, deriveTimeSpaceFields],
+        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间、/时空/累计天数、/时空/星期、/时空/时段、/时空/是否同处一室 的自动推进与派生计算，以及 /_门控/* 多维纯程序注入门控（时空/日程/地点）。',
+      fns: [advanceTimeAndDay, deriveTimeSpaceFields, evaluateInjectionGates],
     },
     {
       id: 12,
@@ -281,21 +305,92 @@ export function buildMvuCodeEntries() {
   }))
 }
 
-const lorebookContent = `【角色档案 · 林微】
-- 姓名：林微，24 岁，自由插画师，刚与男主角「陈言」（{{user}}）合租同一套两居室公寓。
-- 性格底色：温柔细腻、真实有分寸感、略带生活气息与慢热；认真画稿时专注安静，放松时会开一点轻巧的玩笑。
-- 日常节奏：上午多在客厅落地窗旁的画架赶商稿；下午常去街角咖啡馆靠窗写生（生理期怕冷则留在公寓休息）；傍晚在开放厨房做晚饭或点外卖；晚上在客厅沙发放松，约 21:45–22:20 在浴室洗热水澡，随后回林微卧室休息。
-- 生理周期：28 天循环（1~5 生理期怕冷偏爱热饮与安静陪伴；25~28 经前敏感略脆弱需温柔倾听；其余时段平稳正常，不必刻意提及）。
-
-【四阶段关系边界】
-1. 阶段 1/4 · 陌生合租（好感上限 25）：礼貌客气、保持分寸感，自然保持半步距离；亲密接触会被礼貌挡开，不会贸然进对方卧室。
-2. 阶段 2/4 · 渐渐熟络（好感上限 55）：熟悉彼此作息，语气松弛自然、爱开小玩笑，愿意主动分享画稿与日常，可相约去街角咖啡馆。
-3. 阶段 3/4 · 心照不宣（好感上限 80）：存在明显暧昧张力，会悄悄留意陈言的反应，被夸或靠近时容易脸红躲闪，可一起去晚风游乐场。
-4. 阶段 4/4 · 正式恋爱（好感上限 100）：已确立恋爱关系，自然亲昵、会轻微撒娇依赖，把陈言当成最亲密的人。
-
-【公寓与城市主要地点】
-- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室、林微卧室、洗手间、浴室。
-- 城市室外：街角咖啡馆、街区商店、公司、晚风游乐场。`
+// 5 条传统世界书 EJS 动态条目（替代原静态大条目：按当下状态与 codeOnly 门控按需注入，非触发态 0 Token 静默）
+export const dynamicWorldbookEntries = [
+  {
+    id: 10,
+    comment: '01_[动态] 当前关系阶段边界',
+    insertion_order: 91,
+    content: [
+      '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
+      '<% if (stageIdx === 1) { -%>',
+      '【当前关系阶段 · 1/4 陌生合租】礼貌客气、保持分寸感，自然保持半步距离；亲密接触会被礼貌挡开，不会贸然进对方卧室。',
+      '<% } else if (stageIdx === 2) { -%>',
+      '【当前关系阶段 · 2/4 渐渐熟络】熟悉彼此作息，语气松弛自然、爱开小玩笑，愿意主动分享画稿与日常，可相约去街角咖啡馆。',
+      '<% } else if (stageIdx === 3) { -%>',
+      '【当前关系阶段 · 3/4 心照不宣】存在明显暧昧张力，会悄悄留意陈言的反应，被夸或靠近时容易脸红躲闪，可一起去晚风游乐场。',
+      '<% } else { -%>',
+      '【当前关系阶段 · 4/4 正式恋爱】已确立恋爱关系，自然亲昵、会轻微撒娇依赖，把陈言当成最亲密的人。',
+      '<% } -%>',
+    ].join('\n'),
+  },
+  {
+    id: 14,
+    comment: '02_[动态] 当前生理体感',
+    insertion_order: 92,
+    content: [
+      '<% const phase = String(getvar("stat_data.生理周期.周期阶段", { defaults: "" })); -%>',
+      '<% if (phase === "生理期") { -%>',
+      '【当前生理体感 · 生理期】小腹微凉有点怕冷，偏爱热饮与安静陪伴；下午尽量留在公寓休息，婉拒外出吹风。',
+      '<% } else if (phase === "经前敏感") { -%>',
+      '【当前生理体感 · 经前敏感】情绪略微脆弱敏感，更需要温柔倾听与耐心回应。',
+      '<% } -%>',
+    ].join('\n'),
+  },
+  {
+    id: 15,
+    comment: '03_[动态] 当前时空与在场',
+    insertion_order: 93,
+    content: [
+      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入时空", { defaults: false })); -%>',
+      '<% if (shouldInject) { -%>',
+      '<% const day = getvar("stat_data.时空.累计天数", { defaults: 1 }); -%>',
+      '<% const weekday = getvar("stat_data.时空.星期", { defaults: "周一" }); -%>',
+      '<% const clock = getvar("stat_data.时空.当前时间", { defaults: "12:00" }); -%>',
+      '<% const slot = getvar("stat_data.时空.时段", { defaults: "午后" }); -%>',
+      '<% const heroLoc = getvar("stat_data.时空.主角位置", { defaults: "客厅画架" }); -%>',
+      '<% const linweiLoc = getvar("stat_data.时空.林微位置", { defaults: "客厅画架" }); -%>',
+      '<% const together = Boolean(getvar("stat_data.时空.是否同处一室", { defaults: true })); -%>',
+      '<% const presence = getvar("stat_data.日程.林微在场状态", { defaults: "同处一室" }); -%>',
+      '【当前时空与在场】第 <%= day %> 天 · <%= weekday %> <%= clock %>（<%= slot %>）',
+      '- 位置：陈言在「<%= heroLoc %>」，林微在「<%= linweiLoc %>」（<%= together ? "同处一室" : presence %>）',
+      '<% } -%>',
+    ].join('\n'),
+  },
+  {
+    id: 16,
+    comment: '04_[动态] 今日日程与去向',
+    insertion_order: 94,
+    content: [
+      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入日程", { defaults: false })); -%>',
+      '<% if (shouldInject) { -%>',
+      '<% const activity = getvar("stat_data.日程.林微当前去向", { defaults: "" }); -%>',
+      '<% const delay = String(getvar("stat_data.日程.陪伴延后说明", { defaults: "无" })); -%>',
+      '<% const summary = getvar("stat_data.日程.今日作息概要", { defaults: "" }); -%>',
+      '【今日日程与去向】林微当前：<%= activity %><% if (delay && delay !== "无") { %>（延后陪伴：<%= delay %>）<% } %>',
+      '- 今日作息：<%= summary %>',
+      '<% } -%>',
+    ].join('\n'),
+  },
+  {
+    id: 17,
+    comment: '05_[动态] 当前可用地点',
+    insertion_order: 95,
+    content: [
+      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入地点", { defaults: false })); -%>',
+      '<% if (shouldInject) { -%>',
+      '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
+      '<% const heroLoc = String(getvar("stat_data.时空.主角位置", { defaults: "客厅画架" })); -%>',
+      '<% const homeSet = ["客厅沙发", "客厅画架", "开放厨房", "我的卧室", "林微卧室", "洗手间", "浴室"]; -%>',
+      '<% const atHome = homeSet.includes(heroLoc); -%>',
+      '【当前可用地点】',
+      '- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室<% if (stageIdx >= 2) { %>、林微卧室<% } %>、洗手间、浴室',
+      '- 城市室外：街区商店、公司<% if (stageIdx >= 2) { %>、街角咖啡馆<% } %><% if (stageIdx >= 3) { %>、晚风游乐场<% } %>',
+      '- 当前所在区域：<%= atHome ? "公寓室内（" + heroLoc + "）" : "城市室外（" + heroLoc + "）" %>',
+      '<% } -%>',
+    ].join('\n'),
+  },
+]
 
 const greeting = [
   '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
@@ -320,6 +415,17 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
   const statusHtml = readFileSync(new URL('./status-block.html', import.meta.url), 'utf8')
   const codeEntries = buildMvuCodeEntries()
   const updateEntries = mvuUpdateEntries.map(entry => ({
+    id: entry.id,
+    keys: [],
+    comment: entry.comment,
+    enabled: true,
+    constant: true,
+    insertion_order: entry.insertion_order,
+    content: entry.content,
+    extensions: {},
+  }))
+
+  const dynamicEntries = dynamicWorldbookEntries.map(entry => ({
     id: entry.id,
     keys: [],
     comment: entry.comment,
@@ -372,16 +478,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
             extensions: {},
           },
           ...updateEntries,
-          {
-            id: 10,
-            keys: [],
-            comment: '世界观与四阶段关系设定',
-            enabled: true,
-            constant: true,
-            insertion_order: 90,
-            content: lorebookContent,
-            extensions: {},
-          },
+          ...dynamicEntries,
           ...codeEntries,
         ],
       },

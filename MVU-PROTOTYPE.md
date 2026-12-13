@@ -32,7 +32,7 @@ node build-mvu.mjs
 
 不再引入独立 `hybrid` 概念，仅保留 **LLM 管理（`llm`）** 与 **程序管理（`code`）** 两个正交维度；共同管理项在两边各自承担清晰职责：
 
-### 2.1 仅程序管理（`codeOnly`: `{ llm: false, code: true }`，共 16 项，后台 LLM 完全不可见）
+### 2.1 仅程序管理（`codeOnly`: `{ llm: false, code: true }`，共 21 项，后台 LLM 完全不可见）
 
 | 模块 | 变量路径（相对 `stat_data`） | 程序控制职责 |
 |---|---|---|
@@ -52,6 +52,11 @@ node build-mvu.mjs
 | 关系 | `/关系/阶段好感上限` | 由 `阶段索引` 查表派生（`25 / 55 / 80 / 100`） |
 | 关系任务 | `/关系/当前阶段任务/好感达标` | `好感度 >= 阶段好感上限` 自动派生（晋升后若低于新上限自动重置为 `false`） |
 | 关系任务 | `/关系/当前阶段任务/咖啡馆偶遇或约会` | 两人在 `街角咖啡馆` 同处一室时自动置位 `true` |
+| 注入门控 | `/_门控/时空注入计数` | 控制前台时空切片注入次数（状态栏隐藏） |
+| 注入门控 | `/_门控/应当注入时空` | 跨日/跨时段/经过≥30分/位置或在场变化/满 5 轮防遗忘时置 `true`，其余短对话置 `false` |
+| 注入门控 | `/_门控/距上次时空注入轮数` | 静默轮次递增，触发时空注入后归零 |
+| 注入门控 | `/_门控/应当注入日程` | 首轮、跨日、日程段切换或陪伴延后说明变化时置 `true`，其余轮次静默 |
+| 注入门控 | `/_门控/应当注入地点` | 首轮、主角/林微地点变化或阶段晋升解锁新地点时置 `true`，其余轮次静默 |
 
 ### 2.2 共同管理（`coManaged`: `{ llm: true, code: true }`，共 4 项）
 
@@ -71,27 +76,29 @@ node build-mvu.mjs
 
 ---
 
-## 3. 世界书结构与单一真相源
+## 3. 世界书结构（传统 EJS 动态条目 + `[mvu_update]` + `[mvu_code]` 单一真相源）
 
-卡内世界书共 9 条，后台 `[mvu_update]` 提示词由原来的单条 **3185 chars** 拆分为 4 条精简规则共 **1119 chars（-64.9%）**；同时由 `build-mvu.mjs` 直接读取 `mvu-plugin/controller.mjs` 真实函数源码自动生成 3 条只读 `[mvu_code]` 条目（前后台全程 0 Token 屏蔽）：
+卡内世界书共 **13 条**，已彻底移除原静态摊开大条目，改为 **5 条传统世界书 EJS 动态条目**（使用 `getvar("stat_data.xxx")` 按当下状态与 `/_门控/*` 精准放行，非触发态渲染为空串实现 0 Token 静默）；后台 `[mvu_update]` 保持 4 条精简规则（共 1119 chars，-64.9%）；3 条只读 `[mvu_code]` 条目由 `build-mvu.mjs` 直接提取 `mvu-plugin/controller.mjs` 真实函数源码自动生成（前后台 0 Token 屏蔽）：
 
 1. `[initvar]同居女友初始变量`（初始变量与 `$meta.limits` / `$meta.classification`）
 2. `01_[mvu_update] 时空与移动`（368 chars）
 3. `02_[mvu_update] 关系与心境`（274 chars）
 4. `03_[mvu_update] 阶段软任务`（243 chars）
 5. `04_[mvu_update] 记忆与衣着约定`（234 chars）
-6. `世界观与四阶段关系设定`（653 chars）
-7. `01_[mvu_code] 时空推进与跨日级联`（自动提取 `advanceTimeAndDay`、`deriveTimeSpaceFields`）
-8. `02_[mvu_code] 生理周期与每日作息`（自动提取 `advanceCycleAndDailyState`、`deriveCycleAndScheduleFields`）
-9. `03_[mvu_code] 好感动态封顶与阶段晋升`（自动提取 `modulateAffectionProposal`、`evaluateStagePromotion`、`deriveRelationshipFields`）
+6. `01_[动态] 当前关系阶段边界`（按 `stat_data.关系.阶段索引` 四选一，绝不泄露其他阶段）
+7. `02_[动态] 当前生理体感`（仅 `生理期` / `经前敏感` 输出，其余平稳期空串静默）
+8. `03_[动态] 当前时空与在场`（受 `/_门控/应当注入时空` 门控，短对话静默、满 5 轮防遗忘）
+9. `04_[动态] 今日日程与去向`（受 `/_门控/应当注入日程` 门控，跨日/日程切换/延后变化放行）
+10. `05_[动态] 当前可用地点`（受 `/_门控/应当注入地点` 门控，地点变化或阶段晋升解锁新地点时放行，只列当前阶段可用地点）
+11. `01_[mvu_code] 时空推进与跨日级联`（自动提取 `advanceTimeAndDay`、`deriveTimeSpaceFields`、`evaluateInjectionGates`）
+12. `02_[mvu_code] 生理周期与每日作息`（自动提取 `advanceCycleAndDailyState`、`deriveCycleAndScheduleFields`）
+13. `03_[mvu_code] 好感动态封顶与阶段晋升`（自动提取 `modulateAffectionProposal`、`evaluateStagePromotion`、`deriveRelationshipFields`）
 
 ---
 
 ## 4. 本地单测与本机 DSH Tavern 导入核验
 
-1. **本地单测**：`node --test tests/mvu-controller.test.mjs` — **6/6 全部通过**，覆盖默认 `+2` 分钟推进与跨日 `24:00` 进位、生理周期 `(prev % 28) + 1` 取模与生理期过滤外出、`seededRandom` 确定性复现、好感 `×2` 关怀倍率与阶段上限动态封顶、硬任务置位与阶段晋升、共同管理覆写/自动清空、以及 4 条 `[mvu_update]` + 3 条 `[mvu_code]` 源码自动生成校验。
+1. **本地单测**：`node --test tests/mvu-controller.test.mjs` — **8/8 全部通过**，覆盖时钟与跨日、生理周期取模与 `seededRandom`、好感倍率与阶段封顶、硬任务与阶段晋升、共同管理覆写/清空、`/_门控/*` 多维门控放行与静默、以及 5 条 EJS 动态条目与 3 条 `[mvu_code]` 条目校验；并已通过 `dsh-tavern` 真实 `server-template-runtime` 核验全部 5 条 EJS 动态条目渲染零报错。
 2. **本机 DSH Tavern 同步导入**：
-   - 已清理旧原型卡 `cards/未命名人物卡.json`（避免 WebUI 重复）；
-   - 已导入 `同居女友-林微-MVU.dshcard` 至 `cards/同居女友-林微-MVU.json`（展示名：`同居女友（林微）· MVU`）；
-   - 已核验内嵌插件 `linwei-mvu-controller` 已自动安装、绑定到 `cards/同居女友-林微-MVU.json` 且处于 `enabled: true` 状态；
-   - `dsh-tavern card show` / `card worldbook` 与 `exportCard` 核验 9 条世界书条目、2 条 `<mvu-status/>` 正则与 20 项 `mvuClassification` 声明均完整载入。
+   - 已将最新 `同居女友-林微-MVU.dshcard` 覆盖导入至 `cards/同居女友-林微-MVU.json`（展示名：`同居女友（林微）· MVU`）；
+   - 已核验内嵌插件 `linwei-mvu-controller` 已同步更新并保持 `enabled: true`，13 条世界书条目完整载入。
