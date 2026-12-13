@@ -1,6 +1,6 @@
 # 《同居女友（林微）· MVU》纯文字 MVU + 轻量程序控制插件说明
 
-> 基于 `dsh-tavern` Phase 1 底座（`ctx.tavern.registerMvuController`、后台 `Code-only` 视图裁剪、`[mvu_code]` 前后台 0 Token 屏蔽与只读 UI、V3 卡片命名修复），将《同居女友（林微）》纯文字 MVU 原型升级为**带内嵌轻量程序控制插件的标准 `.dshcard` 卡包**。
+> 基于 `dsh-tavern` Phase 1 底座（`ctx.tavern.registerMvuController`、`ctx.tavern.registerWorldbookGate`、后台 `Code-only` 视图裁剪、`[mvu_code]` 前后台 0 Token 屏蔽与只读 UI、V3 卡片命名修复），将《同居女友（林微）》纯文字 MVU 原型升级为**带内嵌轻量程序控制与世界书动态开关门控插件的标准 `.dshcard` 卡包**。
 > 全程保持**纯文字对话 + 轻量 `<mvu-status/>` 状态块**，彻底剥离原 `plugin/client.js` 全屏 UI 与独立 `gameMode`。
 
 ---
@@ -9,8 +9,8 @@
 
 - 轻量程序控制插件（纯逻辑、无前端 UI）：
   - [mvu-plugin/package.json](./mvu-plugin/package.json)
-  - [mvu-plugin/index.mjs](./mvu-plugin/index.mjs)（通过 `ctx.tavern.registerMvuController` 注册 `linwei-mvu-controller`）
-  - [mvu-plugin/controller.mjs](./mvu-plugin/controller.mjs)（同时作为运行期逻辑与 `[mvu_code]` 世界书条目的唯一真相源）
+  - [mvu-plugin/index.mjs](./mvu-plugin/index.mjs)（通过 `ctx.tavern.registerMvuController` 与 `ctx.tavern.registerWorldbookGate` 注册 `linwei-mvu-controller`）
+  - [mvu-plugin/controller.mjs](./mvu-plugin/controller.mjs)（同时作为运行期控制器、世界书动态门控 `resolveLinweiWorldbookGate` 与 `[mvu_code]` 世界书条目的唯一真相源）
 - 卡片源码、世界书与零依赖 ZIP 打包器：
   - [mvu/card-source.mjs](./mvu/card-source.mjs)
   - [mvu/status-block.html](./mvu/status-block.html)
@@ -76,29 +76,47 @@ node build-mvu.mjs
 
 ---
 
-## 3. 世界书结构（传统 EJS 动态条目 + `[mvu_update]` + `[mvu_code]` 单一真相源）
+## 3. 世界书结构（`registerWorldbookGate` 动态开关独立条目 + `[mvu_update]` + `[mvu_code]` 单一真相源）
 
-卡内世界书共 **13 条**，已彻底移除原静态摊开大条目，改为 **5 条传统世界书 EJS 动态条目**（使用 `getvar("stat_data.xxx")` 按当下状态与 `/系统门控/*` 精准放行，非触发态渲染为空串实现 0 Token 静默）；后台 `[mvu_update]` 保持 4 条精简规则（共 1119 chars，-64.9%）；3 条只读 `[mvu_code]` 条目由 `build-mvu.mjs` 直接提取 `mvu-plugin/controller.mjs` 真实函数源码自动生成（前后台 0 Token 屏蔽）：
+卡内世界书共 **22 条**，所有带 `if/else` 条件分支的条目已全部拆分为干净的**纯中文独立条目（默认 `enabled: false`，零 EJS 条件套娃）**，由 `mvu-plugin/controller.mjs` 导出的 `resolveLinweiWorldbookGate({ stage, statData })` 通过 `ctx.tavern.registerWorldbookGate` 在前台（`foreground`）与后台结算（`settlement`）实时精准控制 `enabled` 开关；仅保留 **2 条** 需要实时数值插值的极简动态条目（无外层 `if` 门控）；**4 条**只读 `[mvu_code]` 条目由 `build-mvu.mjs` 自动提取真实插件源码生成（前后台 0 Token 屏蔽）：
 
+### 3.1 初始变量（1 条）
 1. `[initvar]同居女友初始变量`（初始变量与 `$meta.limits` / `$meta.classification`）
-2. `01_[mvu_update] 时空与移动`（368 chars）
-3. `02_[mvu_update] 关系与心境`（274 chars）
-4. `03_[mvu_update] 阶段软任务`（243 chars）
-5. `04_[mvu_update] 记忆与衣着约定`（234 chars）
-6. `01_[动态] 当前关系阶段边界`（按 `stat_data.关系.阶段索引` 四选一，绝不泄露其他阶段）
-7. `02_[动态] 当前生理体感`（仅 `生理期` / `经前敏感` 输出，其余平稳期空串静默）
-8. `03_[动态] 当前时空与在场`（受 `/系统门控/应当注入时空` 门控，短对话静默、满 5 轮防遗忘）
-9. `04_[动态] 今日日程与去向`（受 `/系统门控/应当注入日程` 门控，跨日/日程切换/延后变化放行）
-10. `05_[动态] 当前可用地点`（受 `/系统门控/应当注入地点` 门控，地点变化或阶段晋升解锁新地点时放行，只列当前阶段可用地点）
-11. `01_[mvu_code] 时空推进与跨日级联`（自动提取 `advanceTimeAndDay`、`deriveTimeSpaceFields`、`evaluateInjectionGates`）
-12. `02_[mvu_code] 生理周期与每日作息`（自动提取 `advanceCycleAndDailyState`、`deriveCycleAndScheduleFields`）
-13. `03_[mvu_code] 好感动态封顶与阶段晋升`（自动提取 `modulateAffectionProposal`、`evaluateStagePromotion`、`deriveRelationshipFields`）
+
+### 3.2 后台结算 `[mvu_update]`（6 条，全部纯中文零 EJS）
+2. `01_[mvu_update] 时空与移动`（常驻 `enabled: true`）
+3. `02_[mvu_update] 关系与心境`（常驻 `enabled: true`）
+4. `03a_[mvu_update] 阶段1软任务·破冰谈心`（默认 `enabled: false`，仅 `settlement` 且阶段 1 未完成时开启）
+5. `03b_[mvu_update] 阶段2软任务·真诚安抚烦恼`（默认 `enabled: false`，仅 `settlement` 且阶段 2 未完成时开启）
+6. `03c_[mvu_update] 阶段3软任务·正式告白回应`（默认 `enabled: false`，仅 `settlement` 且阶段 3 未完成时开启；达成后或阶段 4 全部关闭 0 Token）
+7. `04_[mvu_update] 记忆与衣着约定`（常驻 `enabled: true`）
+
+### 3.3 前台纯中文门控独立条目（9 条，默认 `enabled: false`，零 EJS）
+8. `[阶段1] 陌生合租边界`（仅 `阶段索引 === 1` 开启）
+9. `[阶段2] 渐渐熟络边界`（仅 `阶段索引 === 2` 开启）
+10. `[阶段3] 心照不宣边界`（仅 `阶段索引 === 3` 开启）
+11. `[阶段4] 正式恋爱边界`（仅 `阶段索引 === 4` 开启）
+12. `[生理] 生理期体感`（仅 `周期阶段 === '生理期'` 开启；平稳期两条全关 0 Token）
+13. `[生理] 经前敏感体感`（仅 `周期阶段 === '经前敏感'` 开启）
+14. `[地点] 公寓与基础城市场景`（公寓室内 + 街区商店 + 公司，受 `/系统门控/应当注入地点` 控制开关）
+15. `[地点] 街角咖啡馆`（`应当注入地点` 为真且 `阶段索引 >= 2` 开启）
+16. `[地点] 晚风游乐场`（`应当注入地点` 为真且 `阶段索引 >= 3` 开启）
+
+### 3.4 前台极简插值条目（2 条，默认 `enabled: false`，去外层 `if`，由 gate 直接控制开关）
+17. `[时空] 当前时空与在场`（受 `/系统门控/应当注入时空` 控制开关）
+18. `[日程] 今日日程与去向`（受 `/系统门控/应当注入日程` 控制开关）
+
+### 3.5 只读源码 `[mvu_code]`（4 条，前后台 0 Token 屏蔽）
+19. `01_[mvu_code] 时空推进与跨日级联`（自动提取 `advanceTimeAndDay`、`deriveTimeSpaceFields`、`evaluateInjectionGates`）
+20. `02_[mvu_code] 生理周期与每日作息`（自动提取 `advanceCycleAndDailyState`、`deriveCycleAndScheduleFields`）
+21. `03_[mvu_code] 好感动态封顶与阶段晋升`（自动提取 `modulateAffectionProposal`、`evaluateStagePromotion`、`deriveRelationshipFields`）
+22. `04_[mvu_code] 世界书动态开关门控`（自动提取 `resolveLinweiWorldbookGate`）
 
 ---
 
 ## 4. 本地单测与本机 DSH Tavern 导入核验
 
-1. **本地单测**：`node --test tests/mvu-controller.test.mjs` — **9/9 全部通过**，覆盖时钟与跨日、生理周期取模与 `seededRandom`、好感倍率与阶段封顶、硬任务与阶段晋升、共同管理覆写/清空、`/系统门控/*` 多维门控放行与静默、旧局缺少 `系统门控` 时的安全跳过兜底、以及 5 条 EJS 动态条目与 3 条 `[mvu_code]` 条目校验；并已通过 `dsh-tavern` 真实 `server-template-runtime` 核验全部 5 条 EJS 动态条目渲染零报错。
-2. **本机 DSH Tavern 同步导入**：
-   - 已将最新 `同居女友-林微-MVU.dshcard` 覆盖导入至 `cards/同居女友-林微-MVU.json`（展示名：`同居女友（林微）· MVU`）；
-   - 已核验内嵌插件 `linwei-mvu-controller` 已同步更新并保持 `enabled: true`，13 条世界书条目完整载入。
+1. **本地单测**：`node --test tests/mvu-controller.test.mjs` — **11/11 全部通过**，覆盖时钟与跨日、生理周期取模与 `seededRandom`、好感倍率与阶段封顶、硬任务与阶段晋升、程序硬天数闸门、共同管理覆写/清空、`/系统门控/*` 多维门控放行与静默、旧局缺少 `系统门控` 安全兜底、22 条世界书结构与零 EJS 校验、`resolveLinweiWorldbookGate` 全阶段/全周期/全门控/软任务完成前后开关测试，以及剩余 2 条极简插值条目在 `dsh-tavern` 真实 `server-template-runtime` 下渲染零报错。
+2. **本机 DSH Tavern 热覆盖导入**：
+   - 已通过 `card-upload + previewCardUpload + importCardUpload` 将最新 `同居女友-林微-MVU.dshcard`（`0.3.0-mvu-worldbook-gate`）热覆盖导入至 `cards/同居女友-林微-MVU.json`（展示名：`同居女友（林微）· MVU`）；
+   - 已核验内嵌插件 `linwei-mvu-controller` 已热重载（`reloaded: ["linwei-mvu-controller"]`，`restartRequired: []`）并保持 `enabled: true`，22 条世界书条目完整载入。

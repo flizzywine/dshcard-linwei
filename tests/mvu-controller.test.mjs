@@ -10,7 +10,9 @@ import {
   advanceCycleAndDailyState,
   modulateAffectionProposal,
   evaluateStagePromotion,
+  resolveLinweiWorldbookGate,
 } from '../mvu-plugin/controller.mjs'
+import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
   buildMvuCard,
   buildMvuCodeEntries,
@@ -356,30 +358,69 @@ test('共同管理：林微位置默认跟随作息表、剧情覆写优先；�
   assert.equal(separated.state.时空.林微位置, '街角咖啡馆')
 })
 
-test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_code] 条目校验', () => {
+test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 4 条只读 [mvu_code]', () => {
   const card = buildMvuCard()
   const entries = card.data.character_book.entries
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(updateList.length, 4)
+  assert.equal(entries.length, 22)
+  assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
+
+  assert.equal(updateList.length, 6)
   assert.deepEqual(
-    updateList.map(e => e.comment),
+    updateList.map(e => ({ comment: e.comment, enabled: e.enabled })),
     [
-      '01_[mvu_update] 时空与移动',
-      '02_[mvu_update] 关系与心境',
-      '03_[mvu_update] 阶段软任务',
-      '04_[mvu_update] 记忆与衣着约定',
+      { comment: '01_[mvu_update] 时空与移动', enabled: true },
+      { comment: '02_[mvu_update] 关系与心境', enabled: true },
+      { comment: '03a_[mvu_update] 阶段1软任务·破冰谈心', enabled: false },
+      { comment: '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼', enabled: false },
+      { comment: '03c_[mvu_update] 阶段3软任务·正式告白回应', enabled: false },
+      { comment: '04_[mvu_update] 记忆与衣着约定', enabled: true },
     ],
   )
+  for (const entry of updateList) {
+    assert.equal(entry.content.includes('<%'), false, `${entry.comment} 应为纯中文零 EJS`)
+  }
 
-  assert.equal(codeList.length, 3)
+  assert.equal(dynamicWorldbookEntries.length, 11)
+  const dynamicInCard = entries.filter(e => dynamicWorldbookEntries.some(d => d.comment === e.comment))
+  assert.equal(dynamicInCard.length, 11)
+  for (const entry of dynamicInCard) {
+    assert.equal(entry.enabled, false, `${entry.comment} 默认应为 enabled: false，由 gate 动态控制`)
+  }
+
+  const pureChineseDynamicComments = [
+    '[阶段1] 陌生合租边界',
+    '[阶段2] 渐渐熟络边界',
+    '[阶段3] 心照不宣边界',
+    '[阶段4] 正式恋爱边界',
+    '[生理] 生理期体感',
+    '[生理] 经前敏感体感',
+    '[地点] 公寓与基础城市场景',
+    '[地点] 街角咖啡馆',
+    '[地点] 晚风游乐场',
+  ]
+  for (const comment of pureChineseDynamicComments) {
+    const entry = dynamicInCard.find(e => e.comment === comment)
+    assert.ok(entry, `${comment} 应存在`)
+    assert.equal(entry.content.includes('<%'), false, `${comment} 应为纯中文零 EJS`)
+  }
+
+  for (const comment of ['[时空] 当前时空与在场', '[日程] 今日日程与去向']) {
+    const entry = dynamicInCard.find(e => e.comment === comment)
+    assert.ok(entry, `${comment} 应存在`)
+    assert.equal(entry.content.includes('应当注入'), false, `${comment} 不应包含外层 if 门控判断`)
+  }
+
+  assert.equal(codeList.length, 4)
   assert.deepEqual(
     codeList.map(e => e.comment),
     [
       '01_[mvu_code] 时空推进与跨日级联',
       '02_[mvu_code] 生理周期与每日作息',
       '03_[mvu_code] 好感动态封顶与阶段晋升',
+      '04_[mvu_code] 世界书动态开关门控',
     ],
   )
 
@@ -393,6 +434,7 @@ test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_cod
     'modulateAffectionProposal',
     'evaluateStagePromotion',
     'deriveRelationshipFields',
+    'resolveLinweiWorldbookGate',
   ]) {
     assert.ok(rawSource.includes(`export function ${fnName}`), `${fnName} exists in controller.mjs`)
     assert.ok(
@@ -415,48 +457,14 @@ test('多条 [mvu_update] 拆分与从真实源码自动生成的只读 [mvu_cod
   for (const entry of codeList) {
     assert.ok(entry.content.length < 9500, `${entry.comment} should stay compact (got ${entry.content.length})`)
   }
-  assert.equal(mvuUpdateEntries.length, 4)
-  assert.equal(dynamicWorldbookEntries.length, 5)
-  assert.equal(buildMvuCodeEntries().length, 3)
+  assert.equal(mvuUpdateEntries.length, 6)
+  assert.equal(buildMvuCodeEntries().length, 4)
   assert.equal(
     entries.some(e => e.comment === '世界观与四阶段关系设定'),
     false,
     'old static lorebook entry should be removed',
   )
 })
-
-function renderEjsTemplate(template, statData) {
-  const getvar = (pathStr, opts = {}) => {
-    const segs = String(pathStr || '').split('.').filter(Boolean)
-    let cur = { stat_data: statData }
-    for (const seg of segs) {
-      if (cur === null || cur === undefined || !Object.prototype.hasOwnProperty.call(cur, seg)) {
-        return opts.defaults
-      }
-      cur = cur[seg]
-    }
-    return cur === undefined ? opts.defaults : cur
-  }
-  let code = 'let __out = "";\n'
-  const re = /<%(=)?([\s\S]*?)(-)?%>/g
-  let last = 0
-  let m
-  while ((m = re.exec(template)) !== null) {
-    const literal = template.slice(last, m.index)
-    if (literal) code += `__out += ${JSON.stringify(literal)};\n`
-    const isExpr = m[1] === '='
-    const body = m[2]
-    const trimNewline = m[3] === '-'
-    if (isExpr) code += `__out += String(${body});\n`
-    else code += `${body}\n`
-    last = re.lastIndex
-    if (trimNewline && template[last] === '\n') last += 1
-  }
-  const tail = template.slice(last)
-  if (tail) code += `__out += ${JSON.stringify(tail)};\n`
-  code += 'return __out;'
-  return new Function('getvar', code)(getvar)
-}
 
 test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗忘、跨时段/日程切换/地点变化/阶段晋升放行', () => {
   // 1) Normal short turn (default +2 min, same slot, same location) -> all 3 gates silent, gap increments
@@ -541,71 +549,205 @@ test('兼容旧局兜底：缺少 系统门控 顶层键时控制器安全跳过
   assert.equal(res.state.关系.好感度, 18)
 })
 
-test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲染与 0 Token 空串静默', () => {
-  const byComment = Object.fromEntries(dynamicWorldbookEntries.map(e => [e.comment, e.content]))
-
-  // 01_[动态] 当前关系阶段边界: stage 1 never leaks stage 2/3/4
-  const s1State = makeBaseline({ 关系: { 阶段索引: 1 } })
-  const stage1Out = renderEjsTemplate(byComment['01_[动态] 当前关系阶段边界'], s1State)
-  assert.match(stage1Out, /1\/4 陌生合租/)
-  assert.doesNotMatch(stage1Out, /渐渐熟络|心照不宣|正式恋爱|晚风游乐场/)
-
-  const s3State = makeBaseline({ 关系: { 阶段索引: 3 } })
-  const stage3Out = renderEjsTemplate(byComment['01_[动态] 当前关系阶段边界'], s3State)
-  assert.match(stage3Out, /3\/4 心照不宣/)
-  assert.doesNotMatch(stage3Out, /陌生合租|正式恋爱/)
-
-  // 02_[动态] 当前生理体感: empty string on stable phases, non-empty on 生理期 / 经前敏感
-  const stableState = makeBaseline({ 生理周期: { 周期天数: 10, 周期阶段: '卵泡期' } })
-  assert.equal(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], stableState).trim(), '')
-  const periodState = makeBaseline({ 生理周期: { 周期天数: 2, 周期阶段: '生理期' } })
-  assert.match(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], periodState), /生理期/)
-  const pmsState = makeBaseline({ 生理周期: { 周期天数: 27, 周期阶段: '经前敏感' } })
-  assert.match(renderEjsTemplate(byComment['02_[动态] 当前生理体感'], pmsState), /经前敏感/)
-
-  // 03 / 04 / 05 gated entries: empty string when gates are false
-  const silentState = makeBaseline({
-    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+test('resolveLinweiWorldbookGate：前后台精准开关控制（阶段 1-4 / 生理期 / 系统门控 / 软任务完成前后 / 旧局兜底）', () => {
+  // Verify plugin entry registers both controller and worldbook gate
+  let registeredController = null
+  let registeredGate = null
+  linweiPlugin.apply({
+    tavern: {
+      registerMvuController(ctrl) { registeredController = ctrl },
+      registerWorldbookGate(fn) { registeredGate = fn },
+    },
   })
-  assert.equal(renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], silentState).trim(), '')
-  assert.equal(renderEjsTemplate(byComment['04_[动态] 今日日程与去向'], silentState).trim(), '')
-  assert.equal(renderEjsTemplate(byComment['05_[动态] 当前可用地点'], silentState).trim(), '')
+  assert.equal(registeredController?.name, 'linwei-mvu-controller')
+  assert.equal(registeredGate, resolveLinweiWorldbookGate)
 
-  // 03 / 04 / 05 when gates are true
-  const openStateS1 = makeBaseline({
-    关系: { 阶段索引: 1 },
-    系统门控: { 时空注入计数: 2, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+  // 1) Foreground: stages 1-4 toggle exactly one boundary & unlock location entries progressively
+  for (const stageIdx of [1, 2, 3, 4]) {
+    const statData = makeBaseline({
+      关系: { 阶段索引: stageIdx },
+      生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+      系统门控: { 时空注入计数: 1, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+    })
+    const fg = resolveLinweiWorldbookGate({ stage: 'foreground', statData })
+    assert.equal(fg['[阶段1] 陌生合租边界'], stageIdx === 1)
+    assert.equal(fg['[阶段2] 渐渐熟络边界'], stageIdx === 2)
+    assert.equal(fg['[阶段3] 心照不宣边界'], stageIdx === 3)
+    assert.equal(fg['[阶段4] 正式恋爱边界'], stageIdx === 4)
+    assert.equal(fg['[生理] 生理期体感'], false)
+    assert.equal(fg['[生理] 经前敏感体感'], false)
+    assert.equal(fg['[时空] 当前时空与在场'], true)
+    assert.equal(fg['[日程] 今日日程与去向'], true)
+    assert.equal(fg['[地点] 公寓与基础城市场景'], true)
+    assert.equal(fg['[地点] 街角咖啡馆'], stageIdx >= 2)
+    assert.equal(fg['[地点] 晚风游乐场'], stageIdx >= 3)
+  }
+
+  // 2) Foreground: physiological cycle phases
+  const fgPeriod = resolveLinweiWorldbookGate({
+    stage: 'foreground',
+    statData: makeBaseline({ 生理周期: { 周期天数: 2, 周期阶段: '生理期' } }),
   })
-  const tsOut = renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], openStateS1)
-  assert.match(tsOut, /第 1 天 · 周一 12:00（午后）/)
-  assert.match(tsOut, /客厅画架/)
+  assert.equal(fgPeriod['[生理] 生理期体感'], true)
+  assert.equal(fgPeriod['[生理] 经前敏感体感'], false)
 
-  const schOut = renderEjsTemplate(byComment['04_[动态] 今日日程与去向'], openStateS1)
-  assert.match(schOut, /今日日程与去向/)
-  assert.match(schOut, /客厅画架/)
-
-  const locOutS1 = renderEjsTemplate(byComment['05_[动态] 当前可用地点'], openStateS1)
-  assert.match(locOutS1, /当前可用地点/)
-  assert.doesNotMatch(locOutS1, /林微卧室|晚风游乐场/, '阶段 1 不暴露未解锁地点')
-
-  const openStateS3 = makeBaseline({
-    关系: { 阶段索引: 3 },
-    时空: { 主角位置: '街角咖啡馆' },
-    系统门控: { 时空注入计数: 3, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+  const fgPms = resolveLinweiWorldbookGate({
+    stage: 'foreground',
+    statData: makeBaseline({ 生理周期: { 周期天数: 27, 周期阶段: '经前敏感' } }),
   })
-  const locOutS3 = renderEjsTemplate(byComment['05_[动态] 当前可用地点'], openStateS3)
-  assert.match(locOutS3, /林微卧室/)
-  assert.match(locOutS3, /街角咖啡馆/)
-  assert.match(locOutS3, /晚风游乐场/)
-  assert.match(locOutS3, /城市室外（街角咖啡馆）/)
+  assert.equal(fgPms['[生理] 生理期体感'], false)
+  assert.equal(fgPms['[生理] 经前敏感体感'], true)
+
+  const fgStable = resolveLinweiWorldbookGate({
+    stage: 'foreground',
+    statData: makeBaseline({ 生理周期: { 周期天数: 15, 周期阶段: '排卵期' } }),
+  })
+  assert.equal(fgStable['[生理] 生理期体感'], false)
+  assert.equal(fgStable['[生理] 经前敏感体感'], false)
+
+  // 3) Foreground: gate flags false -> time-space, schedule, and all 3 locations off even at stage 4
+  const fgMuted = resolveLinweiWorldbookGate({
+    stage: 'foreground',
+    statData: makeBaseline({
+      关系: { 阶段索引: 4 },
+      系统门控: { 时空注入计数: 3, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    }),
+  })
+  assert.equal(fgMuted['[时空] 当前时空与在场'], false)
+  assert.equal(fgMuted['[日程] 今日日程与去向'], false)
+  assert.equal(fgMuted['[地点] 公寓与基础城市场景'], false)
+  assert.equal(fgMuted['[地点] 街角咖啡馆'], false)
+  assert.equal(fgMuted['[地点] 晚风游乐场'], false)
+
+  // 4) Foreground: legacy chat without 系统门控 falls back to injecting time/schedule/locations
+  const legacyStat = makeBaseline({ 关系: { 阶段索引: 2 } })
+  delete legacyStat.系统门控
+  const fgLegacy = resolveLinweiWorldbookGate({ stage: 'foreground', statData: legacyStat })
+  assert.equal(fgLegacy['[时空] 当前时空与在场'], true)
+  assert.equal(fgLegacy['[日程] 今日日程与去向'], true)
+  assert.equal(fgLegacy['[地点] 公寓与基础城市场景'], true)
+  assert.equal(fgLegacy['[地点] 街角咖啡馆'], true)
+  assert.equal(fgLegacy['[地点] 晚风游乐场'], false)
+
+  // 5) Settlement: soft-task [mvu_update] entries (03a/03b/03c) before & after completion, and stage 4
+  const s1Todo = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 1,
+        当前阶段任务: { 好感达标: false, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+      },
+    }),
+  })
+  assert.deepEqual(s1Todo, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': true,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
+
+  const s1Done = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 1,
+        当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+      },
+    }),
+  })
+  assert.deepEqual(s1Done, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
+
+  const s2Todo = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 2,
+        当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+      },
+    }),
+  })
+  assert.deepEqual(s2Todo, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': true,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
+
+  const s2Done = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 2,
+        当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: true, 正式告白回应: false },
+      },
+    }),
+  })
+  assert.deepEqual(s2Done, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
+
+  const s3Todo = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 3,
+        当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: false },
+      },
+    }),
+  })
+  assert.deepEqual(s3Todo, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': true,
+  })
+
+  const s3Done = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 3,
+        当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: true },
+      },
+    }),
+  })
+  assert.deepEqual(s3Done, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
+
+  const s4 = resolveLinweiWorldbookGate({
+    stage: 'settlement',
+    statData: makeBaseline({
+      关系: {
+        阶段索引: 4,
+        当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: true },
+      },
+    }),
+  })
+  assert.deepEqual(s4, {
+    '03a_[mvu_update] 阶段1软任务·破冰谈心': false,
+    '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': false,
+    '03c_[mvu_update] 阶段3软任务·正式告白回应': false,
+  })
 })
 
-test('03_[mvu_update] 阶段软任务（dsh-tavern 真实模板运行时）：按阶段动态渲染、不泄露他阶段、达成/阶段4静默空串', async t => {
-  const softTaskEntry = mvuUpdateEntries.find(e => e.comment === '03_[mvu_update] 阶段软任务')
-  assert.ok(softTaskEntry, '03_[mvu_update] 阶段软任务 should exist')
+test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runtime）：渲染零报错且插值准确', async t => {
+  const timeSpaceEntry = dynamicWorldbookEntries.find(e => e.comment === '[时空] 当前时空与在场')
+  const scheduleEntry = dynamicWorldbookEntries.find(e => e.comment === '[日程] 今日日程与去向')
+  assert.ok(timeSpaceEntry, '[时空] 当前时空与在场 should exist')
+  assert.ok(scheduleEntry, '[日程] 今日日程与去向 should exist')
 
-  const runtimePath = '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/server-template-runtime.js'
-  assert.equal(existsSync(runtimePath), true, 'dsh-tavern server-template-runtime.js should exist')
+  const runtimeCandidates = [
+    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/server-template-runtime.js',
+    '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/server-template-runtime.js',
+  ]
+  const runtimePath = runtimeCandidates.find(p => existsSync(p))
+  assert.ok(runtimePath, 'dsh-tavern server-template-runtime.js should exist')
   const { createServerTemplateRuntime } = await import(pathToFileURL(runtimePath).href)
 
   let currentStatData = makeBaseline()
@@ -639,62 +781,38 @@ test('03_[mvu_update] 阶段软任务（dsh-tavern 真实模板运行时）：�
   })
   t.after(() => runtime.dispose())
 
-  async function renderWithRealRuntime(statData) {
+  async function renderWithRealRuntime(template, statData) {
     currentStatData = statData
     const engine = runtime.forReadOnlyProjection('linwei-mvu-test')
-    const res = await engine.render(softTaskEntry.content)
+    const res = await engine.render(template)
     assert.equal(res.ok, true, `template render failed: ${res.error || 'unknown'}`)
     return res.text
   }
 
-  // 1) 阶段 1 未完成 破冰谈心 -> 仅输出 破冰谈心
-  const s1Todo = await renderWithRealRuntime(makeBaseline({
-    关系: {
-      阶段索引: 1,
-      当前阶段任务: { 好感达标: false, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
-    },
-  }))
-  assert.match(s1Todo, /\/关系\/当前阶段任务\/破冰谈心/)
-  assert.match(s1Todo, /反例一律不算/)
-  assert.doesNotMatch(s1Todo, /真诚安抚烦恼|正式告白回应/, '阶段 1 不泄露阶段 2/3 软任务')
+  // 1) 同处一室 + 无延后陪伴
+  const togetherState = makeBaseline({
+    时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架', 是否同处一室: true },
+    日程: { 林微当前去向: '在客厅画架旁赶插画商稿', 林微在场状态: '同处一室', 陪伴延后说明: '无' },
+  })
+  const ts1 = await renderWithRealRuntime(timeSpaceEntry.content, togetherState)
+  assert.match(ts1, /第 1 天 · 周一 12:00（午后）/)
+  assert.match(ts1, /陈言在「客厅画架」，林微在「客厅画架」（同处一室）/)
 
-  // 2) 阶段 1 已完成 破冰谈心 -> 渲染为空字符串（0 Token 静默）
-  const s1Done = await renderWithRealRuntime(makeBaseline({
-    关系: {
-      阶段索引: 1,
-      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
-    },
-  }))
-  assert.equal(s1Done.trim(), '', '阶段 1 软任务完成后应渲染为空串')
+  const sch1 = await renderWithRealRuntime(scheduleEntry.content, togetherState)
+  assert.match(sch1, /【今日日程与去向】林微当前：在客厅画架旁赶插画商稿/)
+  assert.doesNotMatch(sch1, /延后陪伴/)
+  assert.match(sch1, /今日作息：/)
 
-  // 3) 阶段 2 未完成 真诚安抚烦恼 -> 仅输出 真诚安抚烦恼
-  const s2Todo = await renderWithRealRuntime(makeBaseline({
-    关系: {
-      阶段索引: 2,
-      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
-    },
-  }))
-  assert.match(s2Todo, /\/关系\/当前阶段任务\/真诚安抚烦恼/)
-  assert.match(s2Todo, /反例一律不算/)
-  assert.doesNotMatch(s2Todo, /破冰谈心|正式告白回应/, '阶段 2 不泄露阶段 1/3 软任务')
+  // 2) 各自独处 + 有延后陪伴说明
+  const separateState = makeBaseline({
+    时空: { 累计天数: 3, 星期: '周三', 当前时间: '15:10', 时段: '午后', 主角位置: '客厅沙发', 林微位置: '街角咖啡馆', 是否同处一室: false },
+    日程: { 林微当前去向: '在客厅沙发陪伴陈言（推迟去咖啡馆，先喝完热茶）', 林微在场状态: '各自独处', 陪伴延后说明: '推迟去咖啡馆，先喝完热茶' },
+  })
+  const ts2 = await renderWithRealRuntime(timeSpaceEntry.content, separateState)
+  assert.match(ts2, /第 3 天 · 周三 15:10（午后）/)
+  assert.match(ts2, /陈言在「客厅沙发」，林微在「街角咖啡馆」（各自独处）/)
 
-  // 4) 阶段 3 未完成 正式告白回应 -> 仅输出 正式告白回应
-  const s3Todo = await renderWithRealRuntime(makeBaseline({
-    关系: {
-      阶段索引: 3,
-      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: false },
-    },
-  }))
-  assert.match(s3Todo, /\/关系\/当前阶段任务\/正式告白回应/)
-  assert.match(s3Todo, /反例一律不算/)
-  assert.doesNotMatch(s3Todo, /破冰谈心|真诚安抚烦恼/, '阶段 3 不泄露阶段 1/2 软任务')
-
-  // 5) 阶段 4 -> 渲染为空字符串（0 Token 静默）
-  const s4Done = await renderWithRealRuntime(makeBaseline({
-    关系: {
-      阶段索引: 4,
-      当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: true },
-    },
-  }))
-  assert.equal(s4Done.trim(), '', '阶段 4 应渲染为空串')
+  const sch2 = await renderWithRealRuntime(scheduleEntry.content, separateState)
+  assert.match(sch2, /（延后陪伴：推迟去咖啡馆，先喝完热茶）/)
+  assert.match(sch2, /今日作息：/)
 })

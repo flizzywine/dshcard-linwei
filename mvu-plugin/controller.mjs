@@ -183,7 +183,7 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
 
 /**
  * [纯程序多维注入门控]
- * 维护 /系统门控/*（codeOnly，后台 LLM 与状态栏均不可见），统一控制前台 3 条按需 EJS 动态条目的放行与静默：
+ * 维护 /系统门控/*（codeOnly，后台 LLM 与状态栏均不可见），供 registerWorldbookGate 统一控制前台时空/日程/地点条目的动态开关：
  * 1) 应当注入时空：跨日、跨时段、本轮经过分钟 >= 30、主角或林微位置/在场变化、或距上次注入轮数 >= 5 时放行并递增计数；其余短对话静默；
  * 2) 应当注入日程：跨日、日程段切换或陪伴延后说明变化时放行，其余轮次静默；
  * 3) 应当注入地点：主角/林微地点变化或阶段晋升解锁新地点时放行，其余轮次静默；
@@ -542,6 +542,50 @@ export function deriveRelationshipFields(state) {
     '/关系/关系阶段': stageInfo.name,
     '/关系/阶段好感上限': stageInfo.cap,
     '/关系/当前阶段任务/好感达标': affection >= stageInfo.cap,
+  }
+}
+
+/**
+ * [世界书动态开关门控]
+ * 接入 ctx.tavern.registerWorldbookGate，按当前 statData 状态与执行阶段（foreground / settlement）
+ * 精准控制各纯中文独立条目、软任务 [mvu_update] 与 2 条插值条目的 enabled 开关，未命中项 0 Token 不注入：
+ * 1) settlement（后台结算）：仅开启当前阶段且尚未完成的那 1 条软任务 [mvu_update]；完成后或阶段 4 全部关闭；
+ * 2) foreground（前台对话）：
+ *    - 阶段边界 4 选 1（仅开当前阶段索引对应的纯中文边界条目）；
+ *    - 生理体感按 周期阶段 仅在 生理期 / 经前敏感 时开启对应 1 条，平稳期两条全关；
+ *    - 时空、日程与可用地点按 /系统门控/* 控制开关（旧局缺少 系统门控 时默认放行），街角咖啡馆需阶段 >= 2、晚风游乐场需阶段 >= 3。
+ */
+export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
+  const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(statData?.关系?.阶段索引) || 1)))
+  const tasks = statData?.关系?.当前阶段任务 || {}
+
+  if (stage === 'settlement') {
+    return {
+      '03a_[mvu_update] 阶段1软任务·破冰谈心': stageIdx === 1 && !Boolean(tasks.破冰谈心),
+      '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼': stageIdx === 2 && !Boolean(tasks.真诚安抚烦恼),
+      '03c_[mvu_update] 阶段3软任务·正式告白回应': stageIdx === 3 && !Boolean(tasks.正式告白回应),
+    }
+  }
+
+  const cyclePhase = String(statData?.生理周期?.周期阶段 || '')
+  const gate = statData?.系统门控
+  const hasGate = Boolean(gate && typeof gate === 'object' && !Array.isArray(gate))
+  const injectTimeSpace = hasGate ? Boolean(gate.应当注入时空) : true
+  const injectSchedule = hasGate ? Boolean(gate.应当注入日程) : true
+  const injectLocations = hasGate ? Boolean(gate.应当注入地点) : true
+
+  return {
+    '[阶段1] 陌生合租边界': stageIdx === 1,
+    '[阶段2] 渐渐熟络边界': stageIdx === 2,
+    '[阶段3] 心照不宣边界': stageIdx === 3,
+    '[阶段4] 正式恋爱边界': stageIdx === 4,
+    '[生理] 生理期体感': cyclePhase === '生理期',
+    '[生理] 经前敏感体感': cyclePhase === '经前敏感',
+    '[时空] 当前时空与在场': injectTimeSpace,
+    '[日程] 今日日程与去向': injectSchedule,
+    '[地点] 公寓与基础城市场景': injectLocations,
+    '[地点] 街角咖啡馆': injectLocations && stageIdx >= 2,
+    '[地点] 晚风游乐场': injectLocations && stageIdx >= 3,
   }
 }
 

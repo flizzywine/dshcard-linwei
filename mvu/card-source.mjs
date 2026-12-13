@@ -9,6 +9,7 @@ import {
   modulateAffectionProposal,
   evaluateStagePromotion,
   deriveRelationshipFields,
+  resolveLinweiWorldbookGate,
 } from '../mvu-plugin/controller.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
@@ -183,11 +184,12 @@ export const initialVariables = {
   },
 }
 
-// 拆分后的 4 条精简 [mvu_update] 规则（已彻底删除所有由程序接管的公式与心算说明）
+// 拆分后的 6 条精简 [mvu_update] 规则（3 条常驻 + 3 条由 registerWorldbookGate 按阶段与完成态动态开关的纯中文软任务条目）
 export const mvuUpdateEntries = [
   {
     id: 1,
     comment: '01_[mvu_update] 时空与移动',
+    enabled: true,
     insertion_order: 101,
     content: [
       '只依据本轮已经发生的正文事实，通过后台工具 mvu_submit_update 提交变化的字段（无变化则提交空 operations）。',
@@ -201,6 +203,7 @@ export const mvuUpdateEntries = [
   {
     id: 2,
     comment: '02_[mvu_update] 关系与心境',
+    enabled: true,
     insertion_order: 102,
     content: [
       '1. /关系/好感度（共同管理，建议使用 op="delta"）：仅按本轮互动诚意提交剧情提议增量，单轮范围 -8 ~ +8。',
@@ -213,29 +216,39 @@ export const mvuUpdateEntries = [
   },
   {
     id: 3,
-    comment: '03_[mvu_update] 阶段软任务',
+    comment: '03a_[mvu_update] 阶段1软任务·破冰谈心',
+    enabled: false,
     insertion_order: 103,
     content: [
-      '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
-      '<% const taskIcebreak = Boolean(getvar("stat_data.关系.当前阶段任务.破冰谈心", { defaults: false })); -%>',
-      '<% const taskComfort = Boolean(getvar("stat_data.关系.当前阶段任务.真诚安抚烦恼", { defaults: false })); -%>',
-      '<% const taskConfess = Boolean(getvar("stat_data.关系.当前阶段任务.正式告白回应", { defaults: false })); -%>',
-      '<% if (stageIdx === 1 && !taskIcebreak) { -%>',
       '当前阶段（1/4 陌生合租）语义软任务判定须极其严格，仅当本轮正文明确达成全部要件时单独用精确路径置为 true（禁止整对象替换 /关系/当前阶段任务，不可提前编造或放宽标准）：',
       '- /关系/当前阶段任务/破冰谈心：必须双方卸下客套，聊到各自真实生活经历、画稿/工作烦恼或真实心事，形成明显拉近距离的深入交流才可置 true。反例一律不算：礼貌寒暄、初见对作息、客套约定、递水泡茶或几句普通日常搭话。',
-      '<% } else if (stageIdx === 2 && !taskComfort) { -%>',
-      '当前阶段（2/4 渐渐熟络）语义软任务判定须极其严格，仅当本轮正文明确达成全部要件时单独用精确路径置为 true（禁止整对象替换 /关系/当前阶段任务，不可提前编造或放宽标准）：',
-      '- /关系/当前阶段任务/真诚安抚烦恼：必须林微明确袒露了自己在画稿、工作或生活中的具体烦恼或低落情绪，且陈言认真倾听并给出真诚安抚、使她情绪明显缓和才可置 true。反例一律不算：泛泛寒暄、顺口说句“别太累/辛苦了”、或林微并未流露真实困扰时的日常安慰。',
-      '<% } else if (stageIdx === 3 && !taskConfess) { -%>',
-      '当前阶段（3/4 心照不宣）语义软任务判定须极其严格，仅当本轮正文明确达成全部要件时单独用精确路径置为 true（禁止整对象替换 /关系/当前阶段任务，不可提前编造或放宽标准）：',
-      '- /关系/当前阶段任务/正式告白回应：必须陈言在正文中明确表达恋爱告白（清楚点明想交往/成为恋人），且获得林微明确的正面接受回应才可置 true。反例一律不算：暧昧试探、玩笑式夸赞、单方面表白未获回应、或林微含糊回避/害羞岔开话题。',
-      '<% } -%>',
     ].join('\n'),
   },
   {
     id: 4,
-    comment: '04_[mvu_update] 记忆与衣着约定',
+    comment: '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼',
+    enabled: false,
     insertion_order: 104,
+    content: [
+      '当前阶段（2/4 渐渐熟络）语义软任务判定须极其严格，仅当本轮正文明确达成全部要件时单独用精确路径置为 true（禁止整对象替换 /关系/当前阶段任务，不可提前编造或放宽标准）：',
+      '- /关系/当前阶段任务/真诚安抚烦恼：必须林微明确袒露了自己在画稿、工作或生活中的具体烦恼或低落情绪，且陈言认真倾听并给出真诚安抚、使她情绪明显缓和才可置 true。反例一律不算：泛泛寒暄、顺口说句“别太累/辛苦了”、或林微并未流露真实困扰时的日常安慰。',
+    ].join('\n'),
+  },
+  {
+    id: 5,
+    comment: '03c_[mvu_update] 阶段3软任务·正式告白回应',
+    enabled: false,
+    insertion_order: 105,
+    content: [
+      '当前阶段（3/4 心照不宣）语义软任务判定须极其严格，仅当本轮正文明确达成全部要件时单独用精确路径置为 true（禁止整对象替换 /关系/当前阶段任务，不可提前编造或放宽标准）：',
+      '- /关系/当前阶段任务/正式告白回应：必须陈言在正文中明确表达恋爱告白（清楚点明想交往/成为恋人），且获得林微明确的正面接受回应才可置 true。反例一律不算：暧昧试探、玩笑式夸赞、单方面表白未获回应、或林微含糊回避/害羞岔开话题。',
+    ].join('\n'),
+  },
+  {
+    id: 6,
+    comment: '04_[mvu_update] 记忆与衣着约定',
+    enabled: true,
+    insertion_order: 106,
     content: [
       '1. /记忆与扩展/最近事件：用一句 15~50 字的话概括本轮最新进展。',
       '2. /记忆与扩展/关键记忆：仅在出现值得长期记住的重要节点（破冰、约会、生理期照顾、重要约定、告白等）时追加 1 条简短记录，最多保留最近 10 条。',
@@ -295,6 +308,14 @@ export function buildMvuCodeEntries() {
         '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 生理期正向关怀 ×2 倍率与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）、四阶段自动晋升及关系派生同步。',
       fns: [modulateAffectionProposal, evaluateStagePromotion, deriveRelationshipFields],
     },
+    {
+      id: 14,
+      comment: '04_[mvu_code] 世界书动态开关门控',
+      insertion_order: 204,
+      summary:
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerWorldbookGate，按阶段/生理周期/系统门控与软任务完成态，在前台与后台结算实时控制全部独立世界书条目的 enabled 开关。',
+      fns: [resolveLinweiWorldbookGate],
+    },
   ]
 
   return spec.map(item => ({
@@ -314,89 +335,96 @@ export function buildMvuCodeEntries() {
   }))
 }
 
-// 5 条传统世界书 EJS 动态条目（替代原静态大条目：按当下状态与 codeOnly 门控按需注入，非触发态 0 Token 静默）
+// 11 条由 registerWorldbookGate 动态开关的前台世界书条目（默认 enabled: false）：
+// - 9 条纯中文独立条目（零 EJS 条件分支）：4 阶段边界 + 2 生理体感 + 3 解锁地点
+// - 2 条极简数值插值条目（去掉外层 if，由 gate 直接控制开关）：时空与在场 + 今日日程与去向
 export const dynamicWorldbookEntries = [
   {
-    id: 10,
-    comment: '01_[动态] 当前关系阶段边界',
+    id: 21,
+    comment: '[阶段1] 陌生合租边界',
+    enabled: false,
+    insertion_order: 81,
+    content: '【当前关系阶段 · 1/4 陌生合租】礼貌客气、保持分寸感，自然保持半步距离；亲密接触会被礼貌挡开，不会贸然进对方卧室。',
+  },
+  {
+    id: 22,
+    comment: '[阶段2] 渐渐熟络边界',
+    enabled: false,
+    insertion_order: 82,
+    content: '【当前关系阶段 · 2/4 渐渐熟络】熟悉彼此作息，语气松弛自然、爱开小玩笑，愿意主动分享画稿与日常，可相约去街角咖啡馆。',
+  },
+  {
+    id: 23,
+    comment: '[阶段3] 心照不宣边界',
+    enabled: false,
+    insertion_order: 83,
+    content: '【当前关系阶段 · 3/4 心照不宣】存在明显暧昧张力，会悄悄留意陈言的反应，被夸或靠近时容易脸红躲闪，可一起去晚风游乐场。',
+  },
+  {
+    id: 24,
+    comment: '[阶段4] 正式恋爱边界',
+    enabled: false,
+    insertion_order: 84,
+    content: '【当前关系阶段 · 4/4 正式恋爱】已确立恋爱关系，自然亲昵、会轻微撒娇依赖，把陈言当成最亲密的人。',
+  },
+  {
+    id: 25,
+    comment: '[生理] 生理期体感',
+    enabled: false,
+    insertion_order: 85,
+    content: '【当前生理体感 · 生理期】小腹微凉有点怕冷，偏爱热饮与安静陪伴；下午尽量留在公寓休息，婉拒外出吹风。',
+  },
+  {
+    id: 26,
+    comment: '[生理] 经前敏感体感',
+    enabled: false,
+    insertion_order: 86,
+    content: '【当前生理体感 · 经前敏感】情绪略微脆弱敏感，更需要温柔倾听与耐心回应。',
+  },
+  {
+    id: 27,
+    comment: '[地点] 公寓与基础城市场景',
+    enabled: false,
+    insertion_order: 87,
+    content: [
+      '【可用地点 · 公寓与基础城市场景】',
+      '- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室、林微卧室（非邀约不擅入）、洗手间、浴室',
+      '- 城市基础场景：街区商店、公司',
+    ].join('\n'),
+  },
+  {
+    id: 28,
+    comment: '[地点] 街角咖啡馆',
+    enabled: false,
+    insertion_order: 88,
+    content: '【已解锁地点 · 街角咖啡馆】安静临窗的街角咖啡馆，林微常来写生找灵感，适合一起喝手冲聊天或约会。',
+  },
+  {
+    id: 29,
+    comment: '[地点] 晚风游乐场',
+    enabled: false,
+    insertion_order: 89,
+    content: '【已解锁地点 · 晚风游乐场】傍晚亮起灯光的晚风游乐场，适合两人并肩散步、坐摩天轮的暧昧约会。',
+  },
+  {
+    id: 30,
+    comment: '[时空] 当前时空与在场',
+    enabled: false,
     insertion_order: 91,
     content: [
-      '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
-      '<% if (stageIdx === 1) { -%>',
-      '【当前关系阶段 · 1/4 陌生合租】礼貌客气、保持分寸感，自然保持半步距离；亲密接触会被礼貌挡开，不会贸然进对方卧室。',
-      '<% } else if (stageIdx === 2) { -%>',
-      '【当前关系阶段 · 2/4 渐渐熟络】熟悉彼此作息，语气松弛自然、爱开小玩笑，愿意主动分享画稿与日常，可相约去街角咖啡馆。',
-      '<% } else if (stageIdx === 3) { -%>',
-      '【当前关系阶段 · 3/4 心照不宣】存在明显暧昧张力，会悄悄留意陈言的反应，被夸或靠近时容易脸红躲闪，可一起去晚风游乐场。',
-      '<% } else { -%>',
-      '【当前关系阶段 · 4/4 正式恋爱】已确立恋爱关系，自然亲昵、会轻微撒娇依赖，把陈言当成最亲密的人。',
-      '<% } -%>',
+      '【当前时空与在场】第 <%= getvar("stat_data.时空.累计天数", { defaults: 1 }) %> 天 · <%= getvar("stat_data.时空.星期", { defaults: "周一" }) %> <%= getvar("stat_data.时空.当前时间", { defaults: "12:00" }) %>（<%= getvar("stat_data.时空.时段", { defaults: "午后" }) %>）',
+      '- 位置：陈言在「<%= getvar("stat_data.时空.主角位置", { defaults: "客厅画架" }) %>」，林微在「<%= getvar("stat_data.时空.林微位置", { defaults: "客厅画架" }) %>」（<%= getvar("stat_data.时空.是否同处一室", { defaults: true }) ? "同处一室" : getvar("stat_data.日程.林微在场状态", { defaults: "各自独处" }) %>）',
     ].join('\n'),
   },
   {
-    id: 14,
-    comment: '02_[动态] 当前生理体感',
+    id: 31,
+    comment: '[日程] 今日日程与去向',
+    enabled: false,
     insertion_order: 92,
     content: [
-      '<% const phase = String(getvar("stat_data.生理周期.周期阶段", { defaults: "" })); -%>',
-      '<% if (phase === "生理期") { -%>',
-      '【当前生理体感 · 生理期】小腹微凉有点怕冷，偏爱热饮与安静陪伴；下午尽量留在公寓休息，婉拒外出吹风。',
-      '<% } else if (phase === "经前敏感") { -%>',
-      '【当前生理体感 · 经前敏感】情绪略微脆弱敏感，更需要温柔倾听与耐心回应。',
-      '<% } -%>',
-    ].join('\n'),
-  },
-  {
-    id: 15,
-    comment: '03_[动态] 当前时空与在场',
-    insertion_order: 93,
-    content: [
-      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入时空", { defaults: false })); -%>',
-      '<% if (shouldInject) { -%>',
-      '<% const day = getvar("stat_data.时空.累计天数", { defaults: 1 }); -%>',
-      '<% const weekday = getvar("stat_data.时空.星期", { defaults: "周一" }); -%>',
-      '<% const clock = getvar("stat_data.时空.当前时间", { defaults: "12:00" }); -%>',
-      '<% const slot = getvar("stat_data.时空.时段", { defaults: "午后" }); -%>',
-      '<% const heroLoc = getvar("stat_data.时空.主角位置", { defaults: "客厅画架" }); -%>',
-      '<% const linweiLoc = getvar("stat_data.时空.林微位置", { defaults: "客厅画架" }); -%>',
-      '<% const together = Boolean(getvar("stat_data.时空.是否同处一室", { defaults: true })); -%>',
-      '<% const presence = getvar("stat_data.日程.林微在场状态", { defaults: "同处一室" }); -%>',
-      '【当前时空与在场】第 <%= day %> 天 · <%= weekday %> <%= clock %>（<%= slot %>）',
-      '- 位置：陈言在「<%= heroLoc %>」，林微在「<%= linweiLoc %>」（<%= together ? "同处一室" : presence %>）',
-      '<% } -%>',
-    ].join('\n'),
-  },
-  {
-    id: 16,
-    comment: '04_[动态] 今日日程与去向',
-    insertion_order: 94,
-    content: [
-      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入日程", { defaults: false })); -%>',
-      '<% if (shouldInject) { -%>',
-      '<% const activity = getvar("stat_data.日程.林微当前去向", { defaults: "" }); -%>',
       '<% const delay = String(getvar("stat_data.日程.陪伴延后说明", { defaults: "无" })); -%>',
-      '<% const summary = getvar("stat_data.日程.今日作息概要", { defaults: "" }); -%>',
-      '【今日日程与去向】林微当前：<%= activity %><% if (delay && delay !== "无") { %>（延后陪伴：<%= delay %>）<% } %>',
-      '- 今日作息：<%= summary %>',
-      '<% } -%>',
-    ].join('\n'),
-  },
-  {
-    id: 17,
-    comment: '05_[动态] 当前可用地点',
-    insertion_order: 95,
-    content: [
-      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入地点", { defaults: false })); -%>',
-      '<% if (shouldInject) { -%>',
-      '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
-      '<% const heroLoc = String(getvar("stat_data.时空.主角位置", { defaults: "客厅画架" })); -%>',
-      '<% const homeSet = ["客厅沙发", "客厅画架", "开放厨房", "我的卧室", "林微卧室", "洗手间", "浴室"]; -%>',
-      '<% const atHome = homeSet.includes(heroLoc); -%>',
-      '【当前可用地点】',
-      '- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室<% if (stageIdx >= 2) { %>、林微卧室<% } %>、洗手间、浴室',
-      '- 城市室外：街区商店、公司<% if (stageIdx >= 2) { %>、街角咖啡馆<% } %><% if (stageIdx >= 3) { %>、晚风游乐场<% } %>',
-      '- 当前所在区域：<%= atHome ? "公寓室内（" + heroLoc + "）" : "城市室外（" + heroLoc + "）" %>',
-      '<% } -%>',
+      '【今日日程与去向】林微当前：<%= getvar("stat_data.日程.林微当前去向", { defaults: "" }) %><%= delay && delay !== "无" ? "（延后陪伴：" + delay + "）" : "" %>',
+      '- 今日作息：<%= getvar("stat_data.日程.今日作息概要", { defaults: "" }) %>',
     ].join('\n'),
   },
 ]
@@ -427,7 +455,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
     id: entry.id,
     keys: [],
     comment: entry.comment,
-    enabled: true,
+    enabled: entry.enabled ?? true,
     constant: true,
     insertion_order: entry.insertion_order,
     content: entry.content,
@@ -438,7 +466,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
     id: entry.id,
     keys: [],
     comment: entry.comment,
-    enabled: true,
+    enabled: entry.enabled ?? false,
     constant: true,
     insertion_order: entry.insertion_order,
     content: entry.content,
@@ -469,9 +497,9 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         '状态块由程序读取 MVU 快照自动展示，变量由后台结算与轻量程序控制器维护；正文严禁输出状态栏、数值面板、HTML、代码块、UpdateVariable 或任何 JSON 协议文本。',
       ].join('\n'),
       creator: 'DSH Tavern Prototype',
-      character_version: '0.2.0-mvu-controller',
+      character_version: '0.3.0-mvu-worldbook-gate',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 轻量程序控制插件版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController 实现时空跨日、生理周期与作息、好感倍率封顶与四阶段晋升的程序化控制，拆分多条 [mvu_update] 并从真实插件源码自动生成 0 Token 只读 [mvu_code] 世界书条目。',
+        '《同居女友（林微）》纯文字 MVU + 轻量程序控制与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController 与 ctx.tavern.registerWorldbookGate，将阶段边界、生理体感、可用地点与阶段软任务全部拆分为零 EJS 条件分支的纯中文独立条目（仅保留 2 条极简时空/日程插值条目），并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',
