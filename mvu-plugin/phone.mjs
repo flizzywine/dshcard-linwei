@@ -585,17 +585,137 @@ export function buildPhoneTurnReminder(
   return blocks.join('\n\n')
 }
 
+export function parsePlayerPhoneInput(input) {
+  const trimmed = String(input || '').trim()
+  if (!trimmed) return null
+
+  if (trimmed.startsWith('[手机微信]')) {
+    const rest = trimmed.slice('[手机微信]'.length).trim()
+    const match = rest.match(/^(?:我给林微发了条微信：)?「([\s\S]+)」$/)
+    const text = cleanText(match ? match[1] : rest, 800)
+    return text ? { type: 'wechat', text, mainChatText: trimmed } : null
+  }
+
+  if (trimmed.startsWith('[手机朋友圈]')) {
+    const rest = trimmed.slice('[手机朋友圈]'.length).trim()
+    const postMatch = rest.match(/^我发了条新朋友圈：「([\s\S]+?)」(?:（定位：([^）]+)）)?$/)
+    if (postMatch) {
+      const text = cleanText(postMatch[1], 600)
+      const location = cleanText(postMatch[2] || '', 40)
+      return text ? { type: 'moment-post', text, location, mainChatText: trimmed } : null
+    }
+    const commentMatch = rest.match(/^我在([^的]+)的朋友圈下评论：「([\s\S]+)」$/)
+    if (commentMatch) {
+      const authorName = cleanText(commentMatch[1], 24)
+      const text = cleanText(commentMatch[2], 300)
+      return text ? { type: 'moment-comment', authorName, text, mainChatText: trimmed } : null
+    }
+  }
+
+  return null
+}
+
+function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneContext(null)) {
+  const next = sanitizePhoneState(baseState)
+  if (!action || typeof action !== 'object') return next
+
+  if (action.type === 'wechat') {
+    if (action.message && typeof action.message === 'object' && cleanText(action.message.text, 800)) {
+      const existingId = cleanText(action.message.id, 64)
+      if (existingId && next.messages.some(m => m.id === existingId)) return next
+      const restored = {
+        id: existingId || makeId('msg'),
+        sender: 'chenyan',
+        text: cleanText(action.message.text, 800),
+        emoji: cleanText(action.message.emoji, 16),
+        gameTime: cleanText(action.message.gameTime, 32) || ctxInfo.gameTime,
+        day: Math.max(1, Math.floor(Number(action.message.day) || ctxInfo.day)),
+        clock: cleanText(action.message.clock, 12) || ctxInfo.clock,
+        status: 'unread',
+        heldReason: '',
+        createdAt: cleanText(action.message.createdAt, 40) || new Date().toISOString(),
+      }
+      next.messages = [...next.messages, restored].slice(-PHONE_MAX_MESSAGES)
+      next.unreadFromLinwei = 0
+      return next
+    }
+    const text = cleanText(action.text, 800)
+    if (!text) return next
+    const res = applyPlayerWechatMessage(next, { text }, { ...ctxInfo, unavailableReason: '', online: true })
+    return res.ok ? res.state : next
+  }
+
+  if (action.type === 'moment-post') {
+    if (action.moment && typeof action.moment === 'object' && cleanText(action.moment.text, 600)) {
+      const existingId = cleanText(action.moment.id, 64)
+      if (existingId && next.moments.some(m => m.id === existingId)) return next
+      const restored = {
+        id: existingId || makeId('mom'),
+        author: 'chenyan',
+        authorName: '陈言',
+        text: cleanText(action.moment.text, 600),
+        location: cleanText(action.moment.location, 40),
+        gameTime: cleanText(action.moment.gameTime, 32) || ctxInfo.gameTime,
+        day: Math.max(1, Math.floor(Number(action.moment.day) || ctxInfo.day)),
+        clock: cleanText(action.moment.clock, 12) || ctxInfo.clock,
+        likes: [],
+        comments: [],
+        seenByLinwei: false,
+        createdAt: cleanText(action.moment.createdAt, 40) || new Date().toISOString(),
+      }
+      next.moments = [restored, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
+      return next
+    }
+    const res = applyPlayerMomentAction(
+      next,
+      { action: 'post', text: action.text, location: action.location, syncToChat: true },
+      { ...ctxInfo, unavailableReason: '', online: true },
+    )
+    return res.ok ? res.state : next
+  }
+
+  if (action.type === 'moment-comment') {
+    const target = action.momentId
+      ? next.moments.find(m => m.id === action.momentId)
+      : next.moments.find(m => m.authorName === action.authorName)
+    if (!target) return next
+    if (action.comment && typeof action.comment === 'object' && cleanText(action.comment.text, 300)) {
+      const existingId = cleanText(action.comment.id, 64)
+      if (existingId && target.comments.some(c => c.id === existingId)) return next
+      const restored = {
+        id: existingId || makeId('cmt'),
+        author: 'chenyan',
+        authorName: '陈言',
+        text: cleanText(action.comment.text, 300),
+        gameTime: cleanText(action.comment.gameTime, 32) || ctxInfo.gameTime,
+      }
+      target.comments = [...target.comments, restored].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
+      target.seenByLinwei = false
+      return next
+    }
+    const res = applyPlayerMomentAction(
+      next,
+      { action: 'comment', momentId: target.id, text: action.text, syncToChat: true },
+      { ...ctxInfo, unavailableReason: '', online: true },
+    )
+    return res.ok ? res.state : next
+  }
+
+  return next
+}
+
 export function registerLinweiPhoneModule(ctx) {
   const tavern = ctx?.tavern
   if (!tavern) return
 
-  // 每局内存缓存与待落盘缓冲：
-  // - pendingByGame: 独立于 cache，记录前台生成期间由工具产生的未锚定状态，绝不被 loadPhoneState 覆盖；
-  // - 同时镜像到 saveGameData.pending，确保热重载/刷新/重启后也能恢复并自愈刷盘到 saveTurnData。
-  const cache = new Map() // gameId -> { turn, state }
-  const pendingByGame = new Map() // gameId -> { baseTurn, targetTurn, stagedAtKey, state, at }
-  const gauges = new Map() // gameId -> { phoneTurn, mirror, pending }
-  const turnInputMeta = new Map() // gameId -> { turn, isPhoneTurn }
+  // 每局内存缓存与待落盘缓冲（以宿主 (turn, textVersion) 为唯一时间线真相）：
+  // - cache: 严格绑定 (turn, textVersion)，版本切换或重生成时自动失效；
+  // - pendingByGame: 独立于 cache，记录当前正在生成轮次的未锚定状态；
+  // - saveGameData: 记录 mirror(含 turn+textVersion)、pending 与 turnUserActions(按 turn 记录玩家手机输入以便重生成还原)。
+  const cache = new Map() // gameId -> { turn, textVersion, state }
+  const pendingByGame = new Map() // gameId -> { baseTurn, targetTurn, stagedAtTurn, stagedAtKey, fromTurnSection, state, at }
+  const gauges = new Map() // gameId -> { phoneTurn, mirror, pending, turnUserActions }
+  const turnInputMeta = new Map() // gameId -> { turn, isPhoneTurn, input }
   const flushQueue = new Map()
   const gameLocks = new Map()
 
@@ -682,40 +802,47 @@ export function registerLinweiPhoneModule(ctx) {
   async function commitTurnSnapshot(gameId, clean, { turn, textVersion } = {}) {
     const at = new Date().toISOString()
     let savedTurn = false
+    let anchoredTextVersion = typeof textVersion === 'string' && textVersion ? textVersion : null
     const hasSaveTurnData = typeof tavern.saveTurnData === 'function'
     if (turn >= 1 && hasSaveTurnData) {
       try {
-        await tavern.saveTurnData({
+        const saved = await tavern.saveTurnData({
           gameId,
           turn,
-          ...(textVersion ? { textVersion } : {}),
+          ...(anchoredTextVersion ? { textVersion: anchoredTextVersion } : {}),
           data: { phone: clean, at },
         })
         savedTurn = true
+        if (typeof saved?.textVersion === 'string' && saved.textVersion) {
+          anchoredTextVersion = saved.textVersion
+        }
       } catch (err) {
         if (err?.code === 'TAVERN_PLUGIN_STALE_VERSION') {
           try {
-            await tavern.saveTurnData({
+            const saved = await tavern.saveTurnData({
               gameId,
               turn,
               data: { phone: clean, at },
             })
             savedTurn = true
+            if (typeof saved?.textVersion === 'string' && saved.textVersion) {
+              anchoredTextVersion = saved.textVersion
+            }
           } catch {}
         }
       }
     }
     const gauge = await readGauge(gameId)
-    const anchoredTurn = Math.max(1, turn || 1)
-    gauge.phoneTurn = anchoredTurn
-    gauge.mirror = { turn: anchoredTurn, phone: clean, at }
+    const anchoredTurn = Math.max(0, Math.floor(Number(turn) || 0))
+    if (anchoredTurn >= 1) gauge.phoneTurn = anchoredTurn
+    gauge.mirror = { turn: anchoredTurn, textVersion: anchoredTextVersion, phone: clean, at }
     if (savedTurn || !hasSaveTurnData || turn < 1) {
       delete gauge.pending
       pendingByGame.delete(gameId)
     }
     await flushGauge(gameId)
-    cache.set(gameId, { turn: anchoredTurn, state: clean })
-    return { savedTurn, turn: anchoredTurn }
+    cache.set(gameId, { turn: anchoredTurn, textVersion: anchoredTextVersion, state: clean })
+    return { savedTurn, turn: anchoredTurn, textVersion: anchoredTextVersion }
   }
 
   async function resolvePendingFor(gameId) {
@@ -726,7 +853,9 @@ export function registerLinweiPhoneModule(ctx) {
       const restored = {
         baseTurn: Math.max(0, Math.floor(Number(gauge.pending.baseTurn) || 0)),
         targetTurn: Math.max(1, Math.floor(Number(gauge.pending.targetTurn) || 1)),
+        stagedAtTurn: Math.max(0, Math.floor(Number(gauge.pending.stagedAtTurn) || 0)),
         stagedAtKey: typeof gauge.pending.stagedAtKey === 'string' ? gauge.pending.stagedAtKey : null,
+        fromTurnSection: gauge.pending.fromTurnSection === true,
         state: sanitizePhoneState(gauge.pending.phone),
         at: String(gauge.pending.at || new Date().toISOString()),
       }
@@ -736,16 +865,105 @@ export function registerLinweiPhoneModule(ctx) {
     return null
   }
 
+  async function readTurnRecordAtMost(gameId, maxTurn, gaugeHint = null) {
+    if (maxTurn < 1 || typeof tavern.readTurnData !== 'function') return null
+    try {
+      const direct = await tavern.readTurnData({ gameId, turn: maxTurn })
+      if (direct?.data?.phone) return direct
+    } catch {}
+    const gauge = gaugeHint || (await readGauge(gameId))
+    const start = Math.min(maxTurn, gauge.phoneTurn ?? maxTurn)
+    for (let jump = 0, at = start; jump < WALK_JUMPS && at >= 1; jump += 1, at -= WALK_STEP) {
+      let record = null
+      try {
+        record = await tavern.readTurnData({ gameId, turn: at })
+      } catch {
+        break
+      }
+      if (record?.data?.phone) return record
+      if (at === 1) break
+    }
+    return null
+  }
+
+  async function readExactTurnRecord(gameId, turn, textVersion = null) {
+    if (turn < 1 || typeof tavern.readTurnData !== 'function') return null
+    try {
+      const direct = await tavern.readTurnData({ gameId, turn })
+      if (
+        direct?.data?.phone &&
+        direct.turn === turn &&
+        (!textVersion || direct.textVersion === textVersion)
+      ) {
+        return direct
+      }
+    } catch {}
+    return null
+  }
+
+  async function loadSettledSnapshotAtMost(gameId, maxTurn, headHint = null) {
+    if (maxTurn < 1) return createInitialPhoneState()
+    const gauge = await readGauge(gameId)
+    const turnRecord = await readTurnRecordAtMost(gameId, maxTurn, gauge)
+    if (turnRecord?.data?.phone) {
+      return sanitizePhoneState(turnRecord.data.phone)
+    }
+    const head = headHint || (await readTurnHead(gameId))
+    const mirrorTurn = Number(gauge.mirror?.turn) || 0
+    const mirrorVersion =
+      typeof gauge.mirror?.textVersion === 'string' && gauge.mirror.textVersion
+        ? gauge.mirror.textVersion
+        : null
+    if (
+      gauge.mirror?.phone &&
+      mirrorTurn === maxTurn &&
+      mirrorTurn === head.turn &&
+      Boolean(head.textVersion) &&
+      mirrorVersion === head.textVersion
+    ) {
+      return sanitizePhoneState(gauge.mirror.phone)
+    }
+    return createInitialPhoneState()
+  }
+
+  async function loadActiveTurnWorkingState(gameId, head, activeTurn, context) {
+    const existing = await resolvePendingFor(gameId)
+    const isStaleSameTurnPending =
+      existing &&
+      existing.targetTurn === activeTurn &&
+      existing.stagedAtTurn === activeTurn &&
+      head.turn === activeTurn &&
+      Boolean(head.textVersion) &&
+      Boolean(existing.stagedAtKey) &&
+      existing.stagedAtKey !== head.textVersion &&
+      existing.fromTurnSection !== true
+    if (existing && existing.targetTurn === activeTurn && !isStaleSameTurnPending) {
+      return existing.state
+    }
+    // 【生成 Turn T 时的唯一基线铁律】：
+    // 严格从 Turn <= activeTurn - 1 的已落盘快照起步，再加上为 activeTurn 记录的玩家手机输入，
+    // 绝对禁止读取 activeTurn 旧版本的 TurnData 或 mirror。
+    const baseState = await loadSettledSnapshotAtMost(gameId, activeTurn - 1, head)
+    const gauge = await readGauge(gameId)
+    const userAction = gauge.turnUserActions?.[String(activeTurn)] || null
+    if (userAction) {
+      return applyTurnUserAction(baseState, userAction, context)
+    }
+    return baseState
+  }
+
   async function loadPhoneState(gameId, turnOverride = null, { allowAutoCommit = true } = {}) {
     const head = await readTurnHead(gameId)
     const targetTurn = turnOverride !== null ? Math.max(0, Math.floor(Number(turnOverride) || 0)) : head.turn
+    const isReadingHead = turnOverride === null || targetTurn === head.turn
 
-    // 优先检查是否有未锚定到 saveTurnData 的前台工具写入（内存或 saveGameData.pending）：
+    // 优先检查是否有未锚定到 saveTurnData 的前台写入（内存或 saveGameData.pending）：
     // 绝不让生成中占位消息或结算窗口期读回旧轮快照把工具写入覆盖掉。
     const pending = await resolvePendingFor(gameId)
-    if (pending && (turnOverride === null || targetTurn >= pending.baseTurn)) {
+    if (pending && (turnOverride === null || targetTurn >= pending.targetTurn)) {
       const canSelfHeal =
         allowAutoCommit &&
+        !pending.fromTurnSection &&
         !head.generating &&
         !head.settling &&
         head.settled &&
@@ -762,54 +980,56 @@ export function registerLinweiPhoneModule(ctx) {
       return { state: pending.state, turn: Math.max(targetTurn, pending.baseTurn), head }
     }
 
-    const cached = cache.get(gameId)
-    if (cached && cached.turn === targetTurn) {
-      return { state: cached.state, turn: targetTurn, head }
-    }
-
-    const gauge = await readGauge(gameId)
-    let turnRecord = null
-    if (targetTurn >= 1 && typeof tavern.readTurnData === 'function') {
-      try {
-        const direct = await tavern.readTurnData({ gameId, turn: targetTurn })
-        if (direct?.data?.phone) turnRecord = direct
-      } catch {}
-      if (!turnRecord) {
-        const start = Math.min(targetTurn, gauge.phoneTurn ?? targetTurn)
-        for (let jump = 0, at = start; jump < WALK_JUMPS && at >= 1; jump += 1, at -= WALK_STEP) {
-          let record = null
-          try {
-            record = await tavern.readTurnData({ gameId, turn: at })
-          } catch {
-            break
-          }
-          if (record?.data?.phone) {
-            turnRecord = record
-            break
-          }
-          if (at === 1) break
-        }
+    if (isReadingHead) {
+      const cached = cache.get(gameId)
+      if (cached && cached.turn === targetTurn && cached.textVersion === head.textVersion) {
+        return { state: cached.state, turn: targetTurn, head }
       }
     }
 
+    const gauge = await readGauge(gameId)
+    const turnRecord = await readTurnRecordAtMost(gameId, targetTurn, gauge)
+
+    // 【mirror 严格绑定 (turn, textVersion)】：
+    // 仅当 mirror.turn === head.turn && mirror.textVersion === head.textVersion 时才可信任 mirror；
+    // 若版本不匹配或轮次超前，立即丢弃旧版本 mirror，严格按 readTurnData 回溯读取当前版本。
     const mirrorTurn = Number(gauge.mirror?.turn) || 0
-    const canUseMirror = Boolean(gauge.mirror?.phone) && mirrorTurn <= Math.max(1, targetTurn)
+    const mirrorVersion =
+      typeof gauge.mirror?.textVersion === 'string' && gauge.mirror.textVersion
+        ? gauge.mirror.textVersion
+        : null
+    const mirrorStale =
+      Boolean(gauge.mirror) &&
+      (mirrorTurn > head.turn ||
+        (mirrorTurn === head.turn && Boolean(head.textVersion) && mirrorVersion !== head.textVersion))
+    if (mirrorStale) {
+      delete gauge.mirror
+      await flushGauge(gameId)
+    }
+
+    const mirrorMatchesHead =
+      !mirrorStale &&
+      Boolean(gauge.mirror?.phone) &&
+      isReadingHead &&
+      mirrorTurn === head.turn &&
+      (head.turn === 0 || (Boolean(head.textVersion) && mirrorVersion === head.textVersion))
 
     let state
     if (turnRecord?.data?.phone) {
-      // 若同时间线最新轮存在更新的 mirror（如 saveTurnData 曾因轮次未就绪失败），以较新轮为准；回退时严格以 turnRecord 为准
-      if (canUseMirror && mirrorTurn > turnRecord.turn && targetTurn >= head.turn) {
+      if (mirrorMatchesHead && turnRecord.turn < head.turn) {
         state = sanitizePhoneState(gauge.mirror.phone)
       } else {
         state = sanitizePhoneState(turnRecord.data.phone)
       }
-    } else if (canUseMirror) {
+    } else if (mirrorMatchesHead) {
       state = sanitizePhoneState(gauge.mirror.phone)
     } else {
       state = createInitialPhoneState()
     }
 
-    cache.set(gameId, { turn: targetTurn, state })
+    if (isReadingHead) {
+      cache.set(gameId, { turn: targetTurn, textVersion: head.textVersion, state })
+    }
     return { state, turn: targetTurn, head }
   }
 
@@ -837,7 +1057,7 @@ export function registerLinweiPhoneModule(ctx) {
     gameId,
     nextState,
     context,
-    { head, fromTool = false, stageForNextTurn = false, reason = 'update' } = {},
+    { head, fromTool = false, stageForNextTurn = false, targetTurn: explicitTargetTurn = null, userAction = null, reason = 'update' } = {},
   ) {
     const clean = sanitizePhoneState(nextState)
     const liveHead = head || (await readTurnHead(gameId))
@@ -858,7 +1078,9 @@ export function registerLinweiPhoneModule(ctx) {
     if (shouldStage) {
       const meta = turnInputMeta.get(gameId)
       let targetTurn
-      if (stageForNextTurn) {
+      if (Number.isSafeInteger(explicitTargetTurn) && explicitTargetTurn >= 1) {
+        targetTurn = explicitTargetTurn
+      } else if (stageForNextTurn) {
         targetTurn = Math.max(1, liveHead.turn + 1)
       } else if (fromTool) {
         if (meta?.turn && meta.turn >= liveHead.turn) {
@@ -871,15 +1093,34 @@ export function registerLinweiPhoneModule(ctx) {
       } else {
         targetTurn = existing?.targetTurn || Math.max(1, liveHead.turn)
       }
-      const baseTurn = existing
-        ? Math.min(existing.baseTurn, Math.max(0, targetTurn - 1))
-        : Math.max(0, targetTurn - 1)
+      const baseTurn = Math.max(0, targetTurn - 1)
+      const stagedAtTurn = liveHead.turn
       const stagedAtKey = liveHead.textVersion || existing?.stagedAtKey || null
-      const pendingEntry = { baseTurn, targetTurn, stagedAtKey, state: clean, at: now }
+      const pendingEntry = {
+        baseTurn,
+        targetTurn,
+        stagedAtTurn,
+        stagedAtKey,
+        fromTurnSection: false,
+        state: clean,
+        at: now,
+      }
       pendingByGame.set(gameId, pendingEntry)
       const gauge = await readGauge(gameId)
-      gauge.pending = { baseTurn, targetTurn, stagedAtKey, phone: clean, at: now }
+      gauge.pending = {
+        baseTurn,
+        targetTurn,
+        stagedAtTurn,
+        stagedAtKey,
+        fromTurnSection: false,
+        phone: clean,
+        at: now,
+      }
+      if (stageForNextTurn && userAction) {
+        gauge.turnUserActions = { ...(gauge.turnUserActions || {}), [String(targetTurn)]: userAction }
+      }
       await flushGauge(gameId)
+      cache.delete(gameId)
       await publishPhone(gameId, clean, context, reason, liveHead.turn)
       return { ok: true, deferred: true }
     }
@@ -897,6 +1138,14 @@ export function registerLinweiPhoneModule(ctx) {
         args?.gameId ||
         '',
     ).trim()
+
+  async function resolveActiveTurnForTool(gameId, head) {
+    const meta = turnInputMeta.get(gameId)
+    if (meta?.turn && meta.turn >= head.turn) return meta.turn
+    const existing = await resolvePendingFor(gameId)
+    if (existing?.targetTurn && existing.targetTurn >= head.turn) return existing.targetTurn
+    return head.settled && head.generating ? head.turn + 1 : Math.max(1, head.turn)
+  }
 
   // 1. 注册前台结构化工具：phone_wechat & phone_moment
   if (typeof tavern.registerTool === 'function') {
@@ -927,10 +1176,11 @@ export function registerLinweiPhoneModule(ctx) {
         const gameId = resolveToolGameId(args, execCtx)
         if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
         return withGameLock(gameId, async () => {
-          const { state, head } = await loadPhoneState(gameId, null, { allowAutoCommit: false })
-          const context = await readCurrentContext(gameId, head.turn)
+          const head = await readTurnHead(gameId)
+          const activeTurn = await resolveActiveTurnForTool(gameId, head)
+          const context = await readCurrentContext(gameId, activeTurn)
+          const state = await loadActiveTurnWorkingState(gameId, head, activeTurn, context)
           const meta = turnInputMeta.get(gameId)
-          const activeTurn = meta?.turn || (head.settled ? head.turn + 1 : Math.max(1, head.turn))
           const hasUnread = state.messages.some(m => m.sender === 'chenyan' && m.status === 'unread')
           const markProactive = !meta?.isPhoneTurn && !hasUnread
           const res = applyLinweiWechatTool(state, args, context, {
@@ -944,7 +1194,12 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
-          await persistPhoneState(gameId, res.state, context, { head, fromTool: true, reason: 'phone_wechat' })
+          await persistPhoneState(gameId, res.state, context, {
+            head,
+            fromTool: true,
+            targetTurn: activeTurn,
+            reason: 'phone_wechat',
+          })
           return JSON.stringify({
             ok: true,
             gameTime: context.gameTime,
@@ -987,10 +1242,11 @@ export function registerLinweiPhoneModule(ctx) {
         const gameId = resolveToolGameId(args, execCtx)
         if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
         return withGameLock(gameId, async () => {
-          const { state, head } = await loadPhoneState(gameId, null, { allowAutoCommit: false })
-          const context = await readCurrentContext(gameId, head.turn)
+          const head = await readTurnHead(gameId)
+          const activeTurn = await resolveActiveTurnForTool(gameId, head)
+          const context = await readCurrentContext(gameId, activeTurn)
+          const state = await loadActiveTurnWorkingState(gameId, head, activeTurn, context)
           const meta = turnInputMeta.get(gameId)
-          const activeTurn = meta?.turn || (head.settled ? head.turn + 1 : Math.max(1, head.turn))
           const markProactive = !meta?.isPhoneTurn
           const res = applyLinweiMomentTool(state, args, context, {
             markProactive,
@@ -1003,7 +1259,12 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
-          await persistPhoneState(gameId, res.state, context, { head, fromTool: true, reason: 'phone_moment' })
+          await persistPhoneState(gameId, res.state, context, {
+            head,
+            fromTool: true,
+            targetTurn: activeTurn,
+            reason: 'phone_moment',
+          })
           return JSON.stringify({
             ok: true,
             action: res.action,
@@ -1022,18 +1283,90 @@ export function registerLinweiPhoneModule(ctx) {
       position: 'after',
       async text({ gameId, turn, input }) {
         if (!gameId) return ''
-        const trimmed = String(input || '').trim()
-        const isPhoneTurn = trimmed.startsWith('[手机微信]') || trimmed.startsWith('[手机朋友圈]')
-        const { state, head } = await loadPhoneState(gameId, Number(turn) || null, { allowAutoCommit: false })
-        const activeTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : Math.max(1, head.turn)
-        turnInputMeta.set(gameId, { turn: activeTurn, isPhoneTurn })
-        const context = await readCurrentContext(gameId, Number(turn) || head.turn)
-        return buildPhoneTurnReminder(state, context, input, activeTurn)
+        return withGameLock(gameId, async () => {
+          const head = await readTurnHead(gameId)
+          const activeTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : Math.max(1, head.turn)
+          const trimmed = String(input || '').trim()
+          const parsedAction = parsePlayerPhoneInput(trimmed)
+          const isPhoneTurn =
+            Boolean(parsedAction) || trimmed.startsWith('[手机微信]') || trimmed.startsWith('[手机朋友圈]')
+          const context = await readCurrentContext(gameId, activeTurn)
+
+          // 【生成 Turn T 时的唯一基线铁律】：
+          // 无论新发一轮还是对 Turn T 点重新生成，基线必须严格取自 Turn <= T - 1 的已落盘快照，
+          // 绝对禁止读取 Turn T 旧版本的 TurnData 或 mirror！
+          const baseState = await loadSettledSnapshotAtMost(gameId, activeTurn - 1, head)
+          const gauge = await readGauge(gameId)
+          let turnStartState = baseState
+
+          if (parsedAction) {
+            const savedAction = gauge.turnUserActions?.[String(activeTurn)]
+            const useSaved =
+              savedAction &&
+              savedAction.type === parsedAction.type &&
+              cleanText(savedAction.text, 800) === cleanText(parsedAction.text, 800)
+            const effectiveAction = useSaved ? savedAction : parsedAction
+            turnStartState = applyTurnUserAction(baseState, effectiveAction, context)
+            if (!useSaved) {
+              const recorded = { ...parsedAction }
+              if (parsedAction.type === 'wechat') {
+                const lastMsg = turnStartState.messages.at(-1)
+                if (lastMsg?.sender === 'chenyan' && lastMsg.text === parsedAction.text) {
+                  recorded.message = lastMsg
+                }
+              } else if (parsedAction.type === 'moment-post') {
+                const firstMom = turnStartState.moments[0]
+                if (firstMom?.author === 'chenyan' && firstMom.text === parsedAction.text) {
+                  recorded.moment = firstMom
+                }
+              } else if (parsedAction.type === 'moment-comment') {
+                const targetMom = turnStartState.moments.find(m => m.authorName === parsedAction.authorName)
+                const lastCmt = targetMom?.comments?.at(-1)
+                if (targetMom && lastCmt?.author === 'chenyan' && lastCmt.text === parsedAction.text) {
+                  recorded.momentId = targetMom.id
+                  recorded.comment = lastCmt
+                }
+              }
+              gauge.turnUserActions = { ...(gauge.turnUserActions || {}), [String(activeTurn)]: recorded }
+            }
+          } else if (!isPhoneTurn && gauge.turnUserActions?.[String(activeTurn)]) {
+            delete gauge.turnUserActions[String(activeTurn)]
+            if (Object.keys(gauge.turnUserActions).length === 0) delete gauge.turnUserActions
+          }
+
+          // 为本轮（新生成或重生成）重置全新未锚定 pending 草稿，彻底隔离旧版本残留
+          const now = new Date().toISOString()
+          const pendingEntry = {
+            baseTurn: Math.max(0, activeTurn - 1),
+            targetTurn: activeTurn,
+            stagedAtTurn: head.turn,
+            stagedAtKey: head.textVersion || null,
+            fromTurnSection: true,
+            state: turnStartState,
+            at: now,
+          }
+          pendingByGame.set(gameId, pendingEntry)
+          gauge.pending = {
+            baseTurn: pendingEntry.baseTurn,
+            targetTurn: pendingEntry.targetTurn,
+            stagedAtTurn: pendingEntry.stagedAtTurn,
+            stagedAtKey: pendingEntry.stagedAtKey,
+            fromTurnSection: true,
+            phone: turnStartState,
+            at: now,
+          }
+          await flushGauge(gameId)
+          cache.delete(gameId)
+
+          turnInputMeta.set(gameId, { turn: activeTurn, isPhoneTurn, input: trimmed })
+          await publishPhone(gameId, turnStartState, context, 'turn-start', activeTurn)
+          return buildPhoneTurnReminder(turnStartState, context, input, activeTurn)
+        })
       },
     })
   }
 
-  // 3. 时间线回退 / 重生成 / 分叉 / 结算同步
+  // 3. 时间线回退 / 重生成 / 切版本 / 结算同步
   const invalidateGame = async gameId => {
     if (!gameId) return
     return withGameLock(gameId, async () => {
@@ -1049,13 +1382,32 @@ export function registerLinweiPhoneModule(ctx) {
           delete gauge.pending
           changed = true
         }
-        if (gauge.mirror && Number(gauge.mirror.turn) > head.turn) {
-          delete gauge.mirror
-          changed = true
+        if (gauge.mirror) {
+          const mirrorTurn = Number(gauge.mirror.turn) || 0
+          const mirrorVer =
+            typeof gauge.mirror.textVersion === 'string' && gauge.mirror.textVersion
+              ? gauge.mirror.textVersion
+              : null
+          if (mirrorTurn !== head.turn || mirrorVer !== head.textVersion) {
+            delete gauge.mirror
+            changed = true
+          }
         }
         if (Number(gauge.phoneTurn) > head.turn) {
           gauge.phoneTurn = head.turn
           changed = true
+        }
+        if (gauge.turnUserActions && typeof gauge.turnUserActions === 'object') {
+          for (const key of Object.keys(gauge.turnUserActions)) {
+            if (Number(key) > head.turn) {
+              delete gauge.turnUserActions[key]
+              changed = true
+            }
+          }
+          if (Object.keys(gauge.turnUserActions).length === 0) {
+            delete gauge.turnUserActions
+            changed = true
+          }
         }
         if (changed) await flushGauge(gameId)
       }
@@ -1089,6 +1441,37 @@ export function registerLinweiPhoneModule(ctx) {
           textVersion: resolvedTextVersion,
         })
         await publishPhone(gameId, pending.state, context, 'turn-settled', commitTurn)
+        return
+      }
+      if (settledTurn >= 1) {
+        // 若本轮 (settledTurn, resolvedTextVersion) 已落盘（例如 turn-settled 与 onTurnSettled 并发触发），直接同步镜像与推送
+        const exact = await readExactTurnRecord(gameId, settledTurn, resolvedTextVersion)
+        if (exact?.data?.phone) {
+          const existingState = sanitizePhoneState(exact.data.phone)
+          const anchoredVer = exact.textVersion || resolvedTextVersion
+          const gauge = await readGauge(gameId)
+          gauge.phoneTurn = settledTurn
+          gauge.mirror = {
+            turn: settledTurn,
+            textVersion: anchoredVer,
+            phone: existingState,
+            at: new Date().toISOString(),
+          }
+          await flushGauge(gameId)
+          cache.set(gameId, { turn: settledTurn, textVersion: anchoredVer, state: existingState })
+          await publishPhone(gameId, existingState, context, 'turn-settled', settledTurn)
+          return
+        }
+        // 不论本轮是否调用了手机工具（哪怕分支 B 未调 phone_wechat），都强制锚定落盘到 (settledTurn, resolvedTextVersion)
+        const baseState = await loadSettledSnapshotAtMost(gameId, settledTurn - 1, head)
+        const gauge = await readGauge(gameId)
+        const userAction = gauge.turnUserActions?.[String(settledTurn)] || null
+        const finalState = userAction ? applyTurnUserAction(baseState, userAction, context) : baseState
+        await commitTurnSnapshot(gameId, finalState, {
+          turn: settledTurn,
+          textVersion: resolvedTextVersion,
+        })
+        await publishPhone(gameId, finalState, context, 'turn-settled', settledTurn)
         return
       }
       const { state } = await loadPhoneState(gameId, settledTurn || null, { allowAutoCommit: false })
@@ -1184,6 +1567,10 @@ export function registerLinweiPhoneModule(ctx) {
         await persistPhoneState(gameId, res.state, context, {
           head,
           stageForNextTurn: res.triggerMainChat === true,
+          userAction:
+            res.triggerMainChat === true
+              ? { type: 'wechat', text: res.message.text, mainChatText: res.mainChatText, message: res.message }
+              : null,
           reason: 'player-wechat',
         })
         return {
@@ -1222,6 +1609,16 @@ export function registerLinweiPhoneModule(ctx) {
         await persistPhoneState(gameId, res.state, context, {
           head,
           stageForNextTurn: res.triggerMainChat === true,
+          userAction:
+            res.triggerMainChat === true
+              ? {
+                  type: 'moment-post',
+                  text: res.moment.text,
+                  location: res.moment.location,
+                  mainChatText: res.mainChatText,
+                  moment: res.moment,
+                }
+              : null,
           reason: 'moment-post',
         })
         return {
@@ -1251,6 +1648,17 @@ export function registerLinweiPhoneModule(ctx) {
         await persistPhoneState(gameId, res.state, context, {
           head,
           stageForNextTurn: res.triggerMainChat === true,
+          userAction:
+            res.triggerMainChat === true
+              ? {
+                  type: 'moment-comment',
+                  momentId: res.moment.id,
+                  authorName: res.moment.authorName,
+                  text: res.comment.text,
+                  mainChatText: res.mainChatText,
+                  comment: res.comment,
+                }
+              : null,
           reason: 'moment-comment',
         })
         return {

@@ -2811,3 +2811,274 @@ test('随身手机占位消息 key 变更回归：Turn N(发午饭+消息A+占�
   const afterBackToPrev = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
   assert.equal(afterBackToPrev.phone.messages.length, 0, '回退到 Turn N-1 后消息 A 与玩家消息应全部消失')
 })
+
+test('随身手机重生成与切版本严格对齐 (turn, textVersion)：Turn 6 基线 → Turn 7 版本 A(3条厕所) → 重生成版本 B(1条客厅) → 重生成版本 C(分支B不调工具) → 切回版本 A/B 精准还原', async () => {
+  const turnDataStore = new Map() // `${turn}:${key}` -> data
+  let gameDataStore = null
+  const published = []
+
+  let currentTurn = 6
+  let generating = false
+  let settling = false
+  let settled = true
+  const turnKeys = new Map([[6, 'hash6']])
+  const baseStat = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 当前时间: '14:20', 主角位置: '客厅沙发', 林微位置: '客厅画架', 是否同处一室: true },
+      日程: { 林微在场状态: '同处一室' },
+    }),
+  }
+  const turnVars = new Map([[6, baseStat]])
+
+  function mountInstance() {
+    const tools = new Map()
+    const handles = new Map()
+    const listeners = new Map()
+    const settledHandlers = []
+    const timelineHandlers = []
+    const sections = []
+
+    linweiPlugin.apply({
+      tavern: {
+        registerMvuController() {},
+        registerWorldbookGate() {},
+        registerTool(spec) { tools.set(spec.name, spec) },
+        turnSection(spec) { sections.push(spec) },
+        handle(name, fn) { handles.set(name, fn) },
+        on(event, fn) { listeners.set(event, fn) },
+        onTurnSettled(fn) { settledHandlers.push(fn) },
+        onTimelineChanged(fn) { timelineHandlers.push(fn) },
+        onGameRemoved() {},
+        async getTurnState() {
+          return {
+            turn: currentTurn,
+            textVersion: turnKeys.get(currentTurn) || null,
+            generating,
+            settling,
+            settled,
+          }
+        },
+        async getTurn({ turn }) {
+          const vars = turnVars.get(turn)
+          return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
+        },
+        async saveTurnData({ turn, textVersion, data }) {
+          const key = turnKeys.get(turn)
+          if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
+          if (textVersion && textVersion !== key) {
+            throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
+          }
+          turnDataStore.set(`${turn}:${key}`, structuredClone(data))
+          return { turn, textVersion: key }
+        },
+        async readTurnData({ turn }) {
+          for (let t = turn; t >= 1; t -= 1) {
+            const key = turnKeys.get(t)
+            const hit = key ? turnDataStore.get(`${t}:${key}`) : null
+            if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
+          }
+          return null
+        },
+        async saveGameData({ data }) { gameDataStore = structuredClone(data) },
+        async readGameData() { return structuredClone(gameDataStore) },
+        async publishState(payload) { published.push(payload) },
+      },
+    })
+    return { tools, handles, listeners, settledHandlers, timelineHandlers, sections }
+  }
+
+  const gameId = 'game_regen_version_alignment'
+  const inst = mountInstance()
+
+  // Turn 6 基线：已有 1 条林微的历史微信并已结算落盘到 6:hash6
+  generating = true
+  settled = false
+  await inst.tools.get('phone_wechat').execute(
+    { text: '我先回房间拿个画本' },
+    { agent: { session: { id: gameId } } },
+  )
+  generating = false
+  settled = true
+  for (const fn of inst.settledHandlers) {
+    await fn({ gameId, turn: 6, textVersion: 'hash6', variables: baseStat })
+  }
+  assert.equal(turnDataStore.has('6:hash6'), true)
+  assert.equal(gameDataStore.mirror.turn, 6)
+  assert.equal(gameDataStore.mirror.textVersion, 'hash6')
+
+  // Turn 7 版本 A：玩家在手机发「你还好吗？」→ 林微连发 3 条厕所微信 → 结算为 (7, hashA)
+  const sent = await inst.handles.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '你还好吗？',
+  })
+  assert.equal(sent.ok, true)
+  assert.equal(sent.mainChatText, '[手机微信] 我给林微发了条微信：「你还好吗？」')
+
+  currentTurn = 7
+  turnKeys.set(7, 'v7_placeholder_A')
+  turnVars.set(7, baseStat)
+  generating = true
+  settled = false
+
+  const reminderA = await inst.sections[0].text({
+    gameId,
+    turn: 7,
+    input: sent.mainChatText,
+  })
+  assert.ok(reminderA.includes('你还好吗？'), '版本 A turnSection 应包含玩家本轮未读微信')
+
+  for (const text of ['没事没事，就是突然想上个厕所', '你别瞎担心啦', '马上出来～']) {
+    const r = JSON.parse(
+      await inst.tools.get('phone_wechat').execute({ text }, { agent: { session: { id: gameId } } }),
+    )
+    assert.equal(r.ok, true)
+  }
+
+  generating = false
+  settled = true
+  turnKeys.set(7, 'hashA')
+  for (const fn of inst.settledHandlers) {
+    await fn({ gameId, turn: 7, textVersion: 'hashA', variables: baseStat })
+  }
+
+  const stateA = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateA.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
+    [
+      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
+      { sender: 'chenyan', text: '你还好吗？', status: 'read' },
+      { sender: 'linwei', text: '没事没事，就是突然想上个厕所', status: 'read' },
+      { sender: 'linwei', text: '你别瞎担心啦', status: 'read' },
+      { sender: 'linwei', text: '马上出来～', status: 'read' },
+    ],
+  )
+  assert.equal(turnDataStore.has('7:hashA'), true)
+  assert.equal(gameDataStore.mirror.turn, 7)
+  assert.equal(gameDataStore.mirror.textVersion, 'hashA')
+
+  // 对 Turn 7 点击「重新生成」得到版本 B：
+  // 此时宿主甚至可能还没切换旧 textVersion（或切为占位 key），必须严格从 Turn 6 +「你还好吗？」起步，彻底隔绝版本 A 的 3 条厕所消息
+  published.length = 0
+  turnKeys.set(7, 'v7_placeholder_B')
+  generating = true
+  settled = false
+
+  const reminderB = await inst.sections[0].text({
+    gameId,
+    turn: 7,
+    input: '[手机微信] 我给林微发了条微信：「你还好吗？」',
+  })
+  assert.ok(reminderB.includes('你还好吗？'), '重生成版本 B 时玩家消息「你还好吗？」必须准确还原为未读')
+
+  // 生成中尚未调用工具时读取 phone:state：版本 A 的 3 条厕所消息已消失，且「你还好吗？」只出现一次
+  const midStateB = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    midStateB.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
+    [
+      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
+      { sender: 'chenyan', text: '你还好吗？', status: 'unread' },
+    ],
+  )
+
+  const replyB = JSON.parse(
+    await inst.tools.get('phone_wechat').execute(
+      { text: '我在客厅呢' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(replyB.ok, true)
+  assert.equal(replyB.markedReadCount, 1)
+
+  generating = false
+  settled = true
+  turnKeys.set(7, 'hashB')
+  for (const fn of inst.settledHandlers) {
+    await fn({ gameId, turn: 7, textVersion: 'hashB', variables: baseStat })
+  }
+
+  const stateB = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateB.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
+    [
+      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
+      { sender: 'chenyan', text: '你还好吗？', status: 'read' },
+      { sender: 'linwei', text: '我在客厅呢', status: 'read' },
+    ],
+    '重生成版本 B 后，手机里必须彻底不见版本 A 的 3 条厕所消息，只保留 Turn 6 + 你还好吗？ + 我在客厅呢',
+  )
+  assert.equal(turnDataStore.has('7:hashB'), true)
+  assert.equal(gameDataStore.mirror.turn, 7)
+  assert.equal(gameDataStore.mirror.textVersion, 'hashB')
+  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'turn-settled' && p.data.turn === 7))
+
+  // 冷重启后再读版本 B 依然完全一致
+  const instReload = mountInstance()
+  const stateBAfterReload = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateBAfterReload.phone.messages.map(m => m.text),
+    ['我先回房间拿个画本', '你还好吗？', '我在客厅呢'],
+  )
+
+  // 再对 Turn 7 重新生成版本 C（林微走分支 B，不调用 phone_wechat）：
+  published.length = 0
+  turnKeys.set(7, 'v7_placeholder_C')
+  generating = true
+  settled = false
+
+  await instReload.sections[0].text({
+    gameId,
+    turn: 7,
+    input: '[手机微信] 我给林微发了条微信：「你还好吗？」',
+  })
+
+  // 分支 B 不调用任何手机工具，直接结算为 (7, hashC)
+  generating = false
+  settled = true
+  turnKeys.set(7, 'hashC')
+  for (const fn of instReload.settledHandlers) {
+    await fn({ gameId, turn: 7, textVersion: 'hashC', variables: baseStat })
+  }
+
+  assert.equal(turnDataStore.has('7:hashC'), true, '即使分支 B 未调用手机工具，turn-settled 也必须锚定落盘到 7:hashC')
+  assert.equal(gameDataStore.mirror.turn, 7)
+  assert.equal(gameDataStore.mirror.textVersion, 'hashC')
+  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'turn-settled' && p.data.turn === 7))
+
+  const stateC = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateC.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
+    [
+      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
+      { sender: 'chenyan', text: '你还好吗？', status: 'unread' },
+    ],
+    '版本 C（分支 B）中不得残留版本 A 或版本 B 的任何林微回复',
+  )
+
+  // 切回版本 A（onTimelineChanged + textVersion = hashA）：必须丢弃 hashC mirror 并准确还原版本 A 的 3 条厕所消息
+  published.length = 0
+  turnKeys.set(7, 'hashA')
+  for (const fn of instReload.timelineHandlers) {
+    fn({ gameId, kind: 'version-switch', turn: 7, textVersion: 'hashA' })
+  }
+  await new Promise(resolve => setTimeout(resolve, 15))
+
+  assert.ok(
+    published.some(p => p.name === 'phone' && p.data.reason === 'timeline-changed' && p.data.turn === 7),
+    '切换版本后必须立即 publishPhone 刷新右侧手机 UI',
+  )
+  const restoredA = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    restoredA.phone.messages.map(m => m.text),
+    ['我先回房间拿个画本', '你还好吗？', '没事没事，就是突然想上个厕所', '你别瞎担心啦', '马上出来～'],
+    '切回版本 A 必须准确还原版本 A 的 3 条消息',
+  )
+
+  // 即使未触发 onTimelineChanged，直接切换宿主 textVersion 到 hashB 时，loadPhoneState 也必须因 mirror/cache 版本不匹配而丢弃旧版本并精准读回版本 B
+  turnKeys.set(7, 'hashB')
+  const restoredB = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    restoredB.phone.messages.map(m => m.text),
+    ['我先回房间拿个画本', '你还好吗？', '我在客厅呢'],
+    '切到版本 B 时必须丢弃 hashA 的缓存与 mirror，精准读回版本 B',
+  )
+})
