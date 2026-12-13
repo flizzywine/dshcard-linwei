@@ -1,6 +1,6 @@
-// 《同居女友（林微）· MVU》正文一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）
-// 通过 ui.registerTurnView(placement: 'after') 直接渲染在正文下方，零独立外部面板、零 iframe 限制；
-// 第 5 页签内置细长竖屏拟真 iPhone（320×576），纯 CSS/SVG 实现，自适应浅色与深色主题。
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）
+// 通过 ui.registerStatusSection 常驻在右侧栏「酒馆状态」页中，不打扰正文阅读流；
+// 第 5 页签内置居中细长竖屏拟真 iPhone（min(320px, 100%) × 576px），纯 CSS/SVG 实现，自适应浅色与深色主题与窄宽侧栏。
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
@@ -82,9 +82,10 @@ window.__ModuleLoader__.load({
   --lp-err: #d64545;
   --lp-home-bar: rgba(31, 27, 46, 0.3);
 
-  margin-top: 10px;
+  margin-top: 0;
   width: 100%;
-  font: 12.5px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  container-type: inline-size;
+  font: 12px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color: var(--ink);
   box-sizing: border-box;
 }
@@ -220,13 +221,12 @@ window.__ModuleLoader__.load({
 
 /* Header */
 .lw-hero {
-  padding: 12px 14px 11px;
+  padding: 10px 11px;
   background: var(--bg-hero);
   border-bottom: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: 10px 14px;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .lw-clock-col { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .lw-clock-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -255,8 +255,8 @@ window.__ModuleLoader__.load({
 .lw-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 3px;
+  padding: 5px 6px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-sub);
 }
@@ -266,10 +266,10 @@ window.__ModuleLoader__.load({
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-2);
-  border-radius: 8px;
-  padding: 5px 4px;
+  border-radius: 7px;
+  padding: 5px 2px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: all 140ms ease;
@@ -279,7 +279,7 @@ window.__ModuleLoader__.load({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
 }
 .lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
 .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
@@ -313,7 +313,7 @@ window.__ModuleLoader__.load({
 
 /* Room map */
 .lw-zone-label { font-size: 10.5px; font-weight: 700; color: var(--ink-3); margin-top: 2px; }
-.lw-room-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.lw-room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 5px; }
 .lw-room-cell { border: 1px solid var(--border); border-radius: 8px; padding: 6px; background: var(--bg-card); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .lw-room-cell.has-hero { border-color: var(--violet-border); background: var(--violet-soft); }
 .lw-room-cell.has-linwei { border-color: var(--rose-border); background: var(--rose-soft); }
@@ -333,7 +333,7 @@ window.__ModuleLoader__.load({
 .lw-sched-row.now .lw-sched-time { color: var(--rose); font-weight: 700; }
 
 /* Stages & tasks */
-.lw-stage-track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.lw-stage-track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .lw-stage-node { border: 1px solid var(--border); border-radius: 8px; padding: 6px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; text-align: center; min-width: 0; }
 .lw-stage-node.done { border-color: var(--emerald-border); background: var(--emerald-soft); }
 .lw-stage-node.current { border-color: var(--rose-border); background: var(--rose-soft); }
@@ -357,7 +357,7 @@ window.__ModuleLoader__.load({
 .lw-kind-llm { background: var(--bg-pill); color: var(--ink-3); border: 1px solid var(--border); }
 
 /* 5-phase Cycle cards (no ruler) */
-.lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .lw-cycle-item {
   position: relative; overflow: hidden; padding: 8px 4px 6px; border-radius: 8px;
   text-align: center; font-size: 10.5px; border: 1px solid var(--border-soft);
@@ -400,7 +400,7 @@ window.__ModuleLoader__.load({
 }
 .lw-iphone {
   position: relative;
-  width: 324px;
+  width: min(320px, 100%);
   max-width: 100%;
   height: 576px;
   border: 2.5px solid var(--lp-bezel-edge);
@@ -589,13 +589,10 @@ window.__ModuleLoader__.load({
   flex-wrap: wrap;
 }
 
-@media (max-width: 520px) {
-  .lw-hero { grid-template-columns: 1fr; gap: 8px; }
-  .lw-room-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lw-stage-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (max-width: 340px) {
   .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lw-ov-loc { grid-template-columns: 1fr; }
-  .lw-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lw-tab-btn { font-size: 10.5px; }
 }
 `
 
@@ -1329,16 +1326,15 @@ window.__ModuleLoader__.load({
       inject: ['tavernUi'],
       apply(ctx) {
         const ui = ctx.tavernUi
-        if (!ui || typeof ui.registerTurnView !== 'function') return
+        if (!ui || typeof ui.registerStatusSection !== 'function') return
         ensureStyles()
         try {
-          ui.registerTurnView({
+          ui.registerStatusSection({
             id: VIEW_ID,
-            label: '林微状态与随身手机',
-            placement: 'after',
-            render({ gameId, turn, settled }) {
+            title: '林微状态与手机',
+            render({ gameId }) {
               if (!gameId) return null
-              return h(UnifiedStatusBar, { ui, gameId, turn, settled })
+              return h(UnifiedStatusBar, { ui, gameId })
             },
           })
         } catch {}

@@ -2155,17 +2155,17 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
     },
   })
   assert.equal(panels.length, 0, '不应再注册外部独立随身手机面板 registerPanel')
-  assert.equal(statusSections.length, 0, '不应再注册酒馆状态页独立手机分节 registerStatusSection')
   assert.equal(composerActions.length, 0, '不应再注册输入框旁多余按钮 registerComposerAction')
+  assert.equal(turnViews.length, 0, '不应塞在正文气泡里 registerTurnView')
 
-  assert.equal(turnViews.length, 1, '应仅通过 registerTurnView 在正文内渲染一体化 5 页签状态栏')
-  assert.equal(turnViews[0].id, 'linwei-status-bar')
-  assert.equal(turnViews[0].placement, 'after')
-  assert.equal(typeof turnViews[0].render, 'function')
+  assert.equal(statusSections.length, 1, '应仅通过 registerStatusSection 常驻右侧栏酒馆状态页')
+  assert.equal(statusSections[0].id, 'linwei-status-bar')
+  assert.equal(statusSections[0].title, '林微状态与手机')
+  assert.equal(typeof statusSections[0].render, 'function')
 
-  // 校验一体化 5 页签与细长竖屏拟真手机样式（width: 324px, height: 576px）
+  // 校验一体化 5 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
   assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(5, minmax(0, 1fr))'))
-  assert.ok(mod.__test.UNIFIED_CSS.includes('width: 324px;'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('width: min(320px, 100%);'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('height: 576px;'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-iphone'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-island'))
