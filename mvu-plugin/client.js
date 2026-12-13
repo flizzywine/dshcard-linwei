@@ -10,9 +10,11 @@ window.__ModuleLoader__.load({
     const PLUGIN = 'linwei-mvu-controller'
     const PANEL_ID = 'linwei-phone'
     const STYLE_ID = 'linwei-phone-styles'
+    const PHONE_ICON_PATH =
+      'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v13h10V4H7zm5 15.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z'
 
     const PHONE_CSS = `
-.lw-phone {
+.lw-phone, .lw-phone-status {
   --lp-accent: var(--dsh-tavern-accent, var(--dsw-alias-brand-primary, #3b6fd8));
   --lp-accent-soft: var(--dsh-tavern-accent-soft, color-mix(in srgb, var(--lp-accent) 14%, transparent));
   --lp-accent-border: var(--dsh-tavern-accent-border, color-mix(in srgb, var(--lp-accent) 38%, transparent));
@@ -31,19 +33,61 @@ window.__ModuleLoader__.load({
   --lp-radius-sm: var(--dsh-tavern-radius-sm, 6px);
   --lp-radius-md: var(--dsh-tavern-radius-md, 8px);
   --lp-radius-lg: var(--dsh-tavern-radius-lg, 12px);
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  padding: 10px;
-  gap: 8px;
   color: var(--lp-ink);
   font-family: var(--dsh-tavern-font-sans, inherit);
   font-size: 12.5px;
   line-height: 1.5;
   box-sizing: border-box;
 }
-.lw-phone * { box-sizing: border-box; }
+.lw-phone {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 10px;
+  gap: 8px;
+}
+.lw-phone *, .lw-phone-status * { box-sizing: border-box; }
+
+.lw-phone-status {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: var(--lp-radius-lg);
+  border: 1px solid var(--lp-border-soft);
+  background: var(--lp-surface);
+}
+.lw-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lw-status-meta {
+  font-size: 11.5px;
+  color: var(--lp-muted);
+}
+.lw-status-preview {
+  padding: 5px 8px;
+  border-radius: var(--lp-radius-sm);
+  border: 1px solid var(--lp-border-soft);
+  background: var(--lp-bg);
+  font-size: 11.5px;
+  color: var(--lp-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lw-status-preview-who {
+  font-weight: 600;
+  color: var(--lp-muted);
+  margin-right: 4px;
+}
+.lw-status-open {
+  width: 100%;
+}
 
 .lw-phone-head {
   display: flex;
@@ -863,6 +907,63 @@ window.__ModuleLoader__.load({
                       }))))
     }
 
+    function PhoneStatusCard({ ui, gameId }) {
+      const [data, setData] = useState(null)
+
+      useEffect(() => {
+        if (!gameId) return
+        let alive = true
+        const safeLoad = () => {
+          if (!gameId || !alive) return
+          call(ui, 'phone:state', { gameId })
+            .then(res => { if (alive) setData(res) })
+            .catch(() => {})
+        }
+        safeLoad()
+        let stop = null
+        try { stop = ui.watchState?.(gameId, 'phone', safeLoad) } catch {}
+        return () => {
+          alive = false
+          try { stop?.() } catch {}
+        }
+      }, [ui, gameId])
+
+      if (!gameId) return null
+
+      const phone = data?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
+      const context = data?.context || { gameTime: '第1天 12:00', presence: '同处一室', unavailableReason: '' }
+      const status = presenceMeta(context)
+      const unread = phone.unreadFromLinwei || 0
+      const latest = phone.messages.length ? phone.messages[phone.messages.length - 1] : null
+      const openPhone = () => {
+        if (typeof ui?.openPanel === 'function') {
+          Promise.resolve(ui.openPanel(PANEL_ID, gameId)).catch(() => {})
+        }
+      }
+
+      return h('div', { className: 'lw-phone-status' },
+        h('div', { className: 'lw-status-row' },
+          h('span', { className: `lw-pill ${status.cls}` },
+            h('span', { className: 'lw-dot' }),
+            `林微 · ${status.label}`),
+          unread > 0
+            ? h('span', { className: 'lw-badge', title: '林微未读消息' }, `${unread} 未读`)
+            : h('span', { className: 'lw-status-meta' }, context.gameTime)),
+        h('div', { className: 'lw-status-meta' },
+          `微信 ${phone.messages.length} 条 · 朋友圈 ${phone.moments.length} 条`),
+        latest
+          ? h('div', { className: 'lw-status-preview', title: latest.text },
+              h('span', { className: 'lw-status-preview-who' }, latest.sender === 'chenyan' ? '陈言：' : '林微：'),
+              latest.text,
+              latest.emoji ? ` ${latest.emoji}` : '')
+          : null,
+        h('button', {
+          type: 'button',
+          className: 'lw-btn is-primary lw-status-open',
+          onClick: openPhone,
+        }, unread > 0 ? `打开随身手机（${unread} 条未读）>` : '打开随身手机 >'))
+    }
+
     return {
       name: PLUGIN,
       inject: ['tavernUi'],
@@ -870,20 +971,49 @@ window.__ModuleLoader__.load({
         const ui = ctx.tavernUi
         if (!ui || typeof ui.registerPanel !== 'function') return
         ensureStyles()
+        const openPhone = gameId => {
+          if (typeof ui.openPanel === 'function') {
+            Promise.resolve(ui.openPanel(PANEL_ID, gameId)).catch(() => {})
+          }
+        }
         try {
           ui.registerPanel({
             id: PANEL_ID,
             title: '随身手机',
+            icon: PHONE_ICON_PATH,
             render: ({ gameId }) => h(PhonePanel, { ui, gameId }),
           })
         } catch {}
+        if (typeof ui.registerStatusSection === 'function') {
+          try {
+            ui.registerStatusSection({
+              id: PANEL_ID,
+              title: '随身手机',
+              render: function RenderLinweiPhoneStatus({ gameId }) {
+                return PhoneStatusCard({ ui, gameId })
+              },
+            })
+          } catch {}
+        }
+        if (typeof ui.registerComposerAction === 'function') {
+          try {
+            ui.registerComposerAction({
+              id: 'linwei-phone-action',
+              label: '📱 随身手机',
+              when: ({ gameId }) => Boolean(gameId),
+              run: ({ gameId }) => openPhone(gameId),
+            })
+          } catch {}
+        }
       },
       __test: {
         PLUGIN,
         PANEL_ID,
         STYLE_ID,
+        PHONE_ICON_PATH,
         PHONE_CSS,
         PhonePanel,
+        PhoneStatusCard,
       },
     }
   },

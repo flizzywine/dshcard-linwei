@@ -2124,15 +2124,43 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.deepEqual([...mod.inject], ['tavernUi'])
 
   const panels = []
+  const statusSections = []
+  const composerActions = []
+  const openedPanels = []
   mod.apply({
     tavernUi: {
       registerPanel(spec) {
         panels.push(spec)
+      },
+      registerStatusSection(spec) {
+        statusSections.push(spec)
+      },
+      registerComposerAction(spec) {
+        composerActions.push(spec)
+      },
+      openPanel(panelId, gameId) {
+        openedPanels.push({ panelId, gameId })
+        return Promise.resolve()
       },
     },
   })
   assert.equal(panels.length, 1)
   assert.equal(panels[0].id, 'linwei-phone')
   assert.equal(panels[0].title, '随身手机')
+  assert.equal(typeof panels[0].icon, 'string')
+  assert.ok(panels[0].icon.trim().startsWith('M'), 'registerPanel 应提供清晰的 24×24 SVG path 图标')
   assert.equal(typeof panels[0].render, 'function')
+
+  assert.equal(statusSections.length, 1, '应注册酒馆状态页随身手机分节 registerStatusSection')
+  assert.equal(statusSections[0].id, 'linwei-phone')
+  assert.equal(statusSections[0].title, '随身手机')
+  assert.equal(typeof statusSections[0].render, 'function')
+
+  assert.equal(composerActions.length, 1, '应注册主聊天输入框旁随身手机快捷按钮 registerComposerAction')
+  assert.equal(composerActions[0].id, 'linwei-phone-action')
+  assert.ok(composerActions[0].label.includes('随身手机'))
+  assert.equal(composerActions[0].when({ gameId: 'g1' }), true)
+  assert.equal(composerActions[0].when({ gameId: '' }), false)
+  composerActions[0].run({ gameId: 'g1' })
+  assert.deepEqual(openedPanels, [{ panelId: 'linwei-phone', gameId: 'g1' }])
 })
