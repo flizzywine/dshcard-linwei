@@ -514,8 +514,6 @@ const greeting = [
   '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
   '',
   '“你好呀，刚才听见开门声，我还以为快递到了。”她把几支炭笔整齐放回颜料小推车里，声音轻柔而有分寸，“厨房我已经顺手收拾干净了。我上午一般在客厅画稿，下午一点半后会去街角咖啡馆写生——以后合租有什么作息习惯，我们可以先对一下？”',
-  '',
-  '<mvu-status/>',
 ].join('\n')
 
 function buildExternalClassification() {
@@ -533,7 +531,6 @@ function buildExternalClassification() {
 }
 
 export function buildMvuCard({ includeIconAsset = false } = {}) {
-  const statusHtml = readFileSync(new URL('./status-block.html', import.meta.url), 'utf8')
   const codeEntries = buildMvuCodeEntries()
   const updateEntries = mvuUpdateEntries.map(entry => ({
     id: entry.id,
@@ -619,24 +616,13 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         },
         regex_scripts: [
           {
-            id: 'linwei-mvu-status-view',
-            scriptName: '林微 MVU 纯文字状态块',
-            findRegex: '/<mvu-status\\s*\\/>/g',
-            replaceString: '```html\n' + statusHtml + '\n```',
-            placement: [2],
-            disabled: false,
-            markdownOnly: true,
-            promptOnly: false,
-            runOnEdit: true,
-          },
-          {
             id: 'linwei-mvu-status-strip',
-            scriptName: '从模型历史移除状态块占位符',
+            scriptName: '清理旧版状态块占位符（由一体化 5 页签插件视图渲染）',
             findRegex: '/\\n*<mvu-status\\s*\\/>/g',
             replaceString: '',
             placement: [2],
             disabled: false,
-            markdownOnly: false,
+            markdownOnly: true,
             promptOnly: true,
             runOnEdit: true,
           },

@@ -1,23 +1,62 @@
-// 《同居女友（林微）· MVU》浏览器侧「随身手机」拟真手机 UI
-// 纯 CSS/SVG 实现（零外部图片资产），参考原程序主导卡 iPhone 灵动岛外壳质感，
-// 自适应浅色/深色主题，直接嵌入酒馆状态栏并同步提供独立侧栏面板与输入框快捷入口。
+// 《同居女友（林微）· MVU》正文一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）
+// 通过 ui.registerTurnView(placement: 'after') 直接渲染在正文下方，零独立外部面板、零 iframe 限制；
+// 第 5 页签内置细长竖屏拟真 iPhone（320×576），纯 CSS/SVG 实现，自适应浅色与深色主题。
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
-    const { useState, useEffect, useCallback, useRef } = React
+    const { useState, useEffect, useRef } = React
     const h = React.createElement
 
     const PLUGIN = 'linwei-mvu-controller'
-    const PANEL_ID = 'linwei-phone'
-    const STYLE_ID = 'linwei-phone-styles-v2'
-    const PHONE_ICON_PATH =
-      'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v13h10V4H7zm5 15.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z'
+    const VIEW_ID = 'linwei-status-bar'
+    const STYLE_ID = 'linwei-unified-status-styles'
+
+    const HOME_ROOMS = ['客厅沙发', '客厅画架', '开放厨房', '我的卧室', '林微卧室', '洗手间', '浴室']
+    const OUT_ROOMS = ['街角咖啡馆', '街区商店', '公司', '晚风游乐场']
+    const STAGES = [
+      { idx: 1, name: '陌生合租', cap: 25 },
+      { idx: 2, name: '渐渐熟络', cap: 55 },
+      { idx: 3, name: '心照不宣', cap: 80 },
+      { idx: 4, name: '正式恋爱', cap: 100 },
+    ]
+    const CYCLE_PHASES = [
+      { name: '生理期', days: 'D1-5', color: '#f87171' },
+      { name: '卵泡期', days: 'D6-13', color: '#34d399' },
+      { name: '排卵期', days: 'D14-16', color: '#f472b6' },
+      { name: '黄体期', days: 'D17-24', color: '#60a5fa' },
+      { name: '经前敏感', days: 'D25-28', color: '#fbbf24' },
+    ]
     const QUICK_EMOJIS = ['😊', '😳', '😂', '🥺', '🍵', '🎨', '❤️', '🙏']
 
-    const PHONE_CSS = `
-/* ========== 外壳容器与主题变量 ========== */
-.lw-phone-host {
+    const UNIFIED_CSS = `
+.lw-panel-root {
+  --bg-card: #ffffff;
+  --bg-hero: linear-gradient(135deg, #fff5f8 0%, #f5f3ff 56%, #f8fafc 100%);
+  --bg-sub: #f8fafc;
+  --bg-pill: #f1f5f9;
+  --bg-hover: #f1f5f9;
+  --border: #e2e8f0;
+  --border-soft: #edf2f7;
+  --ink: #1e293b;
+  --ink-2: #475569;
+  --ink-3: #64748b;
+  --rose: #d6568c;
+  --rose-soft: rgba(214, 86, 140, 0.12);
+  --rose-border: rgba(214, 86, 140, 0.35);
+  --violet: #6d5ce7;
+  --violet-soft: rgba(109, 92, 231, 0.12);
+  --violet-border: rgba(109, 92, 231, 0.35);
+  --emerald: #0f8b5f;
+  --emerald-soft: rgba(16, 185, 129, 0.12);
+  --emerald-border: rgba(16, 185, 129, 0.35);
+  --amber: #b45309;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --amber-border: rgba(245, 158, 11, 0.38);
+  --track: #e2e8f0;
+  --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+
+  /* 拟真手机变量（浅色） */
   --lp-bezel-edge: #4e4c56;
   --lp-bezel-body: #111118;
   --lp-bezel-inner: #060609;
@@ -25,31 +64,57 @@ window.__ModuleLoader__.load({
   --lp-screen-ink: #1f1b2e;
   --lp-screen-muted: #68607d;
   --lp-screen-subtle: #8c84a3;
-  --lp-topbar-bg: rgba(255, 255, 255, 0.78);
+  --lp-topbar-bg: rgba(255, 255, 255, 0.82);
   --lp-topbar-border: rgba(31, 27, 46, 0.08);
-  --lp-card-bg: rgba(255, 255, 255, 0.92);
+  --lp-card-bg: rgba(255, 255, 255, 0.94);
   --lp-card-border: rgba(31, 27, 46, 0.09);
   --lp-bubble-her-bg: #ffffff;
   --lp-bubble-her-border: rgba(31, 27, 46, 0.08);
   --lp-bubble-her-ink: #1f1b2e;
   --lp-bubble-me-bg: linear-gradient(135deg, #34c759 0%, #1fb148 100%);
   --lp-bubble-me-ink: #ffffff;
-  --lp-input-bg: rgba(255, 255, 255, 0.95);
+  --lp-input-bg: rgba(255, 255, 255, 0.96);
   --lp-input-border: rgba(31, 27, 46, 0.14);
-  --lp-tabbar-bg: rgba(252, 250, 255, 0.92);
-  --lp-rose: #d95b90;
-  --lp-violet: #7f6ae8;
+  --lp-tabbar-bg: rgba(252, 250, 255, 0.94);
   --lp-blue: #3b6fd8;
   --lp-ok: #1ea866;
   --lp-warn: #c47f17;
   --lp-err: #d64545;
-  --lp-home-bar: rgba(31, 27, 46, 0.32);
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
-  box-sizing: border-box;
+  --lp-home-bar: rgba(31, 27, 46, 0.3);
+
+  margin-top: 10px;
   width: 100%;
+  font: 12.5px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  box-sizing: border-box;
 }
 @media (prefers-color-scheme: dark) {
-  .lw-phone-host {
+  .lw-panel-root {
+    --bg-card: #161422;
+    --bg-hero: linear-gradient(145deg, rgba(214, 104, 155, 0.18) 0%, rgba(127, 106, 232, 0.14) 55%, rgba(18, 17, 29, 0.96) 100%);
+    --bg-sub: rgba(255, 255, 255, 0.04);
+    --bg-pill: rgba(255, 255, 255, 0.08);
+    --bg-hover: rgba(255, 255, 255, 0.11);
+    --border: rgba(255, 255, 255, 0.11);
+    --border-soft: rgba(255, 255, 255, 0.07);
+    --ink: #f4effa;
+    --ink-2: #cfc6df;
+    --ink-3: #9b90b2;
+    --rose: #f48fb8;
+    --rose-soft: rgba(244, 143, 184, 0.18);
+    --rose-border: rgba(244, 143, 184, 0.45);
+    --violet: #a79bff;
+    --violet-soft: rgba(167, 155, 255, 0.18);
+    --violet-border: rgba(167, 155, 255, 0.45);
+    --emerald: #6ee7b7;
+    --emerald-soft: rgba(110, 231, 183, 0.15);
+    --emerald-border: rgba(110, 231, 183, 0.38);
+    --amber: #fde68a;
+    --amber-soft: rgba(251, 191, 36, 0.16);
+    --amber-border: rgba(251, 191, 36, 0.42);
+    --track: rgba(255, 255, 255, 0.12);
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+
     --lp-bezel-edge: #56535f;
     --lp-bezel-body: #0c0c12;
     --lp-bezel-inner: #050507;
@@ -57,7 +122,7 @@ window.__ModuleLoader__.load({
     --lp-screen-ink: #f6f3ff;
     --lp-screen-muted: rgba(244, 239, 250, 0.72);
     --lp-screen-subtle: rgba(244, 239, 250, 0.48);
-    --lp-topbar-bg: rgba(15, 14, 24, 0.72);
+    --lp-topbar-bg: rgba(15, 14, 24, 0.74);
     --lp-topbar-border: rgba(255, 255, 255, 0.09);
     --lp-card-bg: rgba(255, 255, 255, 0.075);
     --lp-card-border: rgba(255, 255, 255, 0.1);
@@ -66,9 +131,7 @@ window.__ModuleLoader__.load({
     --lp-bubble-her-ink: #f6f3ff;
     --lp-input-bg: rgba(255, 255, 255, 0.1);
     --lp-input-border: rgba(255, 255, 255, 0.16);
-    --lp-tabbar-bg: rgba(12, 12, 20, 0.86);
-    --lp-rose: #f49bba;
-    --lp-violet: #a79bff;
+    --lp-tabbar-bg: rgba(12, 12, 20, 0.88);
     --lp-blue: #8ec5ff;
     --lp-ok: #5be09d;
     --lp-warn: #f6c453;
@@ -76,8 +139,33 @@ window.__ModuleLoader__.load({
     --lp-home-bar: rgba(255, 255, 255, 0.5);
   }
 }
-[data-theme="dark"] .lw-phone-host,
-.dark .lw-phone-host {
+[data-theme="dark"] .lw-panel-root,
+.dark .lw-panel-root {
+  --bg-card: #161422;
+  --bg-hero: linear-gradient(145deg, rgba(214, 104, 155, 0.18) 0%, rgba(127, 106, 232, 0.14) 55%, rgba(18, 17, 29, 0.96) 100%);
+  --bg-sub: rgba(255, 255, 255, 0.04);
+  --bg-pill: rgba(255, 255, 255, 0.08);
+  --bg-hover: rgba(255, 255, 255, 0.11);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-soft: rgba(255, 255, 255, 0.07);
+  --ink: #f4effa;
+  --ink-2: #cfc6df;
+  --ink-3: #9b90b2;
+  --rose: #f48fb8;
+  --rose-soft: rgba(244, 143, 184, 0.18);
+  --rose-border: rgba(244, 143, 184, 0.45);
+  --violet: #a79bff;
+  --violet-soft: rgba(167, 155, 255, 0.18);
+  --violet-border: rgba(167, 155, 255, 0.45);
+  --emerald: #6ee7b7;
+  --emerald-soft: rgba(110, 231, 183, 0.15);
+  --emerald-border: rgba(110, 231, 183, 0.38);
+  --amber: #fde68a;
+  --amber-soft: rgba(251, 191, 36, 0.16);
+  --amber-border: rgba(251, 191, 36, 0.42);
+  --track: rgba(255, 255, 255, 0.12);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+
   --lp-bezel-edge: #56535f;
   --lp-bezel-body: #0c0c12;
   --lp-bezel-inner: #050507;
@@ -85,7 +173,7 @@ window.__ModuleLoader__.load({
   --lp-screen-ink: #f6f3ff;
   --lp-screen-muted: rgba(244, 239, 250, 0.72);
   --lp-screen-subtle: rgba(244, 239, 250, 0.48);
-  --lp-topbar-bg: rgba(15, 14, 24, 0.72);
+  --lp-topbar-bg: rgba(15, 14, 24, 0.74);
   --lp-topbar-border: rgba(255, 255, 255, 0.09);
   --lp-card-bg: rgba(255, 255, 255, 0.075);
   --lp-card-border: rgba(255, 255, 255, 0.1);
@@ -94,92 +182,243 @@ window.__ModuleLoader__.load({
   --lp-bubble-her-ink: #f6f3ff;
   --lp-input-bg: rgba(255, 255, 255, 0.1);
   --lp-input-border: rgba(255, 255, 255, 0.16);
-  --lp-tabbar-bg: rgba(12, 12, 20, 0.86);
-  --lp-rose: #f49bba;
-  --lp-violet: #a79bff;
+  --lp-tabbar-bg: rgba(12, 12, 20, 0.88);
   --lp-blue: #8ec5ff;
   --lp-ok: #5be09d;
   --lp-warn: #f6c453;
   --lp-err: #ff9c9c;
   --lp-home-bar: rgba(255, 255, 255, 0.5);
 }
-.lw-phone-host * { box-sizing: border-box; }
+.lw-panel-root * { box-sizing: border-box; }
 
-.lw-phone-panel-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  height: 100%;
-  min-height: 0;
-  padding: 8px;
-}
-.lw-phone-embed-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-.lw-embed-head {
+.lw-hist-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 2px 2px 0;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
   font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary, inherit);
+  color: var(--ink-2);
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
 }
-.lw-embed-actions {
-  display: flex;
+.lw-hist-bar:hover { background: var(--bg-hover); }
+
+.lw-panel {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  width: 100%;
+}
+
+/* Header */
+.lw-hero {
+  padding: 12px 14px 11px;
+  background: var(--bg-hero);
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 10px 14px;
   align-items: center;
-  gap: 5px;
 }
-.lw-mini-btn {
+.lw-clock-col { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.lw-clock-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.lw-clock { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
+.lw-date-meta { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.lw-pill-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.lw-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--bg-pill); border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap;
+}
+.lw-pill-rose { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+.lw-pill-violet { background: var(--violet-soft); border-color: var(--violet-border); color: var(--violet); }
+.lw-pill-emerald { background: var(--emerald-soft); border-color: var(--emerald-border); color: var(--emerald); }
+.lw-pill-amber { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber); }
+
+.lw-rel-col { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.lw-rel-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lw-aff-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); }
+.lw-aff-val { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--rose); }
+.lw-bar-track { position: relative; height: 7px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 4px; }
+.lw-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f472b6, #a855f7); transition: width 240ms ease; }
+.lw-bar-cap-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #f59e0b; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }
+
+/* 5 Tabs */
+.lw-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sub);
+}
+.lw-tab-btn {
+  position: relative;
   appearance: none;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 148, 0.28));
-  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 148, 0.08));
-  color: var(--dsw-alias-label-primary, inherit);
-  border-radius: 999px;
-  padding: 2px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 5px 4px;
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: all 140ms ease;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
-.lw-mini-btn:hover { opacity: 0.88; }
+.lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+.lw-tab-dot {
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+}
 
-/* ========== iPhone 拟真外壳 ========== */
+/* Body & Cards */
+.lw-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+.lw-card { border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-sub); padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.lw-card-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); }
+.lw-card-sub { font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
+
+/* Overview */
+.lw-ov-loc { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.lw-loc-box { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lw-loc-who { font-size: 10.5px; color: var(--ink-3); font-weight: 600; }
+.lw-loc-name { font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.lw-loc-act { font-size: 11.5px; color: var(--ink-2); line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: var(--bg-card); border: 1px dashed var(--border); }
+.lw-delay-banner { font-size: 11px; padding: 5px 8px; border-radius: 7px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-weight: 600; }
+
+/* Room map */
+.lw-zone-label { font-size: 10.5px; font-weight: 700; color: var(--ink-3); margin-top: 2px; }
+.lw-room-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.lw-room-cell { border: 1px solid var(--border); border-radius: 8px; padding: 6px; background: var(--bg-card); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lw-room-cell.has-hero { border-color: var(--violet-border); background: var(--violet-soft); }
+.lw-room-cell.has-linwei { border-color: var(--rose-border); background: var(--rose-soft); }
+.lw-room-cell.has-both { border-color: var(--emerald-border); background: var(--emerald-soft); }
+.lw-room-title { font-size: 11px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-room-tags { display: flex; flex-wrap: wrap; gap: 3px; min-height: 16px; }
+.lw-rtag { font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 999px; line-height: 16px; }
+.lw-rtag-me { background: var(--violet); color: #fff; }
+.lw-rtag-her { background: var(--rose); color: #fff; }
+.lw-rtag-idle { color: var(--ink-3); font-weight: 500; }
+
+/* Schedule */
+.lw-sched-list { display: flex; flex-direction: column; gap: 4px; }
+.lw-sched-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 7px; font-size: 11.5px; color: var(--ink-2); border: 1px solid transparent; }
+.lw-sched-row.now { background: var(--rose-soft); border-color: var(--rose-border); color: var(--ink); font-weight: 600; }
+.lw-sched-time { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+.lw-sched-row.now .lw-sched-time { color: var(--rose); font-weight: 700; }
+
+/* Stages & tasks */
+.lw-stage-track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.lw-stage-node { border: 1px solid var(--border); border-radius: 8px; padding: 6px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; text-align: center; min-width: 0; }
+.lw-stage-node.done { border-color: var(--emerald-border); background: var(--emerald-soft); }
+.lw-stage-node.current { border-color: var(--rose-border); background: var(--rose-soft); }
+.lw-stage-node.locked { opacity: 0.55; }
+.lw-stage-idx { font-size: 10px; font-weight: 700; color: var(--ink-3); }
+.lw-stage-node.current .lw-stage-idx { color: var(--rose); }
+.lw-stage-node.done .lw-stage-idx { color: var(--emerald); }
+.lw-stage-name { font-size: 11.5px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-stage-cap { font-size: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.lw-task-list { display: flex; flex-direction: column; gap: 5px; }
+.lw-task-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border-soft); font-size: 11.5px; }
+.lw-task-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lw-task-check { font-weight: 800; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.lw-task-row.done .lw-task-check { color: var(--emerald); }
+.lw-task-row.todo .lw-task-check { color: var(--ink-3); }
+.lw-task-row.done .lw-task-label { color: var(--ink); font-weight: 600; }
+.lw-task-row.todo .lw-task-label { color: var(--ink-2); }
+.lw-task-kind { font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
+.lw-kind-code { background: var(--violet-soft); color: var(--violet); border: 1px solid var(--violet-border); }
+.lw-kind-llm { background: var(--bg-pill); color: var(--ink-3); border: 1px solid var(--border); }
+
+/* 5-phase Cycle cards (no ruler) */
+.lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.lw-cycle-item {
+  position: relative; overflow: hidden; padding: 8px 4px 6px; border-radius: 8px;
+  text-align: center; font-size: 10.5px; border: 1px solid var(--border-soft);
+  color: var(--ink-3); background: var(--bg-card);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+}
+.lw-cycle-item::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--phase-color, var(--border)); opacity: 0.45; }
+.lw-cycle-item.active {
+  border-color: var(--phase-color, var(--rose-border));
+  background: color-mix(in srgb, var(--phase-color, var(--rose)) 11%, var(--bg-card));
+  color: var(--ink); font-weight: 700;
+}
+.lw-cycle-item.active::before { opacity: 1; height: 4px; }
+.lw-cycle-days { font-size: 9.5px; opacity: 0.76; font-variant-numeric: tabular-nums; }
+.lw-cycle-badge { margin-top: 2px; font-size: 9.5px; line-height: 1.2; padding: 1px 5px; border-radius: 999px; font-weight: 700; color: #fff; background: var(--phase-color, var(--rose)); }
+.lw-cycle-note { font-size: 11.5px; padding: 6px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border-soft); color: var(--ink-2); }
+.lw-cycle-note.quiet { color: var(--ink-3); font-size: 11px; }
+
+/* Memory & Outfit */
+.lw-event-text { font-size: 12px; line-height: 1.55; color: var(--ink); margin: 0; }
+.lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
+.lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
+.lw-appt-box.has-appt { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+.lw-mem-details { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-card); padding: 6px 9px; }
+.lw-mem-details summary { cursor: pointer; font-size: 11.5px; font-weight: 700; color: var(--ink-2); list-style: none; display: flex; justify-content: space-between; align-items: center; }
+.lw-mem-details summary::-webkit-details-marker { display: none; }
+.lw-mem-list { margin: 8px 0 2px; padding: 0 0 0 12px; border-left: 2px solid var(--rose-border); display: flex; flex-direction: column; gap: 6px; list-style: none; }
+.lw-mem-item { position: relative; font-size: 11.5px; line-height: 1.5; color: var(--ink-2); }
+.lw-mem-item::before { content: ""; position: absolute; left: -16px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--rose); }
+
+/* ========== Tab 5: 细长竖屏拟真 iPhone（居中显示，不撑宽） ========== */
+.lw-phone-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 4px;
+  gap: 6px;
+}
 .lw-iphone {
   position: relative;
-  width: 100%;
-  max-width: 390px;
-  margin: 0 auto;
+  width: 324px;
+  max-width: 100%;
+  height: 576px;
   border: 2.5px solid var(--lp-bezel-edge);
-  border-radius: 32px;
+  border-radius: 36px;
   padding: 5px;
   background: var(--lp-bezel-body);
   box-shadow:
-    0 12px 30px rgba(0, 0, 0, 0.34),
+    0 14px 34px rgba(0, 0, 0, 0.34),
     inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
-.lw-iphone.is-full {
-  flex: 1 1 auto;
-  height: 100%;
-  min-height: 420px;
-}
-.lw-iphone.is-embedded {
-  height: 500px;
-  max-height: 68vh;
-  min-height: 380px;
-}
 .lw-iphone::after {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 28px;
+  border-radius: 32px;
   pointer-events: none;
   box-shadow:
     inset 0 0 0 5px var(--lp-bezel-inner),
@@ -190,15 +429,13 @@ window.__ModuleLoader__.load({
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  border-radius: 24px;
+  border-radius: 28px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--lp-screen-bg);
   color: var(--lp-screen-ink);
 }
-
-/* 顶部系统状态栏 + 灵动岛 */
 .lw-statusbar {
   position: relative;
   z-index: 5;
@@ -232,570 +469,134 @@ window.__ModuleLoader__.load({
   transform: translateY(-50%);
   background: radial-gradient(circle at 35% 35%, #3b4b7a 0%, #101322 70%);
 }
-.lw-sys-icons {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  font-size: 10px;
-  opacity: 0.88;
-}
+.lw-sys-icons { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 10px; opacity: 0.88; }
 
-/* App 顶部导航栏 */
 .lw-appbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 6px 12px 7px;
   border-bottom: 1px solid var(--lp-topbar-border);
   background: var(--lp-topbar-bg);
   backdrop-filter: blur(10px);
   flex: none;
 }
-.lw-appbar-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  min-width: 0;
-}
+.lw-appbar-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; min-width: 0; }
 .lw-presence-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  border: 1px solid var(--lp-card-border);
-  background: var(--lp-card-bg);
-  color: var(--lp-screen-muted);
-  white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; border: 1px solid var(--lp-card-border); background: var(--lp-card-bg); color: var(--lp-screen-muted); white-space: nowrap;
 }
-.lw-presence-pill.is-online { color: var(--lp-ok); border-color: color-mix(in srgb, var(--lp-ok) 36%, transparent); }
-.lw-presence-pill.is-bath { color: var(--lp-warn); border-color: color-mix(in srgb, var(--lp-warn) 40%, transparent); }
-.lw-presence-pill.is-sleep { color: var(--lp-screen-muted); }
-.lw-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
+.lw-presence-pill.is-online { color: var(--lp-ok); border-color: color-mix(in srgb, var(--lp-ok) 38%, transparent); }
+.lw-presence-pill.is-bath { color: var(--lp-warn); border-color: color-mix(in srgb, var(--lp-warn) 42%, transparent); }
+.lw-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .lw-appbar-btn {
-  appearance: none;
-  border: 1px solid var(--lp-card-border);
-  background: var(--lp-card-bg);
-  color: var(--lp-screen-ink);
-  border-radius: 999px;
-  padding: 3px 9px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
+  appearance: none; border: 1px solid var(--lp-card-border); background: var(--lp-card-bg); color: var(--lp-screen-ink);
+  border-radius: 999px; padding: 3px 9px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
-.lw-appbar-btn:hover { opacity: 0.85; }
-.lw-appbar-btn.is-accent {
-  background: linear-gradient(135deg, #d95b90, #7f6ae8);
-  border-color: transparent;
-  color: #fff;
-}
+.lw-appbar-btn.is-accent { background: linear-gradient(135deg, #d95b90, #7f6ae8); border-color: transparent; color: #fff; }
+.lw-appbar-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-/* 提示条 */
 .lw-banner {
-  margin: 6px 10px 0;
-  padding: 6px 9px;
-  border-radius: 10px;
-  font-size: 11px;
-  line-height: 1.45;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
-  flex: none;
-  border: 1px solid var(--lp-card-border);
-  background: var(--lp-card-bg);
+  margin: 6px 10px 0; padding: 6px 9px; border-radius: 10px; font-size: 11px; line-height: 1.45;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex: none;
+  border: 1px solid var(--lp-card-border); background: var(--lp-card-bg);
 }
-.lw-banner.is-warn {
-  color: var(--lp-warn);
-  border-color: color-mix(in srgb, var(--lp-warn) 42%, transparent);
-  background: color-mix(in srgb, var(--lp-warn) 12%, transparent);
-}
-.lw-banner.is-err {
-  color: var(--lp-err);
-  border-color: color-mix(in srgb, var(--lp-err) 42%, transparent);
-  background: color-mix(in srgb, var(--lp-err) 12%, transparent);
-}
-.lw-banner-x {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0 2px;
-}
+.lw-banner.is-warn { color: var(--lp-warn); border-color: color-mix(in srgb, var(--lp-warn) 42%, transparent); background: color-mix(in srgb, var(--lp-warn) 12%, transparent); }
+.lw-banner.is-err { color: var(--lp-err); border-color: color-mix(in srgb, var(--lp-err) 42%, transparent); background: color-mix(in srgb, var(--lp-err) 12%, transparent); }
+.lw-banner-x { appearance: none; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; }
 
-/* 主内容区 */
-.lw-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
+.lw-phone-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.lw-avatar { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 800; flex: none; color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16); }
+.lw-avatar.is-linwei { background: linear-gradient(135deg, #f48fb8, #8b7ae8); }
+.lw-avatar.is-chenyan { background: linear-gradient(135deg, #38bdf8, #22c55e); }
 
-/* 头像徽章 */
-.lw-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 800;
-  flex: none;
-  color: #fff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-}
-.lw-avatar.is-linwei {
-  background: linear-gradient(135deg, #f48fb8, #8b7ae8);
-}
-.lw-avatar.is-chenyan {
-  background: linear-gradient(135deg, #38bdf8, #22c55e);
-}
-
-/* ========== 微信聊天流 ========== */
-.lw-chat-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.lw-empty {
-  margin: 14px 4px;
-  padding: 16px 12px;
-  text-align: center;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--lp-screen-subtle);
-  border: 1px dashed var(--lp-card-border);
-  border-radius: 14px;
-}
-.lw-msg-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  width: 100%;
-}
+.lw-chat-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 9px; }
+.lw-empty { margin: 14px 4px; padding: 16px 12px; text-align: center; font-size: 11.5px; line-height: 1.6; color: var(--lp-screen-subtle); border: 1px dashed var(--lp-card-border); border-radius: 14px; }
+.lw-msg-row { display: flex; align-items: flex-start; gap: 7px; width: 100%; }
 .lw-msg-row.is-self { flex-direction: row-reverse; }
-.lw-msg-col {
-  display: flex;
-  flex-direction: column;
-  max-width: 78%;
-  gap: 2px;
-}
+.lw-msg-col { display: flex; flex-direction: column; max-width: 78%; gap: 2px; }
 .lw-msg-row.is-self .lw-msg-col { align-items: flex-end; }
 .lw-msg-row.is-other .lw-msg-col { align-items: flex-start; }
-.lw-bubble {
-  padding: 7px 11px;
-  font-size: 12px;
-  line-height: 1.48;
-  word-break: break-word;
-  white-space: pre-wrap;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-}
-.lw-msg-row.is-self .lw-bubble {
-  border-radius: 15px 15px 4px 15px;
-  background: var(--lp-bubble-me-bg);
-  color: var(--lp-bubble-me-ink);
-}
-.lw-msg-row.is-other .lw-bubble {
-  border-radius: 15px 15px 15px 4px;
-  background: var(--lp-bubble-her-bg);
-  border: 1px solid var(--lp-bubble-her-border);
-  color: var(--lp-bubble-her-ink);
-}
-.lw-msg-foot {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 9.5px;
-  color: var(--lp-screen-subtle);
-  padding: 0 2px;
-}
-.lw-unread-tag {
-  color: var(--lp-warn);
-  font-weight: 700;
-}
+.lw-bubble { padding: 7px 11px; font-size: 12px; line-height: 1.48; word-break: break-word; white-space: pre-wrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
+.lw-msg-row.is-self .lw-bubble { border-radius: 15px 15px 4px 15px; background: var(--lp-bubble-me-bg); color: var(--lp-bubble-me-ink); }
+.lw-msg-row.is-other .lw-bubble { border-radius: 15px 15px 15px 4px; background: var(--lp-bubble-her-bg); border: 1px solid var(--lp-bubble-her-border); color: var(--lp-bubble-her-ink); }
+.lw-msg-foot { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); padding: 0 2px; }
+.lw-unread-tag { color: var(--lp-warn); font-weight: 700; }
 
-/* 快捷表情条 + 微信输入条 */
-.lw-emoji-bar {
-  display: flex;
-  gap: 4px;
-  padding: 4px 9px 2px;
-  overflow-x: auto;
-  border-top: 1px solid var(--lp-topbar-border);
-  background: var(--lp-topbar-bg);
-  flex: none;
-}
-.lw-emoji-btn {
-  appearance: none;
-  border: 0;
-  background: var(--lp-card-bg);
-  border-radius: 7px;
-  padding: 2px 6px;
-  font-size: 12.5px;
-  cursor: pointer;
-  flex: none;
-}
-.lw-emoji-btn:hover { transform: scale(1.08); }
-.lw-composer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px 7px;
-  background: var(--lp-topbar-bg);
-  flex: none;
-}
-.lw-pill-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border-radius: 999px;
-  border: 1px solid var(--lp-input-border);
-  background: var(--lp-input-bg);
-  color: var(--lp-screen-ink);
-  font: inherit;
-  font-size: 12px;
-  padding: 6px 11px;
-  outline: none;
-}
-.lw-pill-input:focus-visible {
-  border-color: var(--lp-rose);
-}
-.lw-send-circle {
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 0;
-  background: linear-gradient(135deg, #34c759, #1fb148);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex: none;
-}
+.lw-emoji-bar { display: flex; gap: 4px; padding: 4px 9px 2px; overflow-x: auto; border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); flex: none; }
+.lw-emoji-btn { appearance: none; border: 0; background: var(--lp-card-bg); border-radius: 7px; padding: 2px 6px; font-size: 12.5px; cursor: pointer; flex: none; }
+.lw-composer { display: flex; align-items: center; gap: 6px; padding: 5px 9px 7px; background: var(--lp-topbar-bg); flex: none; }
+.lw-pill-input { flex: 1 1 auto; min-width: 0; border-radius: 999px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 11px; outline: none; }
+.lw-pill-input:focus-visible { border-color: var(--rose); }
+.lw-send-circle { appearance: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: linear-gradient(135deg, #34c759, #1fb148); color: #fff; font-size: 14px; font-weight: 800; display: grid; place-items: center; cursor: pointer; flex: none; }
 .lw-send-circle:disabled { opacity: 0.42; cursor: not-allowed; }
+.lw-readonly-note { text-align: center; padding: 6px 10px; font-size: 10.5px; color: var(--lp-screen-subtle); border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); }
 
-/* ========== 朋友圈页 ========== */
-.lw-moments-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 10px;
-}
-.lw-cover {
-  position: relative;
-  padding: 14px 12px 12px;
-  background: linear-gradient(135deg, rgba(244, 114, 182, 0.85) 0%, rgba(139, 92, 246, 0.88) 100%);
-  color: #fff;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-  flex: none;
-}
-.lw-cover-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.lw-cover-name {
-  font-size: 14px;
-  font-weight: 800;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-}
-.lw-cover-bio {
-  font-size: 10.5px;
-  opacity: 0.9;
-}
-.lw-post-box {
-  margin: 0 10px;
-  padding: 9px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--lp-rose) 48%, transparent);
-  background: var(--lp-card-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.lw-textarea {
-  width: 100%;
-  min-height: 54px;
-  resize: vertical;
-  border-radius: 9px;
-  border: 1px solid var(--lp-input-border);
-  background: var(--lp-input-bg);
-  color: var(--lp-screen-ink);
-  font: inherit;
-  font-size: 12px;
-  padding: 6px 8px;
-  outline: none;
-}
-.lw-post-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.lw-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--lp-screen-muted);
-  cursor: pointer;
-}
-.lw-moment-card {
-  margin: 0 10px;
-  padding: 9px 10px;
-  border-radius: 13px;
-  border: 1px solid var(--lp-card-border);
-  background: var(--lp-card-bg);
-  display: flex;
-  gap: 8px;
-}
-.lw-moment-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.lw-moment-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-.lw-moment-author {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--lp-rose);
-}
+/* 朋友圈 */
+.lw-moments-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; }
+.lw-cover { padding: 14px 12px 12px; background: linear-gradient(135deg, rgba(244, 114, 182, 0.86) 0%, rgba(139, 92, 246, 0.88) 100%); color: #fff; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex: none; }
+.lw-cover-name { font-size: 14px; font-weight: 800; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.2); }
+.lw-cover-bio { font-size: 10.5px; opacity: 0.9; }
+.lw-post-box { margin: 0 10px; padding: 9px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--rose) 48%, transparent); background: var(--lp-card-bg); display: flex; flex-direction: column; gap: 6px; }
+.lw-textarea { width: 100%; min-height: 52px; resize: vertical; border-radius: 9px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 8px; outline: none; }
+.lw-post-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.lw-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--lp-screen-muted); cursor: pointer; }
+.lw-moment-card { margin: 0 10px; padding: 9px 10px; border-radius: 13px; border: 1px solid var(--lp-card-border); background: var(--lp-card-bg); display: flex; gap: 8px; }
+.lw-moment-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.lw-moment-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.lw-moment-author { font-size: 12px; font-weight: 700; color: var(--rose); }
 .lw-moment-author.is-chenyan { color: var(--lp-ok); }
-.lw-moment-time {
-  font-size: 10px;
-  color: var(--lp-screen-subtle);
-}
-.lw-moment-text {
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.lw-moment-loc {
-  font-size: 10.5px;
-  color: var(--lp-blue);
-}
-.lw-moment-ops {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 2px;
-}
-.lw-op-btn {
-  appearance: none;
-  border: 1px solid var(--lp-card-border);
-  background: transparent;
-  color: var(--lp-screen-muted);
-  border-radius: 999px;
-  padding: 2px 8px;
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.lw-op-btn:hover { background: var(--lp-input-bg); color: var(--lp-screen-ink); }
-.lw-op-btn.is-liked {
-  color: var(--lp-rose);
-  border-color: color-mix(in srgb, var(--lp-rose) 45%, transparent);
-  background: color-mix(in srgb, var(--lp-rose) 12%, transparent);
-}
-.lw-social-box {
-  margin-top: 2px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--lp-screen-ink) 5%, transparent);
-  font-size: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.lw-likes-line { color: var(--lp-rose); font-weight: 600; }
+.lw-moment-time { font-size: 10px; color: var(--lp-screen-subtle); }
+.lw-moment-text { font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.lw-moment-loc { font-size: 10.5px; color: var(--lp-blue); }
+.lw-moment-ops { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
+.lw-op-btn { appearance: none; border: 1px solid var(--lp-card-border); background: transparent; color: var(--lp-screen-muted); border-radius: 999px; padding: 2px 8px; font: inherit; font-size: 10.5px; font-weight: 600; cursor: pointer; }
+.lw-op-btn.is-liked { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 45%, transparent); background: color-mix(in srgb, var(--rose) 12%, transparent); }
+.lw-social-box { margin-top: 2px; padding: 5px 8px; border-radius: 8px; background: color-mix(in srgb, var(--lp-screen-ink) 5%, transparent); font-size: 11px; display: flex; flex-direction: column; gap: 3px; }
+.lw-likes-line { color: var(--rose); font-weight: 600; }
 .lw-cmt-author { font-weight: 700; color: var(--lp-screen-ink); }
 .lw-cmt-time { margin-left: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); }
-.lw-cmt-form {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 4px;
-}
-.lw-cmt-row {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-}
+.lw-cmt-form { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; }
+.lw-cmt-row { display: flex; gap: 5px; align-items: center; }
 
-/* ========== 手机主屏（点底部 Home 条可切换） ========== */
-.lw-homescreen {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 16px 12px;
-}
+/* 手机主屏 */
+.lw-homescreen { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 22px 16px 14px; }
 .lw-lock-clock { text-align: center; }
-.lw-lock-time { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; }
-.lw-lock-date { font-size: 11.5px; color: var(--lp-screen-muted); margin-top: 5px; }
-.lw-app-grid {
-  display: flex;
-  justify-content: center;
-  gap: 28px;
-  width: 100%;
-}
-.lw-app-icon-btn {
-  position: relative;
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--lp-screen-ink);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-}
-.lw-app-tile {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 24px;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.24);
-}
+.lw-lock-time { font-size: 42px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; }
+.lw-lock-date { font-size: 11.5px; color: var(--lp-screen-muted); margin-top: 6px; }
+.lw-app-grid { display: flex; justify-content: center; gap: 28px; width: 100%; }
+.lw-app-icon-btn { position: relative; appearance: none; border: 0; background: transparent; color: var(--lp-screen-ink); display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; }
+.lw-app-tile { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; font-size: 24px; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.24); }
 .lw-app-tile.is-wx { background: linear-gradient(180deg, #5bf675, #0cbd2a); }
 .lw-app-tile.is-pyq { background: linear-gradient(135deg, #f472b6, #8b5cf6); }
-.lw-red-dot {
-  position: absolute;
-  top: -4px;
-  right: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: #ff3b30;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-}
+.lw-red-dot { position: absolute; top: -4px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #ff3b30; color: #fff; font-size: 10px; font-weight: 700; display: grid; place-items: center; }
 
-/* ========== 底部 App Tab 栏 + Home 指示条 ========== */
-.lw-tabbar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--lp-topbar-border);
-  background: var(--lp-tabbar-bg);
-  backdrop-filter: blur(10px);
-  flex: none;
-}
-.lw-tabbar-btn {
-  position: relative;
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--lp-screen-muted);
-  padding: 6px 4px 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.lw-tabbar-btn.is-active { color: var(--lp-rose); }
-.lw-tabbar-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #ff3b30;
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 700;
-  display: inline-grid;
-  place-items: center;
-}
-.lw-home-bar {
-  appearance: none;
-  border: 0;
-  background: var(--lp-tabbar-bg);
-  height: 16px;
-  width: 100%;
+.lw-tabbar { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--lp-topbar-border); background: var(--lp-tabbar-bg); backdrop-filter: blur(10px); flex: none; }
+.lw-tabbar-btn { appearance: none; border: 0; background: transparent; color: var(--lp-screen-muted); padding: 6px 4px 4px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.lw-tabbar-btn.is-active { color: var(--rose); }
+.lw-tabbar-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #ff3b30; color: #fff; font-size: 9.5px; font-weight: 700; display: inline-grid; place-items: center; }
+.lw-home-bar { appearance: none; border: 0; background: var(--lp-tabbar-bg); height: 16px; width: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.lw-home-bar i { display: block; width: 92px; height: 4px; border-radius: 999px; background: var(--lp-home-bar); }
+
+.lw-foot {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--bg-sub);
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex: none;
-}
-.lw-home-bar i {
-  display: block;
-  width: 92px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--lp-home-bar);
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  flex-wrap: wrap;
 }
 
-/* 正文底部轻提醒条 */
-.lw-turn-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--dsh-tavern-accent-border, rgba(217, 91, 144, 0.38));
-  background: var(--dsh-tavern-accent-soft, rgba(217, 91, 144, 0.1));
-  color: var(--dsw-alias-label-primary, inherit);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
+@media (max-width: 520px) {
+  .lw-hero { grid-template-columns: 1fr; gap: 8px; }
+  .lw-room-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lw-stage-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lw-ov-loc { grid-template-columns: 1fr; }
+  .lw-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.lw-turn-pill:hover { opacity: 0.88; }
 `
 
     function ensureStyles() {
@@ -803,7 +604,7 @@ window.__ModuleLoader__.load({
       if (document.getElementById(STYLE_ID)) return
       const el = document.createElement('style')
       el.id = STYLE_ID
-      el.textContent = PHONE_CSS
+      el.textContent = UNIFIED_CSS
       document.head.appendChild(el)
     }
 
@@ -829,6 +630,68 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const str = (v, fallback) => (v === undefined || v === null || v === '' ? (fallback || '—') : String(v))
+
+    function parseMinutes(clockText) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
+      if (!m) return 12 * 60
+      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
+    }
+
+    function getStageTasks(stageIndex, tasks, currentDay) {
+      const t = tasks || {}
+      const idx = Number(stageIndex) || 1
+      const dayNum = Math.max(1, Math.floor(Number(currentDay) || 1))
+      if (idx === 1) {
+        return [
+          { label: '好感达标（≥25）', done: Boolean(t.好感达标), kind: 'code' },
+          { label: `同居满 2 天（当前第 ${dayNum} 天）`, done: dayNum >= 2, kind: 'code' },
+          { label: '破冰谈心', done: Boolean(t.破冰谈心), kind: 'llm' },
+        ]
+      }
+      if (idx === 2) {
+        return [
+          { label: '好感达标（≥55）', done: Boolean(t.好感达标), kind: 'code' },
+          { label: `同居满 4 天（当前第 ${dayNum} 天）`, done: dayNum >= 4, kind: 'code' },
+          { label: '咖啡馆偶遇或约会', done: Boolean(t.咖啡馆偶遇或约会), kind: 'code' },
+          { label: '真诚安抚烦恼', done: Boolean(t.真诚安抚烦恼), kind: 'llm' },
+        ]
+      }
+      if (idx === 3) {
+        return [
+          { label: '好感达标（≥80）', done: Boolean(t.好感达标), kind: 'code' },
+          { label: `同居满 7 天（当前第 ${dayNum} 天）`, done: dayNum >= 7, kind: 'code' },
+          { label: '正式告白回应', done: Boolean(t.正式告白回应), kind: 'llm' },
+        ]
+      }
+      return [{ label: '已进入正式恋爱自由日常', done: true, kind: 'code' }]
+    }
+
+    function parseScheduleRows(summaryText, clockText) {
+      const nowMin = parseMinutes(clockText)
+      const parts = String(summaryText || '').split(/[；;]/).map(s => s.trim()).filter(Boolean)
+      let activeLabel = '当前时段'
+      const rows = parts.map((part, idx) => {
+        const rangeMatch = /^(\d{1,2}:\d{2})\s*[-–—~]\s*(\d{1,2}:\d{2})\s+(.+)$/.exec(part)
+        const afterMatch = /^(\d{1,2}:\d{2})后\s+(.+)$/.exec(part)
+        let timeText = '全天'
+        let desc = part
+        let isNow = false
+        if (rangeMatch) {
+          timeText = `${rangeMatch[1]}-${rangeMatch[2]}`
+          desc = rangeMatch[3]
+          isNow = nowMin >= parseMinutes(rangeMatch[1]) && nowMin < parseMinutes(rangeMatch[2])
+        } else if (afterMatch) {
+          timeText = `${afterMatch[1]}后`
+          desc = afterMatch[2]
+          isNow = nowMin >= parseMinutes(afterMatch[1]) || nowMin < 7 * 60
+        }
+        if (isNow) activeLabel = timeText
+        return { key: `s${idx}`, timeText, desc, isNow }
+      })
+      return { rows, activeLabel }
+    }
+
     function presenceMeta(context) {
       const reason = context?.unavailableReason || ''
       if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
@@ -851,10 +714,45 @@ window.__ModuleLoader__.load({
         h('rect', { x: 16, y: 3.2, width: 1.4, height: 3.6, rx: 0.6, fill: 'currentColor', opacity: 0.7 }))
     }
 
-    function PhoneDevice({ ui, gameId, embedded = false }) {
-      const [app, setApp] = useState('wechat') // 'wechat' | 'moments' | 'home'
-      const [data, setData] = useState(null)
-      const [loading, setLoading] = useState(true)
+    function TaskList({ list }) {
+      return h('div', { className: 'lw-task-list' },
+        list.map((item, i) => h('div', { key: `t${i}`, className: 'lw-task-row ' + (item.done ? 'done' : 'todo') },
+          h('span', { className: 'lw-task-left' },
+            h('span', { className: 'lw-task-check' }, item.done ? '[✓]' : '[ ]'),
+            h('span', { className: 'lw-task-label' }, item.label)),
+          h('span', { className: 'lw-task-kind ' + (item.kind === 'code' ? 'lw-kind-code' : 'lw-kind-llm') },
+            item.kind === 'code' ? '程序硬任务' : '剧情软任务'))))
+    }
+
+    function RoomGrid({ rooms, heroLoc, linweiLoc }) {
+      const list = rooms.slice()
+      if (rooms === OUT_ROOMS) {
+        if (heroLoc && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
+        if (linweiLoc && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
+      }
+      return h('div', { className: 'lw-room-grid' },
+        list.map(room => {
+          const isMe = heroLoc === room
+          const isHer = linweiLoc === room
+          const cls = isMe && isHer ? ' has-both' : isHer ? ' has-linwei' : isMe ? ' has-hero' : ''
+          return h('div', { key: room, className: 'lw-room-cell' + cls },
+            h('div', { className: 'lw-room-title' }, room),
+            h('div', { className: 'lw-room-tags' },
+              isMe ? h('span', { className: 'lw-rtag lw-rtag-me' }, '陈言') : null,
+              isHer ? h('span', { className: 'lw-rtag lw-rtag-her' }, '林微') : null,
+              !isMe && !isHer ? h('span', { className: 'lw-rtag lw-rtag-idle' }, '空闲') : null))
+        }))
+    }
+
+    function OutfitTags({ text }) {
+      const pieces = String(text || '').split(/[·、，,\/]/).map(s => s.trim()).filter(Boolean)
+      const list = pieces.length ? pieces : ['未记录衣着']
+      return h('div', { className: 'lw-outfit-tags' },
+        list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
+    }
+
+    function SlenderPhone({ ui, gameId, phone, context, isLatest, onUpdate }) {
+      const [app, setApp] = useState('wechat')
       const [busy, setBusy] = useState(false)
       const [notice, setNotice] = useState(null)
 
@@ -871,77 +769,35 @@ window.__ModuleLoader__.load({
       const [commentSync, setCommentSync] = useState(true)
 
       useEffect(() => {
-        if (!gameId) {
-          setLoading(false)
-          return
-        }
-        let alive = true
-        setLoading(true)
-        const safeLoad = () => {
-          if (!gameId || !alive) return
-          call(ui, 'phone:state', { gameId })
-            .then(res => {
-              if (alive) {
-                setData(res)
-                setLoading(false)
-              }
-            })
-            .catch(() => {
-              if (alive) setLoading(false)
-            })
-        }
-        safeLoad()
-        let stop = null
-        try {
-          stop = ui.watchState?.(gameId, 'phone', safeLoad)
-        } catch {}
-        return () => {
-          alive = false
-          try {
-            stop?.()
-          } catch {}
-        }
-      }, [ui, gameId])
-
-      useEffect(() => {
-        if (app !== 'wechat' || !gameId) return
-        if ((data?.phone?.unreadFromLinwei || 0) > 0) {
+        if (!isLatest || app !== 'wechat' || !gameId) return
+        if ((phone?.unreadFromLinwei || 0) > 0) {
           call(ui, 'phone:wechat-read', { gameId })
-            .then(res => {
-              if (res?.phone) setData(prev => (prev ? { ...prev, phone: res.phone } : prev))
-            })
+            .then(res => { if (res?.phone) onUpdate(res.phone, res.context) })
             .catch(() => {})
         }
-      }, [app, gameId, data?.phone?.unreadFromLinwei, ui])
+      }, [isLatest, app, gameId, phone?.unreadFromLinwei, ui])
 
       useEffect(() => {
         if (app === 'wechat' && listRef.current) {
           listRef.current.scrollTop = listRef.current.scrollHeight
         }
-      }, [app, data?.phone?.messages?.length])
+      }, [app, phone?.messages?.length])
 
-      const phone = data?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
-      const context = data?.context || {
-        day: 1,
-        weekday: '周一',
-        clock: '12:00',
-        gameTime: '第1天 12:00',
-        presence: '同处一室',
-        unavailableReason: '',
-      }
       const status = presenceMeta(context)
-      const unread = phone.unreadFromLinwei || 0
-      const clockShort = String(context.clock || '12:00').slice(0, 5)
+      const unread = phone?.unreadFromLinwei || 0
+      const clockShort = String(context?.clock || '12:00').slice(0, 5)
+      const messages = Array.isArray(phone?.messages) ? phone.messages : []
+      const moments = Array.isArray(phone?.moments) ? phone.moments : []
 
       const handleSendWechat = async () => {
         const text = chatDraft.trim()
-        if (!text || busy || !gameId) return
+        if (!text || busy || !isLatest) return
         setBusy(true)
         setNotice(null)
         try {
           const res = await call(ui, 'phone:wechat-send', { gameId, text })
           setChatDraft('')
-          if (res?.phone) setData(prev => ({ ...(prev || {}), phone: res.phone, context: res.context || context }))
+          if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
             setNotice({ type: 'warn', text: res.notice })
           } else if (res?.triggerMainChat && res?.mainChatText) {
@@ -955,11 +811,11 @@ window.__ModuleLoader__.load({
       }
 
       const handleToggleLike = async momentId => {
-        if (busy || !gameId) return
+        if (busy || !isLatest) return
         setBusy(true)
         try {
           const res = await call(ui, 'phone:moment-like', { gameId, momentId })
-          if (res?.phone) setData(prev => ({ ...(prev || {}), phone: res.phone, context: res.context || context }))
+          if (res?.phone) onUpdate(res.phone, res.context)
         } catch (err) {
           setNotice({ type: 'err', text: String(err?.message || err || '点赞失败') })
         } finally {
@@ -969,20 +825,15 @@ window.__ModuleLoader__.load({
 
       const handlePostMoment = async () => {
         const text = postText.trim()
-        if (!text || busy || !gameId) return
+        if (!text || busy || !isLatest) return
         setBusy(true)
         setNotice(null)
         try {
-          const res = await call(ui, 'phone:moment-post', {
-            gameId,
-            text,
-            location: postLoc.trim(),
-            syncToChat: postSync,
-          })
+          const res = await call(ui, 'phone:moment-post', { gameId, text, location: postLoc.trim(), syncToChat: postSync })
           setPostText('')
           setPostLoc('')
           setPosting(false)
-          if (res?.phone) setData(prev => ({ ...(prev || {}), phone: res.phone, context: res.context || context }))
+          if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
             setNotice({ type: 'warn', text: res.notice })
           } else if (res?.triggerMainChat && res?.mainChatText) {
@@ -997,19 +848,14 @@ window.__ModuleLoader__.load({
 
       const handleCommentMoment = async momentId => {
         const text = commentText.trim()
-        if (!text || busy || !gameId) return
+        if (!text || busy || !isLatest) return
         setBusy(true)
         setNotice(null)
         try {
-          const res = await call(ui, 'phone:moment-comment', {
-            gameId,
-            momentId,
-            text,
-            syncToChat: commentSync,
-          })
+          const res = await call(ui, 'phone:moment-comment', { gameId, momentId, text, syncToChat: commentSync })
           setCommentText('')
           setCommentTarget('')
-          if (res?.phone) setData(prev => ({ ...(prev || {}), phone: res.phone, context: res.context || context }))
+          if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
             setNotice({ type: 'warn', text: res.notice })
           } else if (res?.triggerMainChat && res?.mainChatText) {
@@ -1022,289 +868,460 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h('div', { className: 'lw-iphone ' + (embedded ? 'is-embedded' : 'is-full') },
-        h('div', { className: 'lw-screen' },
-          // iPhone 顶部状态栏 + 灵动岛
-          h('div', { className: 'lw-statusbar' },
-            h('span', null, clockShort),
-            h('div', { className: 'lw-island', 'aria-hidden': true }),
-            h('span', { className: 'lw-sys-icons' },
-              h(SignalIcon),
-              h('span', null, '5G'),
-              h(BatteryIcon))),
+      return h('div', { className: 'lw-phone-stage' },
+        h('div', { className: 'lw-iphone' },
+          h('div', { className: 'lw-screen' },
+            h('div', { className: 'lw-statusbar' },
+              h('span', null, clockShort),
+              h('div', { className: 'lw-island', 'aria-hidden': true }),
+              h('span', { className: 'lw-sys-icons' }, h(SignalIcon), h('span', null, '5G'), h(BatteryIcon))),
 
-          // 页面内容
-          !gameId
-            ? h('div', { className: 'lw-body' }, h('div', { className: 'lw-empty' }, '请先进入一局对话。'))
-            : loading
-              ? h('div', { className: 'lw-body' }, h('div', { className: 'lw-empty' }, '正在同步随身手机…'))
-              : app === 'home'
-                ? h('div', { className: 'lw-homescreen' },
-                    h('div', { className: 'lw-lock-clock' },
-                      h('div', { className: 'lw-lock-time' }, clockShort),
-                      h('div', { className: 'lw-lock-date' }, `第${context.day || 1}天 · ${context.weekday || '周一'} · 林微${status.label}`)),
-                    h('div', { className: 'lw-app-grid' },
-                      h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('wechat') },
-                        h('span', { className: 'lw-app-tile is-wx' }, '💬'),
-                        unread > 0 ? h('span', { className: 'lw-red-dot' }, String(unread)) : null,
-                        h('span', null, '微信')),
-                      h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('moments') },
-                        h('span', { className: 'lw-app-tile is-pyq' }, '✨'),
-                        h('span', null, '朋友圈'))),
-                    h('div', { style: { fontSize: 10.5, opacity: 0.6 } }, '点击图标进入 · 点击底部横条回主屏'))
-                : app === 'wechat'
-                  ? h('div', { className: 'lw-body' },
-                      h('div', { className: 'lw-appbar' },
-                        h('div', { className: 'lw-appbar-title' },
-                          h('span', null, '林微'),
-                          h('span', { className: `lw-presence-pill ${status.cls}` },
-                            h('span', { className: 'lw-dot' }),
-                            status.label)),
-                        h('span', { style: { fontSize: 10.5, opacity: 0.62 } }, `第${context.day || 1}天`)),
+            app === 'home'
+              ? h('div', { className: 'lw-homescreen' },
+                  h('div', { className: 'lw-lock-clock' },
+                    h('div', { className: 'lw-lock-time' }, clockShort),
+                    h('div', { className: 'lw-lock-date' }, `第${context.day || 1}天 · ${context.weekday || '周一'} · 林微${status.label}`)),
+                  h('div', { className: 'lw-app-grid' },
+                    h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('wechat') },
+                      h('span', { className: 'lw-app-tile is-wx' }, '💬'),
+                      unread > 0 ? h('span', { className: 'lw-red-dot' }, String(unread)) : null,
+                      h('span', null, '微信')),
+                    h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('moments') },
+                      h('span', { className: 'lw-app-tile is-pyq' }, '✨'),
+                      h('span', null, '朋友圈'))),
+                  h('div', { style: { fontSize: 10.5, opacity: 0.6 } }, '点击图标进入 · 点击底部横条切换'))
+              : app === 'wechat'
+                ? h('div', { className: 'lw-phone-body' },
+                    h('div', { className: 'lw-appbar' },
+                      h('div', { className: 'lw-appbar-title' },
+                        h('span', null, '林微'),
+                        h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label)),
+                      h('span', { style: { fontSize: 10.5, opacity: 0.62 } }, `第${context.day || 1}天`)),
 
-                      notice
-                        ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
-                            h('span', null, notice.text),
-                            h('button', { type: 'button', className: 'lw-banner-x', 'aria-label': '关闭', onClick: () => setNotice(null) }, '×'))
+                    notice
+                      ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
+                          h('span', null, notice.text),
+                          h('button', { type: 'button', className: 'lw-banner-x', onClick: () => setNotice(null) }, '×'))
+                      : null,
+
+                    h('div', { className: 'lw-chat-list', ref: listRef },
+                      messages.length === 0
+                        ? h('div', { className: 'lw-empty' },
+                            '还没有微信聊天记录。',
+                            h('br'),
+                            context.unavailableReason
+                              ? `林微此刻${context.unavailableReason}，消息会先留作未读（0 Token）。`
+                              : '发一条微信，会在主对话里自然触发林微回复。')
+                        : messages.map(msg => {
+                            const self = msg.sender === 'chenyan'
+                            const unreadTag = self
+                              ? (msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读')
+                              : ''
+                            return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
+                              h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
+                              h('div', { className: 'lw-msg-col' },
+                                h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : ''),
+                                h('div', { className: 'lw-msg-foot' },
+                                  h('span', null, msg.gameTime),
+                                  unreadTag ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag) : null)))
+                          })),
+
+                    isLatest
+                      ? h(React.Fragment, null,
+                          h('div', { className: 'lw-emoji-bar' },
+                            QUICK_EMOJIS.map(em => h('button', {
+                              key: em, type: 'button', className: 'lw-emoji-btn', disabled: busy,
+                              onClick: () => setChatDraft(prev => prev + em),
+                            }, em))),
+                          h('div', { className: 'lw-composer' },
+                            h('input', {
+                              type: 'text', className: 'lw-pill-input',
+                              placeholder: context.unavailableReason ? `林微${context.unavailableReason}（发后留作未读）…` : '发微信给林微…',
+                              value: chatDraft, disabled: busy,
+                              onChange: e => setChatDraft(e.target.value),
+                              onKeyDown: e => {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                                  e.preventDefault()
+                                  handleSendWechat()
+                                }
+                              },
+                            }),
+                            h('button', {
+                              type: 'button', className: 'lw-send-circle', title: '发送微信',
+                              disabled: busy || !chatDraft.trim(), onClick: handleSendWechat,
+                            }, '↑')))
+                      : h('div', { className: 'lw-readonly-note' }, '历史轮次快照 · 请在最新轮次发送消息'))
+                : h('div', { className: 'lw-phone-body' },
+                    h('div', { className: 'lw-appbar' },
+                      h('div', { className: 'lw-appbar-title' }, '朋友圈'),
+                      isLatest
+                        ? h('button', {
+                            type: 'button', className: 'lw-appbar-btn is-accent',
+                            onClick: () => setPosting(v => !v),
+                          }, posting ? '收起' : '＋ 发动态')
+                        : h('span', { style: { fontSize: 10.5, opacity: 0.6 } }, '历史快照')),
+
+                    notice
+                      ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
+                          h('span', null, notice.text),
+                          h('button', { type: 'button', className: 'lw-banner-x', onClick: () => setNotice(null) }, '×'))
+                      : null,
+
+                    h('div', { className: 'lw-moments-scroll' },
+                      h('div', { className: 'lw-cover' },
+                        h('div', null,
+                          h('div', { className: 'lw-cover-name' }, '林微'),
+                          h('div', { className: 'lw-cover-bio' }, '把画架摆在落地窗边，等风也等光。')),
+                        h('span', { className: 'lw-avatar is-linwei', style: { width: 34, height: 34, fontSize: 14, borderRadius: 10 } }, '微')),
+
+                      isLatest && posting
+                        ? h('div', { className: 'lw-post-box' },
+                            h('textarea', {
+                              className: 'lw-textarea', placeholder: '记录此刻想发的朋友圈…',
+                              value: postText, disabled: busy, onChange: e => setPostText(e.target.value),
+                            }),
+                            h('input', {
+                              type: 'text', className: 'lw-pill-input', placeholder: '可选定位（如 客厅沙发 / 街角咖啡馆）',
+                              value: postLoc, disabled: busy, onChange: e => setPostLoc(e.target.value),
+                            }),
+                            h('div', { className: 'lw-post-foot' },
+                              h('label', { className: 'lw-check' },
+                                h('input', { type: 'checkbox', checked: postSync, onChange: e => setPostSync(e.target.checked) }),
+                                '同步进主对话'),
+                              h('button', {
+                                type: 'button', className: 'lw-appbar-btn is-accent',
+                                disabled: busy || !postText.trim(), onClick: handlePostMoment,
+                              }, '发布')))
                         : null,
 
-                      h('div', { className: 'lw-chat-list', ref: listRef },
-                        phone.messages.length === 0
-                          ? h('div', { className: 'lw-empty' },
-                              '还没有微信聊天记录。',
-                              h('br'),
-                              context.unavailableReason
-                                ? `林微此刻${context.unavailableReason}，消息会先留作未读（0 Token）。`
-                                : '发一条微信，会在主对话里自然触发林微回复。')
-                          : phone.messages.map(msg => {
-                              const self = msg.sender === 'chenyan'
-                              const unreadTag = self
-                                ? (msg.status === 'unread'
-                                    ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读')
-                                    : '已读')
-                                : ''
-                              return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
-                                h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
-                                h('div', { className: 'lw-msg-col' },
-                                  h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : ''),
-                                  h('div', { className: 'lw-msg-foot' },
-                                    h('span', null, msg.gameTime),
-                                    unreadTag
-                                      ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag)
-                                      : null)))
-                            })),
+                      moments.length === 0
+                        ? h('div', { className: 'lw-empty' }, '朋友圈暂时还没有动态。')
+                        : moments.map(mom => {
+                            const isChenyan = mom.author === 'chenyan'
+                            const liked = Array.isArray(mom.likes) && mom.likes.includes('陈言')
+                            const commenting = commentTarget === mom.id
+                            return h('div', { key: mom.id, className: 'lw-moment-card' },
+                              h('span', { className: 'lw-avatar ' + (isChenyan ? 'is-chenyan' : 'is-linwei') }, isChenyan ? '陈' : '微'),
+                              h('div', { className: 'lw-moment-main' },
+                                h('div', { className: 'lw-moment-head' },
+                                  h('span', { className: 'lw-moment-author' + (isChenyan ? ' is-chenyan' : '') }, mom.authorName || (isChenyan ? '陈言' : '林微')),
+                                  h('span', { className: 'lw-moment-time' }, mom.gameTime)),
+                                h('div', { className: 'lw-moment-text' }, mom.text),
+                                mom.location ? h('div', { className: 'lw-moment-loc' }, `📍 ${mom.location}`) : null,
+                                isLatest
+                                  ? h('div', { className: 'lw-moment-ops' },
+                                      h('button', {
+                                        type: 'button', className: 'lw-op-btn' + (liked ? ' is-liked' : ''),
+                                        disabled: busy, onClick: () => handleToggleLike(mom.id),
+                                      }, liked ? `♥ 已赞 (${mom.likes.length})` : `♡ 赞${mom.likes.length ? ` (${mom.likes.length})` : ''}`),
+                                      h('button', {
+                                        type: 'button', className: 'lw-op-btn', disabled: busy,
+                                        onClick: () => { setCommentTarget(commenting ? '' : mom.id); setCommentText('') },
+                                      }, commenting ? '取消' : `评论${mom.comments.length ? ` (${mom.comments.length})` : ''}`))
+                                  : null,
+                                (mom.likes.length > 0 || mom.comments.length > 0)
+                                  ? h('div', { className: 'lw-social-box' },
+                                      mom.likes.length > 0 ? h('div', { className: 'lw-likes-line' }, `♥ ${mom.likes.join('、')}`) : null,
+                                      mom.comments.map(cmt => h('div', { key: cmt.id },
+                                        h('span', { className: 'lw-cmt-author' }, `${cmt.authorName}：`),
+                                        h('span', null, cmt.text),
+                                        h('span', { className: 'lw-cmt-time' }, cmt.gameTime))))
+                                  : null,
+                                isLatest && commenting
+                                  ? h('div', { className: 'lw-cmt-form' },
+                                      h('div', { className: 'lw-cmt-row' },
+                                        h('input', {
+                                          type: 'text', className: 'lw-pill-input', placeholder: '写一条评论…',
+                                          value: commentText, disabled: busy, onChange: e => setCommentText(e.target.value),
+                                          onKeyDown: e => {
+                                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                                              e.preventDefault()
+                                              handleCommentMoment(mom.id)
+                                            }
+                                          },
+                                        }),
+                                        h('button', {
+                                          type: 'button', className: 'lw-appbar-btn is-accent',
+                                          disabled: busy || !commentText.trim(), onClick: () => handleCommentMoment(mom.id),
+                                        }, '发')),
+                                      h('label', { className: 'lw-check' },
+                                        h('input', { type: 'checkbox', checked: commentSync, onChange: e => setCommentSync(e.target.checked) }),
+                                        '带入主对话互动'))
+                                  : null))
+                          }))),
 
-                      h('div', { className: 'lw-emoji-bar' },
-                        QUICK_EMOJIS.map(em => h('button', {
-                          key: em,
-                          type: 'button',
-                          className: 'lw-emoji-btn',
-                          disabled: busy,
-                          onClick: () => setChatDraft(prev => prev + em),
-                        }, em))),
+            h('div', { className: 'lw-tabbar', role: 'tablist' },
+              h('button', {
+                type: 'button', role: 'tab', 'aria-selected': app === 'wechat',
+                className: 'lw-tabbar-btn' + (app === 'wechat' ? ' is-active' : ''),
+                onClick: () => setApp('wechat'),
+              }, '💬 微信', unread > 0 ? h('span', { className: 'lw-tabbar-badge' }, String(unread)) : null),
+              h('button', {
+                type: 'button', role: 'tab', 'aria-selected': app === 'moments',
+                className: 'lw-tabbar-btn' + (app === 'moments' ? ' is-active' : ''),
+                onClick: () => setApp('moments'),
+              }, `✨ 朋友圈 (${moments.length})`)),
 
-                      h('div', { className: 'lw-composer' },
-                        h('input', {
-                          type: 'text',
-                          className: 'lw-pill-input',
-                          placeholder: context.unavailableReason
-                            ? `林微${context.unavailableReason}（发后留作未读）…`
-                            : '发微信给林微…',
-                          value: chatDraft,
-                          disabled: busy,
-                          onChange: e => setChatDraft(e.target.value),
-                          onKeyDown: e => {
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                              e.preventDefault()
-                              handleSendWechat()
-                            }
-                          },
-                        }),
-                        h('button', {
-                          type: 'button',
-                          className: 'lw-send-circle',
-                          title: '发送微信',
-                          disabled: busy || !chatDraft.trim(),
-                          onClick: handleSendWechat,
-                        }, '↑')))
-                  : h('div', { className: 'lw-body' },
-                      h('div', { className: 'lw-appbar' },
-                        h('div', { className: 'lw-appbar-title' }, '朋友圈'),
-                        h('button', {
-                          type: 'button',
-                          className: 'lw-appbar-btn is-accent',
-                          onClick: () => setPosting(v => !v),
-                        }, posting ? '收起' : '＋ 发动态')),
-
-                      notice
-                        ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
-                            h('span', null, notice.text),
-                            h('button', { type: 'button', className: 'lw-banner-x', 'aria-label': '关闭', onClick: () => setNotice(null) }, '×'))
-                        : null,
-
-                      h('div', { className: 'lw-moments-scroll' },
-                        h('div', { className: 'lw-cover' },
-                          h('div', { className: 'lw-cover-meta' },
-                            h('div', { className: 'lw-cover-name' }, '林微'),
-                            h('div', { className: 'lw-cover-bio' }, '把画架摆在落地窗边，等风也等光。')),
-                          h('span', { className: 'lw-avatar is-linwei', style: { width: 36, height: 36, fontSize: 15, borderRadius: 11 } }, '微')),
-
-                        posting
-                          ? h('div', { className: 'lw-post-box' },
-                              h('textarea', {
-                                className: 'lw-textarea',
-                                placeholder: '记录此刻想发的朋友圈…',
-                                value: postText,
-                                disabled: busy,
-                                onChange: e => setPostText(e.target.value),
-                              }),
-                              h('input', {
-                                type: 'text',
-                                className: 'lw-pill-input',
-                                placeholder: '可选定位（如 客厅沙发 / 街角咖啡馆）',
-                                value: postLoc,
-                                disabled: busy,
-                                onChange: e => setPostLoc(e.target.value),
-                              }),
-                              h('div', { className: 'lw-post-foot' },
-                                h('label', { className: 'lw-check' },
-                                  h('input', {
-                                    type: 'checkbox',
-                                    checked: postSync,
-                                    onChange: e => setPostSync(e.target.checked),
-                                  }),
-                                  '同步进主对话'),
-                                h('button', {
-                                  type: 'button',
-                                  className: 'lw-appbar-btn is-accent',
-                                  disabled: busy || !postText.trim(),
-                                  onClick: handlePostMoment,
-                                }, '发布')))
-                          : null,
-
-                        phone.moments.length === 0
-                          ? h('div', { className: 'lw-empty' }, '朋友圈暂时还没有动态。')
-                          : phone.moments.map(mom => {
-                              const isChenyan = mom.author === 'chenyan'
-                              const liked = Array.isArray(mom.likes) && mom.likes.includes('陈言')
-                              const commenting = commentTarget === mom.id
-                              return h('div', { key: mom.id, className: 'lw-moment-card' },
-                                h('span', { className: 'lw-avatar ' + (isChenyan ? 'is-chenyan' : 'is-linwei') }, isChenyan ? '陈' : '微'),
-                                h('div', { className: 'lw-moment-main' },
-                                  h('div', { className: 'lw-moment-head' },
-                                    h('span', { className: 'lw-moment-author' + (isChenyan ? ' is-chenyan' : '') }, mom.authorName || (isChenyan ? '陈言' : '林微')),
-                                    h('span', { className: 'lw-moment-time' }, mom.gameTime)),
-                                  h('div', { className: 'lw-moment-text' }, mom.text),
-                                  mom.location ? h('div', { className: 'lw-moment-loc' }, `📍 ${mom.location}`) : null,
-                                  h('div', { className: 'lw-moment-ops' },
-                                    h('button', {
-                                      type: 'button',
-                                      className: 'lw-op-btn' + (liked ? ' is-liked' : ''),
-                                      disabled: busy,
-                                      onClick: () => handleToggleLike(mom.id),
-                                    }, liked ? `♥ 已赞 (${mom.likes.length})` : `♡ 赞${mom.likes.length ? ` (${mom.likes.length})` : ''}`),
-                                    h('button', {
-                                      type: 'button',
-                                      className: 'lw-op-btn',
-                                      disabled: busy,
-                                      onClick: () => {
-                                        setCommentTarget(commenting ? '' : mom.id)
-                                        setCommentText('')
-                                      },
-                                    }, commenting ? '取消' : `评论${mom.comments.length ? ` (${mom.comments.length})` : ''}`)),
-                                  (mom.likes.length > 0 || mom.comments.length > 0)
-                                    ? h('div', { className: 'lw-social-box' },
-                                        mom.likes.length > 0 ? h('div', { className: 'lw-likes-line' }, `♥ ${mom.likes.join('、')}`) : null,
-                                        mom.comments.map(cmt => h('div', { key: cmt.id },
-                                          h('span', { className: 'lw-cmt-author' }, `${cmt.authorName}：`),
-                                          h('span', null, cmt.text),
-                                          h('span', { className: 'lw-cmt-time' }, cmt.gameTime))))
-                                    : null,
-                                  commenting
-                                    ? h('div', { className: 'lw-cmt-form' },
-                                        h('div', { className: 'lw-cmt-row' },
-                                          h('input', {
-                                            type: 'text',
-                                            className: 'lw-pill-input',
-                                            placeholder: '写一条评论…',
-                                            value: commentText,
-                                            disabled: busy,
-                                            onChange: e => setCommentText(e.target.value),
-                                            onKeyDown: e => {
-                                              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                                                e.preventDefault()
-                                                handleCommentMoment(mom.id)
-                                              }
-                                            },
-                                          }),
-                                          h('button', {
-                                            type: 'button',
-                                            className: 'lw-appbar-btn is-accent',
-                                            disabled: busy || !commentText.trim(),
-                                            onClick: () => handleCommentMoment(mom.id),
-                                          }, '发')),
-                                        h('label', { className: 'lw-check' },
-                                          h('input', {
-                                            type: 'checkbox',
-                                            checked: commentSync,
-                                            onChange: e => setCommentSync(e.target.checked),
-                                          }),
-                                          '带入主对话互动'))
-                                    : null))
-                            }))),
-
-          // 底部 App Tab 栏
-          h('div', { className: 'lw-tabbar', role: 'tablist' },
             h('button', {
-              type: 'button',
-              role: 'tab',
-              'aria-selected': app === 'wechat',
-              className: 'lw-tabbar-btn' + (app === 'wechat' ? ' is-active' : ''),
-              onClick: () => setApp('wechat'),
-            }, '💬 微信', unread > 0 ? h('span', { className: 'lw-tabbar-badge' }, String(unread)) : null),
-            h('button', {
-              type: 'button',
-              role: 'tab',
-              'aria-selected': app === 'moments',
-              className: 'lw-tabbar-btn' + (app === 'moments' ? ' is-active' : ''),
-              onClick: () => setApp('moments'),
-            }, `✨ 朋友圈 (${phone.moments.length})`)),
+              type: 'button', className: 'lw-home-bar',
+              title: app === 'home' ? '回到微信' : '返回手机主屏',
+              onClick: () => setApp(prev => (prev === 'home' ? 'wechat' : 'home')),
+            }, h('i')))))
+    }
 
-          // iOS 底部 Home 指示条
+    function UnifiedStatusBar({ ui, gameId, turn, settled }) {
+      const [tab, setTab] = useState('overview')
+      const [payload, setPayload] = useState(null)
+      const [histOpen, setHistOpen] = useState(false)
+
+      useEffect(() => {
+        if (!gameId) return
+        let alive = true
+        const safeLoad = () => {
+          if (!gameId || !alive) return
+          call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
+            .then(res => { if (alive && res) setPayload(res) })
+            .catch(() => {})
+        }
+        safeLoad()
+        let stop = null
+        try { stop = ui.watchState?.(gameId, 'phone', safeLoad) } catch {}
+        return () => {
+          alive = false
+          try { stop?.() } catch {}
+        }
+      }, [ui, gameId, turn, settled])
+
+      if (!gameId) return null
+
+      const data = payload?.statData || {}
+      const ts = data.时空 || {}
+      const sch = data.日程 || {}
+      const cyc = data.生理周期 || {}
+      const rel = data.关系 || {}
+      const mem = data.记忆与扩展 || {}
+      const ext = mem.预留扩展 || {}
+
+      const day = str(ts.累计天数, '1')
+      const weekday = str(ts.星期, '周一')
+      const clock = str(ts.当前时间, '12:00')
+      const slot = str(ts.时段, '午后')
+      const heroLoc = str(ts.主角位置, '客厅画架')
+      const linweiLoc = str(ts.林微位置, '客厅画架')
+      const presence = str(sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
+      const stageIdx = Number(rel.阶段索引) || 1
+      const stageName = str(rel.关系阶段, '陌生合租')
+      const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
+      const cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限 ?? 25)))
+      const mood = str(rel.林微心境, '礼貌克制')
+      const cyclePhase = str(cyc.周期阶段, '经前敏感')
+      const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
+      const sensation = str(cyc.体感状态, '情绪略微脆弱，更需要温柔倾听')
+      const delayNote = sch.陪伴延后说明 && sch.陪伴延后说明 !== '无' ? String(sch.陪伴延后说明) : ''
+      const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
+      const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
+      const eventText = str(mem.最近事件, '第1天正午刚搬进合租公寓，林微正在客厅画架旁收拢画笔，两人初见还有些拘谨。')
+      const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
+      const doneCount = tasks.filter(x => x.done).length
+      const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
+
+      const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
+      const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence, unavailableReason: '' }
+      const isLatest = payload ? payload.isLatest !== false : true
+      const unread = phone.unreadFromLinwei || 0
+
+      if (!isLatest && !histOpen) {
+        return h('div', { className: 'lw-panel-root' },
           h('button', {
             type: 'button',
-            className: 'lw-home-bar',
-            title: app === 'home' ? '回到微信' : '返回手机主屏',
-            onClick: () => setApp(prev => (prev === 'home' ? 'wechat' : 'home')),
-          }, h('i'))))
-    }
-
-    function PhonePanel({ ui, gameId }) {
-      return h('div', { className: 'lw-phone-host lw-phone-panel-wrap' },
-        h(PhoneDevice, { ui, gameId, embedded: false }))
-    }
-
-    function PhoneStatusSection({ ui, gameId }) {
-      const [expanded, setExpanded] = useState(true)
-      if (!gameId) return null
-      const openFull = () => {
-        if (typeof ui?.openPanel === 'function') {
-          Promise.resolve(ui.openPanel(PANEL_ID, gameId)).catch(() => {})
-        }
+            className: 'lw-hist-bar',
+            onClick: () => setHistOpen(true),
+          },
+            h('span', null, `第 ${day} 天 ${clock} · 阶段 ${stageIdx}/4 ${stageName} · ♥ ${aff}/${cap}`),
+            h('span', null, '展开历史状态 ▾')))
       }
-      return h('div', { className: 'lw-phone-host lw-phone-embed-wrap' },
-        h('div', { className: 'lw-embed-head' },
-          h('span', null, '📱 随身手机 · 微信 / 朋友圈'),
-          h('div', { className: 'lw-embed-actions' },
-            h('button', {
+
+      const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
+      const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
+      const quietSensation = !sensation || sensation === '平稳'
+
+      return h('div', { className: 'lw-panel-root' },
+        h('div', { className: 'lw-panel', role: 'region', 'aria-label': '同居女友状态与随身手机' },
+          // Header
+          h('div', { className: 'lw-hero' },
+            h('div', { className: 'lw-clock-col' },
+              h('div', { className: 'lw-clock-row' },
+                h('span', { className: 'lw-clock' }, clock),
+                h('span', { className: 'lw-date-meta' }, `第 ${day} 天 · ${weekday}`),
+                h('span', { className: 'lw-pill lw-pill-violet' }, slot)),
+              h('div', { className: 'lw-pill-row' },
+                h('span', { className: `lw-pill ${presCls}` }, presence),
+                h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
+            h('div', { className: 'lw-rel-col' },
+              h('div', { className: 'lw-rel-top' },
+                h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`),
+                h('span', { className: 'lw-pill' }, `心境：${mood}`)),
+              h('div', null,
+                h('div', { className: 'lw-aff-meta' },
+                  h('span', null, '♥ 好感度'),
+                  h('span', { className: 'lw-aff-val' }, `${aff} / ${cap}${aff >= cap && cap < 100 ? '（已达上限）' : ''}`)),
+                h('div', { className: 'lw-bar-track' },
+                  h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
+                  cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
+
+          // 5 Tabs
+          h('div', { className: 'lw-tabs', role: 'tablist' },
+            [
+              ['overview', '概览'],
+              ['space', '时空作息'],
+              ['relation', '关系周期'],
+              ['memory', '记忆穿搭'],
+              ['phone', '随身手机'],
+            ].map(([id, label]) => h('button', {
+              key: id,
               type: 'button',
-              className: 'lw-mini-btn',
-              onClick: () => setExpanded(v => !v),
-            }, expanded ? '收起' : '展开手机'),
-            typeof ui?.openPanel === 'function'
-              ? h('button', { type: 'button', className: 'lw-mini-btn', onClick: openFull }, '独立页 ↗')
-              : null)),
-        expanded ? h(PhoneDevice, { ui, gameId, embedded: true }) : null)
+              role: 'tab',
+              'aria-selected': tab === id,
+              className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+              onClick: () => setTab(id),
+            }, label, id === 'phone' && unread > 0 ? h('span', { className: 'lw-tab-dot' }, String(unread)) : null))),
+
+          // Tab Panes
+          h('div', { className: 'lw-body' },
+            tab === 'overview'
+              ? h(React.Fragment, null,
+                  h('div', { className: 'lw-card' },
+                    h('div', { className: 'lw-card-hd' },
+                      h('span', null, '空间与动态'),
+                      h('span', { className: 'lw-card-sub' }, ts.是否同处一室 === false ? `${presence} · 非同室` : '同处一室 · 可当面互动')),
+                    h('div', { className: 'lw-ov-loc' },
+                      h('div', { className: 'lw-loc-box' },
+                        h('span', { className: 'lw-loc-who' }, '陈言（你）'),
+                        h('span', { className: 'lw-loc-name' }, heroLoc)),
+                      h('div', { className: 'lw-loc-box' },
+                        h('span', { className: 'lw-loc-who' }, '林微'),
+                        h('span', { className: 'lw-loc-name' }, linweiLoc))),
+                    h('div', { className: 'lw-loc-act' }, `林微动态：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
+                    delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+
+                  h('div', { className: 'lw-card' },
+                    h('div', { className: 'lw-card-hd' },
+                      h('span', null, '当前阶段任务'),
+                      h('span', { className: 'lw-card-sub' }, `${doneCount}/${tasks.length} 已达成`)),
+                    h(TaskList, { list: tasks })),
+
+                  h('div', { className: 'lw-card' },
+                    h('div', { className: 'lw-card-hd' },
+                      h('span', null, '最近进展 · 衣着与约定'),
+                      h('span', { className: 'lw-card-sub' }, `关键记忆 ${memories.length} 条`)),
+                    h('p', { className: 'lw-event-text' }, eventText),
+                    h(OutfitTags, { text: ext.当前衣着简述 }),
+                    apptText ? h('div', { className: 'lw-appt-box has-appt' }, `待办约定：${apptText}`) : null))
+              : tab === 'space'
+                ? h(React.Fragment, null,
+                    h('div', { className: 'lw-card' },
+                      h('div', { className: 'lw-card-hd' },
+                        h('span', null, '公寓与街区位置指示'),
+                        h('span', { className: 'lw-card-sub' }, presence)),
+                      h('div', { className: 'lw-zone-label' }, '公寓室内'),
+                      h(RoomGrid, { rooms: HOME_ROOMS, heroLoc, linweiLoc }),
+                      h('div', { className: 'lw-zone-label' }, '城市室外'),
+                      h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc }),
+                      h('div', { className: 'lw-loc-act' }, `当前去向：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
+                      delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+
+                    h('div', { className: 'lw-card' },
+                      h('div', { className: 'lw-card-hd' },
+                        h('span', null, '今日作息时间轴'),
+                        h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
+                      h('div', { className: 'lw-sched-list' },
+                        schedRows.length === 0
+                          ? h('div', { className: 'lw-sched-row' }, '暂无作息记录')
+                          : schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
+                              h('span', { className: 'lw-sched-time' }, r.timeText),
+                              h('span', null, r.desc))))))
+                : tab === 'relation'
+                  ? h(React.Fragment, null,
+                      h('div', { className: 'lw-card' },
+                        h('div', { className: 'lw-card-hd' },
+                          h('span', null, '四阶段关系进程'),
+                          h('span', { className: 'lw-card-sub' }, `当前上限 ${cap} / 100`)),
+                        h('div', { className: 'lw-stage-track' },
+                          STAGES.map(st => {
+                            const cls = st.idx < stageIdx ? 'done' : st.idx === stageIdx ? 'current' : 'locked'
+                            return h('div', { key: st.idx, className: `lw-stage-node ${cls}` },
+                              h('div', { className: 'lw-stage-idx' }, `${st.idx < stageIdx ? '✓ ' : ''}阶段 ${st.idx}`),
+                              h('div', { className: 'lw-stage-name' }, st.name),
+                              h('div', { className: 'lw-stage-cap' }, `上限 ${st.cap}`))
+                          })),
+                        h(TaskList, { list: tasks })),
+
+                      h('div', { className: 'lw-card' },
+                        h('div', { className: 'lw-card-hd' },
+                          h('span', null, '28 天生理周期'),
+                          h('span', { className: 'lw-card-sub' }, `${cyclePhase} · 第 ${cycleDay}/28 天`)),
+                        h('div', { className: 'lw-cycle-legend' },
+                          CYCLE_PHASES.map(p => {
+                            const active = p.name === cyclePhase
+                            return h('div', {
+                              key: p.name,
+                              className: 'lw-cycle-item' + (active ? ' active' : ''),
+                              style: { '--phase-color': p.color },
+                            },
+                              h('span', null, p.name),
+                              h('span', { className: 'lw-cycle-days' }, p.days),
+                              active ? h('span', { className: 'lw-cycle-badge' }, `当前 · 第 ${cycleDay} 天`) : null)
+                          })),
+                        h('div', { className: 'lw-cycle-note' + (quietSensation ? ' quiet' : '') },
+                          quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
+                  : tab === 'memory'
+                    ? h(React.Fragment, null,
+                        h('div', { className: 'lw-card' },
+                          h('div', { className: 'lw-card-hd' },
+                            h('span', null, '最近事件'),
+                            h('span', { className: 'lw-card-sub' }, `第 ${day} 天 ${clock}`)),
+                          h('p', { className: 'lw-event-text' }, eventText)),
+
+                        h('div', { className: 'lw-card' },
+                          h('div', { className: 'lw-card-hd' },
+                            h('span', null, '当前衣着与待办约定'),
+                            h('span', { className: 'lw-card-sub' }, '跨日自动换装 / 剧情覆写')),
+                          h(OutfitTags, { text: ext.当前衣着简述 }),
+                          h('div', { className: 'lw-appt-box' + (apptText ? ' has-appt' : '') },
+                            apptText ? `待办约定：${apptText}` : '待办约定：暂无')),
+
+                        h('div', { className: 'lw-card' },
+                          h('details', { className: 'lw-mem-details', open: true },
+                            h('summary', null,
+                              h('span', null, '关键记忆时间线'),
+                              h('span', { className: 'lw-card-sub' }, `${memories.length} 条`)),
+                            h('ul', { className: 'lw-mem-list' },
+                              memories.length === 0
+                                ? h('li', { className: 'lw-mem-item' }, '暂无关键记忆记录。')
+                                : memories.map((item, i) => h('li', { key: `m${i}`, className: 'lw-mem-item' }, String(item)))))))
+                    : h(SlenderPhone, {
+                        ui,
+                        gameId,
+                        phone,
+                        context,
+                        isLatest,
+                        onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
+                          ...(prev || {}),
+                          phone: nextPhone,
+                          context: nextCtx || context,
+                        })),
+                      })),
+
+          // Footer
+          h('div', { className: 'lw-foot' },
+            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机'),
+            !isLatest
+              ? h('button', {
+                  type: 'button',
+                  style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 10.5 },
+                  onClick: () => setHistOpen(false),
+                }, '收起历史状态 ▴')
+              : h('span', null, '一体化 MVU 状态面板'))))
     }
 
     return {
@@ -1312,86 +1329,27 @@ window.__ModuleLoader__.load({
       inject: ['tavernUi'],
       apply(ctx) {
         const ui = ctx.tavernUi
-        if (!ui || typeof ui.registerPanel !== 'function') return
+        if (!ui || typeof ui.registerTurnView !== 'function') return
         ensureStyles()
-        const openPhone = gameId => {
-          if (typeof ui.openPanel === 'function') {
-            Promise.resolve(ui.openPanel(PANEL_ID, gameId)).catch(() => {})
-          }
-        }
         try {
-          ui.registerPanel({
-            id: PANEL_ID,
-            title: '随身手机',
-            icon: PHONE_ICON_PATH,
-            render: ({ gameId }) => h(PhonePanel, { ui, gameId }),
+          ui.registerTurnView({
+            id: VIEW_ID,
+            label: '林微状态与随身手机',
+            placement: 'after',
+            render({ gameId, turn, settled }) {
+              if (!gameId) return null
+              return h(UnifiedStatusBar, { ui, gameId, turn, settled })
+            },
           })
         } catch {}
-        if (typeof ui.registerStatusSection === 'function') {
-          try {
-            ui.registerStatusSection({
-              id: PANEL_ID,
-              title: '随身手机',
-              render: function RenderLinweiPhoneStatus({ gameId }) {
-                return PhoneStatusSection({ ui, gameId })
-              },
-            })
-          } catch {}
-        }
-        if (typeof ui.registerComposerAction === 'function') {
-          try {
-            ui.registerComposerAction({
-              id: 'linwei-phone-action',
-              label: '📱 随身手机',
-              when: ({ gameId }) => Boolean(gameId),
-              run: ({ gameId }) => openPhone(gameId),
-            })
-          } catch {}
-        }
-        if (typeof ui.registerTurnView === 'function' && typeof ui.watchState === 'function') {
-          try {
-            const states = new Map()
-            const watched = new Set()
-            ui.registerTurnView({
-              id: 'linwei-phone-badge',
-              label: '随身手机未读提示',
-              placement: 'after',
-              render({ gameId, settled }) {
-                if (!settled || !gameId) return null
-                const key = String(gameId)
-                if (!watched.has(key)) {
-                  watched.add(key)
-                  try {
-                    ui.watchState(gameId, 'phone', data => {
-                      if (data) states.set(key, data)
-                    })
-                  } catch {
-                    watched.delete(key)
-                  }
-                  return null
-                }
-                const st = states.get(key)
-                const unread = Number(st?.unreadFromLinwei) || 0
-                if (unread <= 0) return null
-                return h('button', {
-                  type: 'button',
-                  className: 'lw-turn-pill',
-                  onClick: () => openPhone(gameId),
-                }, `📱 林微发来 ${unread} 条新微信 · 点击查看`)
-              },
-            })
-          } catch {}
-        }
       },
       __test: {
         PLUGIN,
-        PANEL_ID,
+        VIEW_ID,
         STYLE_ID,
-        PHONE_ICON_PATH,
-        PHONE_CSS,
-        PhoneDevice,
-        PhonePanel,
-        PhoneStatusSection,
+        UNIFIED_CSS,
+        UnifiedStatusBar,
+        SlenderPhone,
       },
     }
   },

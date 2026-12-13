@@ -2071,8 +2071,16 @@ test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线�
     await fn({ gameId, turn: 2, textVersion: 'v2', variables: turnVars.get(2) })
   }
 
-  const stateAtTurn2 = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId })
+  const stateAtTurn2 = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId, turn: 2 })
   assert.equal(stateAtTurn2.phone.messages.length, 2)
+  assert.equal(stateAtTurn2.isLatest, true)
+  assert.equal(stateAtTurn2.latestTurn, 2)
+  assert.equal(stateAtTurn2.statData.时空.当前时间, '14:00')
+
+  // 历史轮次读取（turn=1 < latestTurn=2）标记 isLatest: false
+  const histState = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId, turn: 1 })
+  assert.equal(histState.isLatest, false)
+  assert.equal(histState.phone.messages.length, 1)
 
   // 剧情回退到 Turn 1（story-rewound）：手机记录应 100% 退回 Turn 1 的快照（只有 1 条未读消息）
   currentTurn = 1
@@ -2127,7 +2135,6 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   const statusSections = []
   const composerActions = []
   const turnViews = []
-  const openedPanels = []
   mod.apply({
     tavernUi: {
       registerPanel(spec) {
@@ -2145,39 +2152,32 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
       watchState() {
         return () => {}
       },
-      openPanel(panelId, gameId) {
-        openedPanels.push({ panelId, gameId })
-        return Promise.resolve()
-      },
     },
   })
-  assert.equal(panels.length, 1)
-  assert.equal(panels[0].id, 'linwei-phone')
-  assert.equal(panels[0].title, '随身手机')
-  assert.equal(typeof panels[0].icon, 'string')
-  assert.ok(panels[0].icon.trim().startsWith('M'), 'registerPanel 应提供清晰的 24×24 SVG path 图标')
-  assert.equal(typeof panels[0].render, 'function')
+  assert.equal(panels.length, 0, '不应再注册外部独立随身手机面板 registerPanel')
+  assert.equal(statusSections.length, 0, '不应再注册酒馆状态页独立手机分节 registerStatusSection')
+  assert.equal(composerActions.length, 0, '不应再注册输入框旁多余按钮 registerComposerAction')
 
-  assert.equal(statusSections.length, 1, '应注册酒馆状态页随身手机分节 registerStatusSection')
-  assert.equal(statusSections[0].id, 'linwei-phone')
-  assert.equal(statusSections[0].title, '随身手机')
-  assert.equal(typeof statusSections[0].render, 'function')
-
-  assert.equal(composerActions.length, 1, '应注册主聊天输入框旁随身手机快捷按钮 registerComposerAction')
-  assert.equal(composerActions[0].id, 'linwei-phone-action')
-  assert.ok(composerActions[0].label.includes('随身手机'))
-  assert.equal(composerActions[0].when({ gameId: 'g1' }), true)
-  assert.equal(composerActions[0].when({ gameId: '' }), false)
-  composerActions[0].run({ gameId: 'g1' })
-  assert.deepEqual(openedPanels, [{ panelId: 'linwei-phone', gameId: 'g1' }])
-
-  assert.equal(turnViews.length, 1, '应注册正文底部未读微信轻提示条 registerTurnView')
-  assert.equal(turnViews[0].id, 'linwei-phone-badge')
+  assert.equal(turnViews.length, 1, '应仅通过 registerTurnView 在正文内渲染一体化 5 页签状态栏')
+  assert.equal(turnViews[0].id, 'linwei-status-bar')
   assert.equal(turnViews[0].placement, 'after')
+  assert.equal(typeof turnViews[0].render, 'function')
 
-  // 校验拟真手机外壳样式元素（灵动岛、状态栏、底部 Tab 栏、iOS Home 指示条）
-  assert.ok(mod.__test.PHONE_CSS.includes('.lw-iphone'))
-  assert.ok(mod.__test.PHONE_CSS.includes('.lw-island'))
-  assert.ok(mod.__test.PHONE_CSS.includes('.lw-tabbar'))
-  assert.ok(mod.__test.PHONE_CSS.includes('.lw-home-bar'))
+  // 校验一体化 5 页签与细长竖屏拟真手机样式（width: 324px, height: 576px）
+  assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(5, minmax(0, 1fr))'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('width: 324px;'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('height: 576px;'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-iphone'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-island'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-tabbar'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-home-bar'))
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-cycle-legend'))
+
+  // 校验 card-source 不再把 <mvu-status/> 替换成重复 iframe
+  const builtCard = buildMvuCard()
+  assert.equal(
+    builtCard.data.extensions.regex_scripts.some(r => r.id === 'linwei-mvu-status-view'),
+    false,
+    '旧版 <mvu-status/> iframe 替换正则应已移除避免重复渲染',
+  )
 })

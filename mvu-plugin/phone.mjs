@@ -543,21 +543,30 @@ export function registerLinweiPhoneModule(ctx) {
     return { turn: 0, textVersion: null, generating: false, settling: false }
   }
 
-  async function readCurrentContext(gameId, turnHint = 0) {
+  async function readTurnStatData(gameId, turnHint = 0) {
     const turn = turnHint > 0 ? turnHint : (await readTurnHead(gameId)).turn
     if (turn > 0 && typeof tavern.getTurn === 'function') {
       try {
         const snap = await tavern.getTurn({ gameId, turn })
-        if (snap?.variables) return extractLinweiPhoneContext(snap.variables)
+        if (snap?.variables?.stat_data && typeof snap.variables.stat_data === 'object') {
+          return snap.variables.stat_data
+        }
       } catch {}
       if (turn > 1) {
         try {
           const prevSnap = await tavern.getTurn({ gameId, turn: turn - 1 })
-          if (prevSnap?.variables) return extractLinweiPhoneContext(prevSnap.variables)
+          if (prevSnap?.variables?.stat_data && typeof prevSnap.variables.stat_data === 'object') {
+            return prevSnap.variables.stat_data
+          }
         } catch {}
       }
     }
-    return extractLinweiPhoneContext(null)
+    return null
+  }
+
+  async function readCurrentContext(gameId, turnHint = 0) {
+    const statData = await readTurnStatData(gameId, turnHint)
+    return extractLinweiPhoneContext(statData)
   }
 
   async function loadPhoneState(gameId, turnOverride = null) {
@@ -845,11 +854,21 @@ export function registerLinweiPhoneModule(ctx) {
       } catch {}
     }
 
-    reg('phone:state', async ({ gameId } = {}) => {
+    reg('phone:state', async ({ gameId, turn } = {}) => {
       if (!gameId) throw new Error('缺少 gameId')
-      const { state, head } = await loadPhoneState(gameId)
-      const context = await readCurrentContext(gameId, head.turn)
-      return { phone: state, context, turn: head.turn, textVersion: head.textVersion }
+      const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
+      const { state, head, turn: resolvedTurn } = await loadPhoneState(gameId, requestedTurn)
+      const statData = await readTurnStatData(gameId, resolvedTurn || head.turn)
+      const context = extractLinweiPhoneContext(statData)
+      return {
+        phone: state,
+        context,
+        statData,
+        turn: resolvedTurn || head.turn,
+        latestTurn: head.turn,
+        isLatest: !head.turn || !requestedTurn || requestedTurn >= head.turn,
+        textVersion: head.textVersion,
+      }
     })
 
     reg('phone:wechat-read', async ({ gameId } = {}) => {
