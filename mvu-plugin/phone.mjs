@@ -9,6 +9,7 @@ export const PHONE_STATE_CHANNEL = 'phone'
 export const PHONE_MAX_MESSAGES = 80
 export const PHONE_MAX_MOMENTS = 40
 export const PHONE_MAX_COMMENTS_PER_MOMENT = 30
+export const PHONE_MAX_ALBUM = 60
 export const PROACTIVE_COOLDOWN_TURNS = 3
 export const INITIAL_PROACTIVE_TURN = -99
 const WALK_JUMPS = 8
@@ -26,6 +27,7 @@ export function createInitialPhoneState() {
         author: 'linwei',
         authorName: '林微',
         text: '楼下转角那家咖啡馆的手冲耶加雪菲意外顺口，靠窗的位置还能看见梧桐树影，以后下午画稿有去处了。',
+        photo: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
         location: '街角咖啡馆',
         gameTime: '第1天 11:15',
         day: 1,
@@ -40,6 +42,7 @@ export function createInitialPhoneState() {
         author: 'linwei',
         authorName: '林微',
         text: '新合租的客厅采光比想象中还好，把木质画架摆在落地窗旁边，连炭笔灰都像在发光。希望新室友也是好相处的人。',
+        photo: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
         location: '客厅画架',
         gameTime: '第1天 09:40',
         day: 1,
@@ -48,6 +51,22 @@ export function createInitialPhoneState() {
         comments: [],
         seenByLinwei: true,
         createdAt: '2026-01-01T09:40:00.000Z',
+      },
+    ],
+    album: [
+      {
+        id: 'pho_init_2',
+        caption: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
+        time: '第1天 11:15',
+        location: '街角咖啡馆',
+        source: 'linwei',
+      },
+      {
+        id: 'pho_init_1',
+        caption: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
+        time: '第1天 09:40',
+        location: '客厅画架',
+        source: 'linwei',
       },
     ],
     unreadFromLinwei: 0,
@@ -64,6 +83,58 @@ function cleanText(value, maxLen) {
     .replace(/\r\n/g, '\n')
     .trim()
     .slice(0, maxLen)
+}
+
+function joinPhotoText(photo, text, quoteText = true) {
+  const p = photo ? `[照片：${photo}]` : ''
+  const t = text ? (quoteText ? `「${text}」` : text) : ''
+  return p && t ? `${p} ${t}` : p || t
+}
+
+function formatHeldNotice(reason, kind) {
+  const isBath = reason === '洗浴中'
+  if (kind === 'wechat') {
+    return isBath
+      ? '林微正在洗澡，消息已发送（未读），等她忙完后会自动看到。'
+      : '林微已入睡，消息已发送（未读），等她睡醒后会自动看到。'
+  }
+  const head = kind === 'post' ? '朋友圈已发布' : '评论已发送'
+  return isBath ? `${head}；林微正在洗澡，等她忙完后会看到。` : `${head}；林微已入睡，等她睡醒后会看到。`
+}
+
+function appendAlbumPhoto(state, { caption, time, location, source } = {}) {
+  const cleanCaption = cleanText(caption, 200)
+  if (!cleanCaption) return { entry: null, duplicated: false }
+  const list = Array.isArray(state.album) ? state.album : []
+  const existing = list.find(item => item.caption === cleanCaption)
+  if (existing) return { entry: existing, duplicated: true }
+  const entry = {
+    id: makeId('pho'),
+    caption: cleanCaption,
+    time: cleanText(time, 32) || '第1天 12:00',
+    location: cleanText(location, 40),
+    source: source === 'linwei' ? 'linwei' : 'player',
+  }
+  state.album = [entry, ...list].slice(0, PHONE_MAX_ALBUM)
+  return { entry, duplicated: false }
+}
+
+function blockedPhoneResult(currentState, ctxInfo, suffix) {
+  const label = ctxInfo.unavailableReason === '洗浴中' ? '正在浴室洗澡' : '已经入睡休息'
+  return {
+    ok: false,
+    blocked: true,
+    unavailableReason: ctxInfo.unavailableReason,
+    message: `林微此刻${label}（${ctxInfo.gameTime}），${suffix}`,
+    state: sanitizePhoneState(currentState),
+  }
+}
+
+function markProactiveState(state, options, bumpUnread = false) {
+  if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
+    state.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
+    if (bumpUnread) state.unreadFromLinwei = Math.min(99, (state.unreadFromLinwei || 0) + 1)
+  }
 }
 
 export function extractLinweiPhoneContext(variablesOrStatData) {
@@ -109,12 +180,13 @@ export function sanitizePhoneState(raw) {
   const rawMoments = Array.isArray(raw.moments) ? raw.moments : []
 
   const messages = rawMessages
-    .filter(item => item && typeof item === 'object' && cleanText(item.text, 800))
+    .filter(item => item && typeof item === 'object' && (cleanText(item.text, 800) || cleanText(item.photo, 200)))
     .slice(-PHONE_MAX_MESSAGES)
     .map((item, idx) => ({
       id: cleanText(item.id, 64) || `msg_${idx + 1}`,
       sender: item.sender === 'chenyan' ? 'chenyan' : 'linwei',
       text: cleanText(item.text, 800),
+      photo: cleanText(item.photo, 200),
       emoji: cleanText(item.emoji, 16),
       gameTime: cleanText(item.gameTime, 32) || '第1天 12:00',
       day: Math.max(1, Math.floor(Number(item.day) || 1)),
@@ -125,7 +197,7 @@ export function sanitizePhoneState(raw) {
     }))
 
   const moments = rawMoments
-    .filter(item => item && typeof item === 'object' && cleanText(item.text, 600))
+    .filter(item => item && typeof item === 'object' && (cleanText(item.text, 600) || cleanText(item.photo, 200)))
     .slice(0, PHONE_MAX_MOMENTS)
     .map((item, idx) => {
       const author = item.author === 'chenyan' ? 'chenyan' : 'linwei'
@@ -152,6 +224,7 @@ export function sanitizePhoneState(raw) {
         author,
         authorName: cleanText(item.authorName, 24) || (author === 'chenyan' ? '陈言' : '林微'),
         text: cleanText(item.text, 600),
+        photo: cleanText(item.photo, 200),
         location: cleanText(item.location, 40),
         gameTime: cleanText(item.gameTime, 32) || '第1天 12:00',
         day: Math.max(1, Math.floor(Number(item.day) || 1)),
@@ -163,12 +236,44 @@ export function sanitizePhoneState(raw) {
       }
     })
 
+  const seenCaptions = new Set()
+  const album = []
+  const rawAlbum = Array.isArray(raw.album) ? raw.album : null
+  if (rawAlbum) {
+    for (let idx = 0; idx < rawAlbum.length && album.length < PHONE_MAX_ALBUM; idx += 1) {
+      const item = rawAlbum[idx]
+      if (!item || typeof item !== 'object') continue
+      const caption = cleanText(item.caption, 200)
+      if (!caption || seenCaptions.has(caption)) continue
+      seenCaptions.add(caption)
+      album.push({
+        id: cleanText(item.id, 64) || `pho_${idx + 1}`,
+        caption,
+        time: cleanText(item.time, 32) || '第1天 12:00',
+        location: cleanText(item.location, 40),
+        source: item.source === 'linwei' ? 'linwei' : 'player',
+      })
+    }
+  } else {
+    for (const mom of moments) {
+      if (!mom.photo || seenCaptions.has(mom.photo) || album.length >= PHONE_MAX_ALBUM) continue
+      seenCaptions.add(mom.photo)
+      album.push({
+        id: `pho_${mom.id}`,
+        caption: mom.photo,
+        time: mom.gameTime,
+        location: mom.location,
+        source: mom.author === 'chenyan' ? 'player' : 'linwei',
+      })
+    }
+  }
+
   const unreadFromLinwei = Math.max(0, Math.floor(Number(raw.unreadFromLinwei) || 0))
   const rawProactive = Number(raw.lastProactiveTurn)
   const lastProactiveTurn = Number.isFinite(rawProactive)
     ? Math.floor(rawProactive)
     : INITIAL_PROACTIVE_TURN
-  return { version: 1, messages, moments, unreadFromLinwei, lastProactiveTurn }
+  return { version: 1, messages, moments, album, unreadFromLinwei, lastProactiveTurn }
 }
 
 /**
@@ -184,19 +289,13 @@ export function applyLinweiWechatTool(
   options = {},
 ) {
   const text = cleanText(args?.text, 800)
+  const photo = cleanText(args?.photo, 200)
   const emoji = cleanText(args?.emoji, 16)
-  if (!text) {
-    return { ok: false, error: '消息内容 text 不能为空。', state: sanitizePhoneState(currentState) }
+  if (!text && !photo) {
+    return { ok: false, error: '消息内容 text 与照片描述 photo 不能同时为空。', state: sanitizePhoneState(currentState) }
   }
   if (ctxInfo.unavailableReason && args?.force !== true) {
-    const label = ctxInfo.unavailableReason === '洗浴中' ? '正在浴室洗澡' : '已经入睡休息'
-    return {
-      ok: false,
-      blocked: true,
-      unavailableReason: ctxInfo.unavailableReason,
-      message: `林微此刻${label}（${ctxInfo.gameTime}），暂时不便看手机或回复微信。请等她忙完/睡醒后再处理未读消息。`,
-      state: sanitizePhoneState(currentState),
-    }
+    return blockedPhoneResult(currentState, ctxInfo, '暂时不便看手机或回复微信。请等她忙完/睡醒后再处理未读消息。')
   }
 
   const next = sanitizePhoneState(currentState)
@@ -213,6 +312,7 @@ export function applyLinweiWechatTool(
     id: makeId('msg'),
     sender: 'linwei',
     text,
+    photo,
     emoji,
     gameTime: ctxInfo.gameTime,
     day: ctxInfo.day,
@@ -222,10 +322,9 @@ export function applyLinweiWechatTool(
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
+  if (photo) appendAlbumPhoto(next, { caption: photo, time: ctxInfo.gameTime, location: ctxInfo.linweiLocation, source: 'linwei' })
   next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
-  if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
-    next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
-  }
+  markProactiveState(next, options, false)
 
   return {
     ok: true,
@@ -252,27 +351,22 @@ export function applyLinweiMomentTool(
     return { ok: false, error: 'action 只能是 post、like 或 comment。', state: sanitizePhoneState(currentState) }
   }
   if (ctxInfo.unavailableReason && args?.force !== true) {
-    const label = ctxInfo.unavailableReason === '洗浴中' ? '正在浴室洗澡' : '已经入睡休息'
-    return {
-      ok: false,
-      blocked: true,
-      unavailableReason: ctxInfo.unavailableReason,
-      message: `林微此刻${label}（${ctxInfo.gameTime}），暂时不便刷或发朋友圈。`,
-      state: sanitizePhoneState(currentState),
-    }
+    return blockedPhoneResult(currentState, ctxInfo, '暂时不便刷或发朋友圈。')
   }
 
   const next = sanitizePhoneState(currentState)
 
   if (action === 'post') {
     const text = cleanText(args?.text, 600)
-    if (!text) return { ok: false, error: '发朋友圈时 text 不能为空。', state: next }
+    const photo = cleanText(args?.photo, 200)
+    if (!text && !photo) return { ok: false, error: '发朋友圈时 text 与照片描述 photo 不能同时为空。', state: next }
     const location = cleanText(args?.location, 40)
     const moment = {
       id: makeId('mom'),
       author: 'linwei',
       authorName: '林微',
       text,
+      photo,
       location,
       gameTime: ctxInfo.gameTime,
       day: ctxInfo.day,
@@ -283,10 +377,8 @@ export function applyLinweiMomentTool(
       createdAt: new Date().toISOString(),
     }
     next.moments = [moment, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
-    if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
-      next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
-      next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
-    }
+    if (photo) appendAlbumPhoto(next, { caption: photo, time: ctxInfo.gameTime, location: location || ctxInfo.linweiLocation, source: 'linwei' })
+    markProactiveState(next, options, true)
     return { ok: true, action: 'post', state: next, moment }
   }
 
@@ -301,10 +393,7 @@ export function applyLinweiMomentTool(
       target.likes = [...target.likes, '林微']
     }
     target.seenByLinwei = true
-    if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
-      next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
-      next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
-    }
+    markProactiveState(next, options, true)
     return { ok: true, action: 'like', state: next, moment: target }
   }
 
@@ -319,10 +408,7 @@ export function applyLinweiMomentTool(
   }
   target.comments = [...target.comments, comment].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
   target.seenByLinwei = true
-  if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
-    next.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
-    next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
-  }
+  markProactiveState(next, options, true)
   return { ok: true, action: 'comment', state: next, moment: target, comment }
 }
 
@@ -331,10 +417,15 @@ export function applyLinweiMomentTool(
  * - 林微处于洗浴中 / 已入睡：0 Token 扣押，写入手机记录标为 unread，不触发主对话；
  * - 林微清醒中：写入手机记录，并返回主对话自然文本供触发前台演出与 phone_wechat 回复。
  */
-export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = extractLinweiPhoneContext(null)) {
+export function applyPlayerWechatMessage(
+  currentState,
+  { text, photo } = {},
+  ctxInfo = extractLinweiPhoneContext(null),
+) {
   const clean = cleanText(text, 800)
-  if (!clean) {
-    return { ok: false, error: '发送内容不能为空。', state: sanitizePhoneState(currentState) }
+  const cleanPhoto = cleanText(photo, 200)
+  if (!clean && !cleanPhoto) {
+    return { ok: false, error: '发送内容与照片描述不能同时为空。', state: sanitizePhoneState(currentState) }
   }
   const next = sanitizePhoneState(currentState)
   const held = Boolean(ctxInfo.unavailableReason)
@@ -342,6 +433,7 @@ export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = 
     id: makeId('msg'),
     sender: 'chenyan',
     text: clean,
+    photo: cleanPhoto,
     emoji: '',
     gameTime: ctxInfo.gameTime,
     day: ctxInfo.day,
@@ -351,24 +443,23 @@ export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = 
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
+  if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, time: ctxInfo.gameTime, location: ctxInfo.heroLocation, source: 'player' })
   next.unreadFromLinwei = 0
 
   if (held) {
-    const notice =
-      ctxInfo.unavailableReason === '洗浴中'
-        ? '林微正在洗澡，消息已发送（未读），等她忙完后会自动看到。'
-        : '林微已入睡，消息已发送（未读），等她睡醒后会自动看到。'
     return {
       ok: true,
       state: next,
       message,
       held: true,
       heldReason: ctxInfo.unavailableReason,
-      notice,
+      notice: formatHeldNotice(ctxInfo.unavailableReason, 'wechat'),
       triggerMainChat: false,
       mainChatText: '',
     }
   }
+
+  const mainChatText = `[手机微信] 我给林微发了条微信：${joinPhotoText(cleanPhoto, clean, !cleanPhoto)}`
 
   return {
     ok: true,
@@ -378,7 +469,7 @@ export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = 
     heldReason: '',
     notice: '',
     triggerMainChat: true,
-    mainChatText: `[手机微信] 我给林微发了条微信：「${clean}」`,
+    mainChatText,
   }
 }
 
@@ -387,7 +478,7 @@ export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = 
  */
 export function applyPlayerMomentAction(
   currentState,
-  { action, text, location, momentId, syncToChat = true } = {},
+  { action, text, photo, location, momentId, syncToChat = true } = {},
   ctxInfo = extractLinweiPhoneContext(null),
 ) {
   const next = sanitizePhoneState(currentState)
@@ -413,13 +504,15 @@ export function applyPlayerMomentAction(
 
   if (action === 'post') {
     const clean = cleanText(text, 600)
-    if (!clean) return { ok: false, error: '朋友圈内容不能为空。', state: next }
+    const cleanPhoto = cleanText(photo, 200)
+    if (!clean && !cleanPhoto) return { ok: false, error: '朋友圈内容与配图描述不能同时为空。', state: next }
     const loc = cleanText(location, 40)
     const moment = {
       id: makeId('mom'),
       author: 'chenyan',
       authorName: '陈言',
       text: clean,
+      photo: cleanPhoto,
       location: loc,
       gameTime: ctxInfo.gameTime,
       day: ctxInfo.day,
@@ -430,13 +523,10 @@ export function applyPlayerMomentAction(
       createdAt: new Date().toISOString(),
     }
     next.moments = [moment, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
+    if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, time: ctxInfo.gameTime, location: loc || ctxInfo.heroLocation, source: 'player' })
     const shouldTrigger = Boolean(syncToChat) && !held
-    const notice =
-      Boolean(syncToChat) && held
-        ? ctxInfo.unavailableReason === '洗浴中'
-          ? '朋友圈已发布；林微正在洗澡，等她忙完后会看到。'
-          : '朋友圈已发布；林微已入睡，等她睡醒后会看到。'
-        : ''
+    const notice = Boolean(syncToChat) && held ? formatHeldNotice(ctxInfo.unavailableReason, 'post') : ''
+    const postBody = joinPhotoText(cleanPhoto, clean, true)
     return {
       ok: true,
       action: 'post',
@@ -446,7 +536,7 @@ export function applyPlayerMomentAction(
       notice,
       triggerMainChat: shouldTrigger,
       mainChatText: shouldTrigger
-        ? `[手机朋友圈] 我发了条新朋友圈：「${clean}」${loc ? `（定位：${loc}）` : ''}`
+        ? `[手机朋友圈] 我发了条新朋友圈：${postBody}${loc ? `（定位：${loc}）` : ''}`
         : '',
     }
   }
@@ -467,12 +557,7 @@ export function applyPlayerMomentAction(
     target.comments = [...target.comments, comment].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
     target.seenByLinwei = false
     const shouldTrigger = Boolean(syncToChat) && !held
-    const notice =
-      Boolean(syncToChat) && held
-        ? ctxInfo.unavailableReason === '洗浴中'
-          ? '评论已发送；林微正在洗澡，等她忙完后会看到。'
-          : '评论已发送；林微已入睡，等她睡醒后会看到。'
-        : ''
+    const notice = Boolean(syncToChat) && held ? formatHeldNotice(ctxInfo.unavailableReason, 'comment') : ''
     return {
       ok: true,
       action: 'comment',
@@ -489,6 +574,34 @@ export function applyPlayerMomentAction(
   }
 
   return { ok: false, error: `不支持的朋友圈操作：${action}`, state: next }
+}
+
+/**
+ * [玩家随手拍入库（0 Token）：将纯文字照片存入手机相册 album，自动附带当前游戏时间与主角位置]
+ */
+export function applyPlayerAlbumSnap(
+  currentState,
+  { caption, location } = {},
+  ctxInfo = extractLinweiPhoneContext(null),
+) {
+  const cleanCaption = cleanText(caption, 200)
+  if (!cleanCaption) {
+    return { ok: false, error: '照片画面描述不能为空。', state: sanitizePhoneState(currentState) }
+  }
+  const next = sanitizePhoneState(currentState)
+  const { entry, duplicated } = appendAlbumPhoto(next, {
+    caption: cleanCaption,
+    time: ctxInfo.gameTime,
+    location: cleanText(location, 40) || ctxInfo.heroLocation,
+    source: 'player',
+  })
+  return {
+    ok: true,
+    state: next,
+    photo: entry,
+    duplicated,
+    triggerMainChat: false,
+  }
 }
 
 /**
@@ -515,8 +628,8 @@ export function buildPhoneTurnReminder(
         '【手机微信互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机回复（最常见）：',
-        '  1. 完全根据当下情境与情绪，模仿真实人类的微信聊天习惯调用 phone_wechat——可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；',
-        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条微信消息（格式：`> **林微**（微信）：消息原文`），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（例如发完「我马上出来」后，顺手补一句门锁轻响、她擦着手走出来的画面；不铺陈冗长环境散文，让手机聊天与现实场景丝滑衔接）；',
+        '  1. 完全根据当下情境与情绪，模仿真实人类的微信聊天习惯调用 phone_wechat——可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
+        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条微信消息（格式：`> **林微**（微信）：消息原文`；若附带了照片，简洁标注 `> **林微**（微信 · 照片）：[照片画面描述]`，配了文字则紧接文字或另起一行独立引用块），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（例如发完「我马上出来」后，顺手补一句门锁轻响、她擦着手走出来的画面；不铺陈冗长环境散文，让手机聊天与现实场景丝滑衔接）；',
         '  3. 重要排版：每条微信消息单独作为一个独立引用块，两条之间必须空一行（双换行），否则 Markdown 会把相邻的 `>` 合并粘连成同一行。多条示例：',
         '     > **林微**（微信）：好呀，正好我也还没吃 😊',
         '',
@@ -532,8 +645,8 @@ export function buildPhoneTurnReminder(
         '【手机朋友圈互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机互动（最常见）：',
-        '  1. 完全根据当下情境与情绪，模仿真实人类习惯调用 phone_moment（like / comment / post）或 phone_wechat 回应（条数与长短不限）；',
-        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条朋友圈动态/评论（或微信消息）（例如 `> **林微**（朋友圈）：动态/评论内容`，微信消息用 `> **林微**（微信）：消息原文`），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）；',
+        '  1. 完全根据当下情境与情绪，模仿真实人类习惯调用 phone_moment（like / comment / post）或 phone_wechat 回应（条数与长短不限）；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片；',
+        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条朋友圈动态/评论（或微信消息）（例如 `> **林微**（朋友圈）：动态/评论内容`，微信消息用 `> **林微**（微信）：消息原文`；若附带了照片，简洁标注 `> **林微**（微信 · 照片）：[照片画面描述]` 或 `> **林微**（朋友圈 · 照片）：[照片画面描述]`，配了文字则紧接文字或另起一行独立引用块），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）；',
         '  3. 重要排版：每条动态/评论/微信消息单独作为一个独立引用块，多条之间必须空一行（双换行），避免相邻 `>` 合并粘连。',
         '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
         '  1. 不调用 phone_moment / phone_wechat；',
@@ -553,21 +666,22 @@ export function buildPhoneTurnReminder(
         lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
         for (const msg of unreadMsgs.slice(-6)) {
           const heldTag = msg.heldReason ? `（发于林微${msg.heldReason}时）` : ''
-          lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：「${msg.text}」`)
+          lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
         }
-        lines.push('  → 如剧情自然，可用 phone_wechat 回复（支持单轮连发，回复后会自动标为已读）。')
+        lines.push('  → 如剧情自然，可用 phone_wechat 回复（支持单轮连发与可选 photo 模拟发照片，回复后会自动标为已读）。')
       }
       if (unseenMoments.length) {
         lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
         for (const mom of unseenMoments.slice(0, 4)) {
           const lastCmt = mom.comments.filter(c => c.author === 'chenyan').at(-1)
           if (mom.author === 'chenyan') {
-            lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：「${mom.text.slice(0, 80)}」`)
+            const body = joinPhotoText(mom.photo.slice(0, 60), mom.text.slice(0, 80), true)
+            lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：${body}`)
           } else if (lastCmt) {
             lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
           }
         }
-        lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post）互动。')
+        lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post，发动态可附带 photo 配图描述）互动。')
       }
       blocks.push(lines.join('\n'))
     } else if (!isWechatTurn && !isMomentTurn) {
@@ -576,7 +690,7 @@ export function buildPhoneTurnReminder(
       const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
       if (cooldownOk && sceneTrigger) {
         blocks.push(
-          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈；若当下没什么想发，完全不必勉强，照常写正文即可。',
+          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片）；若当下没什么想发，完全不必勉强，照常写正文即可。',
         )
       }
     }
@@ -591,18 +705,30 @@ export function parsePlayerPhoneInput(input) {
 
   if (trimmed.startsWith('[手机微信]')) {
     const rest = trimmed.slice('[手机微信]'.length).trim()
-    const match = rest.match(/^(?:我给林微发了条微信：)?「([\s\S]+)」$/)
-    const text = cleanText(match ? match[1] : rest, 800)
-    return text ? { type: 'wechat', text, mainChatText: trimmed } : null
+    const body = rest.replace(/^我给林微发了(?:条微信|张照片)：/, '').trim()
+    const photoMatch = body.match(/^\[照片：([\s\S]+?)\](?:\s+([\s\S]*))?$/)
+    if (photoMatch) {
+      const photo = cleanText(photoMatch[1], 200)
+      const tail = String(photoMatch[2] || '').trim()
+      const quotedTail = tail.match(/^「([\s\S]+)」$/)
+      const text = cleanText(quotedTail ? quotedTail[1] : tail, 800)
+      return photo || text ? { type: 'wechat', text, photo, mainChatText: trimmed } : null
+    }
+    const match = body.match(/^「([\s\S]+)」$/)
+    const text = cleanText(match ? match[1] : body, 800)
+    return text ? { type: 'wechat', text, photo: '', mainChatText: trimmed } : null
   }
 
   if (trimmed.startsWith('[手机朋友圈]')) {
     const rest = trimmed.slice('[手机朋友圈]'.length).trim()
-    const postMatch = rest.match(/^我发了条新朋友圈：「([\s\S]+?)」(?:（定位：([^）]+)）)?$/)
-    if (postMatch) {
-      const text = cleanText(postMatch[1], 600)
-      const location = cleanText(postMatch[2] || '', 40)
-      return text ? { type: 'moment-post', text, location, mainChatText: trimmed } : null
+    const postMatch = rest.match(
+      /^我发了条新朋友圈：(?:\[照片：([\s\S]+?)\])?\s*(?:「([\s\S]+?)」)?(?:（定位：([^）]+)）)?$/,
+    )
+    if (postMatch && (postMatch[1] || postMatch[2])) {
+      const photo = cleanText(postMatch[1] || '', 200)
+      const text = cleanText(postMatch[2] || '', 600)
+      const location = cleanText(postMatch[3] || '', 40)
+      return text || photo ? { type: 'moment-post', text, photo, location, mainChatText: trimmed } : null
     }
     const commentMatch = rest.match(/^我在([^的]+)的朋友圈下评论：「([\s\S]+)」$/)
     if (commentMatch) {
@@ -620,13 +746,18 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
   if (!action || typeof action !== 'object') return next
 
   if (action.type === 'wechat') {
-    if (action.message && typeof action.message === 'object' && cleanText(action.message.text, 800)) {
+    if (
+      action.message &&
+      typeof action.message === 'object' &&
+      (cleanText(action.message.text, 800) || cleanText(action.message.photo, 200))
+    ) {
       const existingId = cleanText(action.message.id, 64)
       if (existingId && next.messages.some(m => m.id === existingId)) return next
       const restored = {
         id: existingId || makeId('msg'),
         sender: 'chenyan',
         text: cleanText(action.message.text, 800),
+        photo: cleanText(action.message.photo, 200),
         emoji: cleanText(action.message.emoji, 16),
         gameTime: cleanText(action.message.gameTime, 32) || ctxInfo.gameTime,
         day: Math.max(1, Math.floor(Number(action.message.day) || ctxInfo.day)),
@@ -636,17 +767,30 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
         createdAt: cleanText(action.message.createdAt, 40) || new Date().toISOString(),
       }
       next.messages = [...next.messages, restored].slice(-PHONE_MAX_MESSAGES)
+      if (restored.photo) {
+        appendAlbumPhoto(next, {
+          caption: restored.photo,
+          time: restored.gameTime,
+          location: ctxInfo.heroLocation,
+          source: 'player',
+        })
+      }
       next.unreadFromLinwei = 0
       return next
     }
     const text = cleanText(action.text, 800)
-    if (!text) return next
-    const res = applyPlayerWechatMessage(next, { text }, { ...ctxInfo, unavailableReason: '', online: true })
+    const photo = cleanText(action.photo, 200)
+    if (!text && !photo) return next
+    const res = applyPlayerWechatMessage(next, { text, photo }, { ...ctxInfo, unavailableReason: '', online: true })
     return res.ok ? res.state : next
   }
 
   if (action.type === 'moment-post') {
-    if (action.moment && typeof action.moment === 'object' && cleanText(action.moment.text, 600)) {
+    if (
+      action.moment &&
+      typeof action.moment === 'object' &&
+      (cleanText(action.moment.text, 600) || cleanText(action.moment.photo, 200))
+    ) {
       const existingId = cleanText(action.moment.id, 64)
       if (existingId && next.moments.some(m => m.id === existingId)) return next
       const restored = {
@@ -654,6 +798,7 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
         author: 'chenyan',
         authorName: '陈言',
         text: cleanText(action.moment.text, 600),
+        photo: cleanText(action.moment.photo, 200),
         location: cleanText(action.moment.location, 40),
         gameTime: cleanText(action.moment.gameTime, 32) || ctxInfo.gameTime,
         day: Math.max(1, Math.floor(Number(action.moment.day) || ctxInfo.day)),
@@ -664,11 +809,19 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
         createdAt: cleanText(action.moment.createdAt, 40) || new Date().toISOString(),
       }
       next.moments = [restored, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
+      if (restored.photo) {
+        appendAlbumPhoto(next, {
+          caption: restored.photo,
+          time: restored.gameTime,
+          location: restored.location || ctxInfo.heroLocation,
+          source: 'player',
+        })
+      }
       return next
     }
     const res = applyPlayerMomentAction(
       next,
-      { action: 'post', text: action.text, location: action.location, syncToChat: true },
+      { action: 'post', text: action.text, photo: action.photo, location: action.location, syncToChat: true },
       { ...ctxInfo, unavailableReason: '', online: true },
     )
     return res.ok ? res.state : next
@@ -1152,13 +1305,20 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_wechat',
       description:
-        '林微通过手机微信给陈言发或回一条消息（支持单轮连发，自动附带当前游戏时间并把陈言此前未读微信标为已读）。',
+        '林微通过手机微信给陈言发或回一条消息（支持单轮连发、纯文字模拟发照片，自动附带当前游戏时间并把陈言此前未读微信标为已读）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        required: ['text'],
         properties: {
-          text: { type: 'string', description: '微信消息正文（贴合林微日常口吻，可短可长，最多 800 字）' },
+          text: {
+            type: 'string',
+            description: '微信消息正文（贴合林微日常口吻，可短可长，最多 800 字；若已填 photo 可留空）',
+          },
+          photo: {
+            type: 'string',
+            description:
+              '可选：纯文字模拟发照片的画面描述（≤200 字，如「客厅落地窗边刚勾完线的插画稿，旁边放着半杯红糖姜茶」；允许只发照片不配文字，或与 text 一起发送）',
+          },
           emoji: { type: 'string', description: '可选表情符号（如 😊、🐱、☕ 等）' },
         },
       },
@@ -1169,7 +1329,7 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_wechat】',
-        '- 当两人通过手机微信聊天、或林微回复陈言发来的微信时，调用 phone_wechat 发送微信消息（可单轮连发多条短消息）。',
+        '- 当两人通过手机微信聊天、或林微回复陈言发来的微信时，调用 phone_wechat 发送微信消息（可单轮连发多条短消息；适合分享画面时可附带可选 photo 参数模拟发照片）。',
         '- 若林微此刻正在洗浴中或已入睡，切勿调用手机工具；若收到手机未读提醒且剧情自然，可顺手回复。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
@@ -1213,7 +1373,7 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_moment',
       description:
-        '林微操作手机朋友圈的统一工具：支持发朋友圈（post）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）。',
+        '林微操作手机朋友圈的统一工具：支持发朋友圈（post，可附带纯文字照片描述 photo）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1224,7 +1384,11 @@ export function registerLinweiPhoneModule(ctx) {
             enum: ['post', 'like', 'comment'],
             description: '朋友圈操作类型：post（发动态）/ like（点赞）/ comment（评论）',
           },
-          text: { type: 'string', description: 'post 或 comment 时的文案内容' },
+          text: { type: 'string', description: 'post 或 comment 时的文案内容（post 若已填 photo 可留空）' },
+          photo: {
+            type: 'string',
+            description: 'post 时的可选配图画面描述（≤200 字纯文字模拟照片，可与 text 同发或单独发图）',
+          },
           location: { type: 'string', description: 'post 时的可选定位（如 街角咖啡馆、客厅画架）' },
           momentId: { type: 'string', description: 'like 或 comment 时的目标朋友圈 ID' },
         },
@@ -1236,7 +1400,7 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_moment】',
-        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时调用 phone_moment；无相关剧情时无需主动调用。',
+        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时调用 phone_moment（发动态时可按需附带 photo 模拟配图）；无相关剧情时无需主动调用。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
@@ -1304,19 +1468,28 @@ export function registerLinweiPhoneModule(ctx) {
             const useSaved =
               savedAction &&
               savedAction.type === parsedAction.type &&
-              cleanText(savedAction.text, 800) === cleanText(parsedAction.text, 800)
+              cleanText(savedAction.text, 800) === cleanText(parsedAction.text, 800) &&
+              cleanText(savedAction.photo, 200) === cleanText(parsedAction.photo, 200)
             const effectiveAction = useSaved ? savedAction : parsedAction
             turnStartState = applyTurnUserAction(baseState, effectiveAction, context)
             if (!useSaved) {
               const recorded = { ...parsedAction }
               if (parsedAction.type === 'wechat') {
                 const lastMsg = turnStartState.messages.at(-1)
-                if (lastMsg?.sender === 'chenyan' && lastMsg.text === parsedAction.text) {
+                if (
+                  lastMsg?.sender === 'chenyan' &&
+                  lastMsg.text === parsedAction.text &&
+                  (lastMsg.photo || '') === (parsedAction.photo || '')
+                ) {
                   recorded.message = lastMsg
                 }
               } else if (parsedAction.type === 'moment-post') {
                 const firstMom = turnStartState.moments[0]
-                if (firstMom?.author === 'chenyan' && firstMom.text === parsedAction.text) {
+                if (
+                  firstMom?.author === 'chenyan' &&
+                  firstMom.text === parsedAction.text &&
+                  (firstMom.photo || '') === (parsedAction.photo || '')
+                ) {
                   recorded.moment = firstMom
                 }
               } else if (parsedAction.type === 'moment-comment') {
@@ -1545,6 +1718,24 @@ export function registerLinweiPhoneModule(ctx) {
       })
     })
 
+    reg('phone:album-snap', async ({ gameId, caption, location } = {}) => {
+      if (!gameId) throw new Error('缺少 gameId')
+      return withGameLock(gameId, async () => {
+        const { state, head } = await loadPhoneState(gameId)
+        const context = await readCurrentContext(gameId, head.turn)
+        const res = applyPlayerAlbumSnap(state, { caption, location }, context)
+        if (!res.ok) throw new Error(res.error || '拍摄保存失败')
+        await persistPhoneState(gameId, res.state, context, { head, reason: 'album-snap' })
+        return {
+          ok: true,
+          phone: res.state,
+          context,
+          photo: res.photo,
+          duplicated: res.duplicated,
+        }
+      })
+    })
+
     reg('phone:wechat-read', async ({ gameId } = {}) => {
       if (!gameId) throw new Error('缺少 gameId')
       return withGameLock(gameId, async () => {
@@ -1557,19 +1748,25 @@ export function registerLinweiPhoneModule(ctx) {
       })
     })
 
-    reg('phone:wechat-send', async ({ gameId, text } = {}) => {
+    reg('phone:wechat-send', async ({ gameId, text, photo } = {}) => {
       if (!gameId) throw new Error('缺少 gameId')
       return withGameLock(gameId, async () => {
         const { state, head } = await loadPhoneState(gameId)
         const context = await readCurrentContext(gameId, head.turn)
-        const res = applyPlayerWechatMessage(state, { text }, context)
+        const res = applyPlayerWechatMessage(state, { text, photo }, context)
         if (!res.ok) throw new Error(res.error || '发送失败')
         await persistPhoneState(gameId, res.state, context, {
           head,
           stageForNextTurn: res.triggerMainChat === true,
           userAction:
             res.triggerMainChat === true
-              ? { type: 'wechat', text: res.message.text, mainChatText: res.mainChatText, message: res.message }
+              ? {
+                  type: 'wechat',
+                  text: res.message.text,
+                  photo: res.message.photo,
+                  mainChatText: res.mainChatText,
+                  message: res.message,
+                }
               : null,
           reason: 'player-wechat',
         })
@@ -1599,12 +1796,12 @@ export function registerLinweiPhoneModule(ctx) {
       })
     })
 
-    reg('phone:moment-post', async ({ gameId, text, location, syncToChat = true } = {}) => {
+    reg('phone:moment-post', async ({ gameId, text, photo, location, syncToChat = true } = {}) => {
       if (!gameId) throw new Error('缺少 gameId')
       return withGameLock(gameId, async () => {
         const { state, head } = await loadPhoneState(gameId)
         const context = await readCurrentContext(gameId, head.turn)
-        const res = applyPlayerMomentAction(state, { action: 'post', text, location, syncToChat }, context)
+        const res = applyPlayerMomentAction(state, { action: 'post', text, photo, location, syncToChat }, context)
         if (!res.ok) throw new Error(res.error || '发布失败')
         await persistPhoneState(gameId, res.state, context, {
           head,
@@ -1614,6 +1811,7 @@ export function registerLinweiPhoneModule(ctx) {
               ? {
                   type: 'moment-post',
                   text: res.moment.text,
+                  photo: res.moment.photo,
                   location: res.moment.location,
                   mainChatText: res.mainChatText,
                   moment: res.moment,

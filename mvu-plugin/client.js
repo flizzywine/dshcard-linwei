@@ -81,6 +81,15 @@ window.__ModuleLoader__.load({
   --lp-warn: #c47f17;
   --lp-err: #d64545;
   --lp-home-bar: rgba(31, 27, 46, 0.3);
+  --lp-photo-frame-bg: #fffdf9;
+  --lp-photo-frame-border: rgba(124, 96, 70, 0.2);
+  --lp-photo-frame-shadow: 0 4px 14px rgba(58, 42, 28, 0.11), 0 1px 2px rgba(58, 42, 28, 0.06);
+  --lp-photo-canvas-bg: linear-gradient(150deg, #fdf6ec 0%, #f6ebdd 48%, #efe2d5 100%);
+  --lp-photo-canvas-border: rgba(140, 108, 78, 0.2);
+  --lp-photo-ink: #3c2f26;
+  --lp-photo-meta: #8a7360;
+  --lp-photo-corner: rgba(140, 108, 78, 0.5);
+  --lp-photo-tag-bg: rgba(255, 252, 246, 0.8);
 
   margin-top: 0;
   width: 100%;
@@ -138,6 +147,15 @@ window.__ModuleLoader__.load({
     --lp-warn: #f6c453;
     --lp-err: #ff9c9c;
     --lp-home-bar: rgba(255, 255, 255, 0.5);
+    --lp-photo-frame-bg: #231f2e;
+    --lp-photo-frame-border: rgba(244, 219, 198, 0.16);
+    --lp-photo-frame-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --lp-photo-canvas-bg: linear-gradient(150deg, #2e2539 0%, #231d2e 52%, #1b1725 100%);
+    --lp-photo-canvas-border: rgba(244, 210, 186, 0.16);
+    --lp-photo-ink: #f4ebe3;
+    --lp-photo-meta: rgba(235, 214, 196, 0.68);
+    --lp-photo-corner: rgba(244, 200, 170, 0.44);
+    --lp-photo-tag-bg: rgba(18, 15, 26, 0.58);
   }
 }
 [data-theme="dark"] .lw-panel-root,
@@ -189,6 +207,15 @@ window.__ModuleLoader__.load({
   --lp-warn: #f6c453;
   --lp-err: #ff9c9c;
   --lp-home-bar: rgba(255, 255, 255, 0.5);
+  --lp-photo-frame-bg: #231f2e;
+  --lp-photo-frame-border: rgba(244, 219, 198, 0.16);
+  --lp-photo-frame-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --lp-photo-canvas-bg: linear-gradient(150deg, #2e2539 0%, #231d2e 52%, #1b1725 100%);
+  --lp-photo-canvas-border: rgba(244, 210, 186, 0.16);
+  --lp-photo-ink: #f4ebe3;
+  --lp-photo-meta: rgba(235, 214, 196, 0.68);
+  --lp-photo-corner: rgba(244, 200, 170, 0.44);
+  --lp-photo-tag-bg: rgba(18, 15, 26, 0.58);
 }
 .lw-panel-root * { box-sizing: border-box; }
 
@@ -512,7 +539,8 @@ window.__ModuleLoader__.load({
 .lw-empty { margin: 14px 4px; padding: 16px 12px; text-align: center; font-size: 11.5px; line-height: 1.6; color: var(--lp-screen-subtle); border: 1px dashed var(--lp-card-border); border-radius: 14px; }
 .lw-msg-row { display: flex; align-items: flex-start; gap: 7px; width: 100%; }
 .lw-msg-row.is-self { flex-direction: row-reverse; }
-.lw-msg-col { display: flex; flex-direction: column; max-width: 78%; gap: 2px; }
+.lw-msg-col { display: flex; flex-direction: column; max-width: 78%; gap: 4px; }
+.lw-msg-col.has-photo { max-width: 84%; width: 214px; }
 .lw-msg-row.is-self .lw-msg-col { align-items: flex-end; }
 .lw-msg-row.is-other .lw-msg-col { align-items: flex-start; }
 .lw-bubble { padding: 7px 11px; font-size: 12px; line-height: 1.48; word-break: break-word; white-space: pre-wrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
@@ -520,6 +548,303 @@ window.__ModuleLoader__.load({
 .lw-msg-row.is-other .lw-bubble { border-radius: 15px 15px 15px 4px; background: var(--lp-bubble-her-bg); border: 1px solid var(--lp-bubble-her-border); color: var(--lp-bubble-her-ink); }
 .lw-msg-foot { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); padding: 0 2px; }
 .lw-unread-tag { color: var(--lp-warn); font-weight: 700; }
+
+/* 纯文字拍立得照片卡 */
+.lw-polaroid {
+  width: 100%;
+  padding: 6px 6px 8px;
+  border-radius: 10px;
+  background: var(--lp-photo-frame-bg);
+  border: 1px solid var(--lp-photo-frame-border);
+  box-shadow: var(--lp-photo-frame-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lw-polaroid-frame {
+  position: relative;
+  padding: 9px 10px 11px;
+  border-radius: 6px;
+  background: var(--lp-photo-canvas-bg);
+  border: 1px solid var(--lp-photo-canvas-border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lw-vf-c {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  border-color: var(--lp-photo-corner);
+  border-style: solid;
+  border-width: 0;
+}
+.lw-vf-c.tl { top: 4px; left: 4px; border-top-width: 1.2px; border-left-width: 1.2px; border-top-left-radius: 2px; }
+.lw-vf-c.tr { top: 4px; right: 4px; border-top-width: 1.2px; border-right-width: 1.2px; border-top-right-radius: 2px; }
+.lw-vf-c.bl { bottom: 4px; left: 4px; border-bottom-width: 1.2px; border-left-width: 1.2px; border-bottom-left-radius: 2px; }
+.lw-vf-c.br { bottom: 4px; right: 4px; border-bottom-width: 1.2px; border-right-width: 1.2px; border-bottom-right-radius: 2px; }
+.lw-polaroid-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  color: var(--lp-photo-meta);
+}
+.lw-polaroid-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--lp-photo-tag-bg);
+  border: 1px solid var(--lp-photo-canvas-border);
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.lw-polaroid-film {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.lw-polaroid-desc {
+  font-size: 11.5px;
+  line-height: 1.62;
+  color: var(--lp-photo-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 2px 1px;
+}
+.lw-polaroid-chin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 3px 0;
+  font-size: 9.5px;
+  color: var(--lp-photo-meta);
+  font-variant-numeric: tabular-nums;
+}
+.lw-polaroid-loc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lw-photo-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--lp-topbar-border);
+  background: color-mix(in srgb, var(--rose) 10%, var(--lp-topbar-bg));
+  font-size: 10.5px;
+  color: var(--lp-screen-ink);
+  flex: none;
+}
+.lw-photo-chip-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lw-photo-clear {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lp-screen-subtle);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 3px;
+  flex: none;
+}
+.lw-plus-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--lp-input-border);
+  background: var(--lp-card-bg);
+  color: var(--lp-screen-ink);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: transform 150ms ease, border-color 140ms ease, background 140ms ease;
+}
+.lw-plus-btn.is-open {
+  transform: rotate(45deg);
+  border-color: var(--rose-border);
+  background: var(--rose-soft);
+  color: var(--rose);
+}
+.lw-plus-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.lw-plus-drawer {
+  border-top: 1px solid var(--lp-topbar-border);
+  background: var(--lp-topbar-bg);
+  padding: 9px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+}
+.lw-plus-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 2px;
+}
+.lw-plus-tile {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lp-screen-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.lw-plus-tile:disabled { opacity: 0.45; cursor: not-allowed; }
+.lw-plus-icon {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--lp-card-border);
+  background: var(--lp-card-bg);
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.lw-plus-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--rose);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.lw-drawer-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--lp-screen-muted);
+}
+.lw-drawer-back {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lp-screen-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+.lw-snap-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.lw-album-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 146px;
+  overflow-y: auto;
+  padding-right: 1px;
+}
+.lw-album-grid.is-compact {
+  max-height: 124px;
+}
+.lw-album-item {
+  appearance: none;
+  text-align: left;
+  font: inherit;
+  padding: 5px 5px 6px;
+  border-radius: 8px;
+  background: var(--lp-photo-frame-bg);
+  border: 1.5px solid var(--lp-photo-frame-border);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  min-width: 0;
+}
+.lw-album-item.is-selected {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 1px var(--rose-border);
+}
+.lw-album-thumb {
+  padding: 5px 6px;
+  border-radius: 4px;
+  background: var(--lp-photo-canvas-bg);
+  border: 1px solid var(--lp-photo-canvas-border);
+  color: var(--lp-photo-ink);
+  font-size: 10px;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 44px;
+}
+.lw-album-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--lp-photo-meta);
+}
+.lw-album-src {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--lp-photo-tag-bg);
+  font-weight: 700;
+}
+.lw-album-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+.lw-album-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lw-photo-input { font-size: 11.5px; }
 
 .lw-emoji-bar { display: flex; gap: 4px; padding: 4px 9px 2px; overflow-x: auto; border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); flex: none; }
 .lw-emoji-btn { appearance: none; border: 0; background: var(--lp-card-bg); border-radius: 7px; padding: 2px 6px; font-size: 12.5px; cursor: pointer; flex: none; }
@@ -711,6 +1036,36 @@ window.__ModuleLoader__.load({
         h('rect', { x: 16, y: 3.2, width: 1.4, height: 3.6, rx: 0.6, fill: 'currentColor', opacity: 0.7 }))
     }
 
+    function CameraGlyph() {
+      return h('svg', { width: 11, height: 10, viewBox: '0 0 14 12', fill: 'none', 'aria-hidden': true },
+        h('path', {
+          d: 'M1.5 3.4C1.5 2.74 2.04 2.2 2.7 2.2H4.1L4.9 1.2H9.1L9.9 2.2H11.3C11.96 2.2 12.5 2.74 12.5 3.4V9.6C12.5 10.26 11.96 10.8 11.3 10.8H2.7C2.04 10.8 1.5 10.26 1.5 9.6V3.4Z',
+          stroke: 'currentColor',
+          strokeWidth: 1.15,
+          strokeLinejoin: 'round',
+        }),
+        h('circle', { cx: 7, cy: 6.5, r: 2.1, stroke: 'currentColor', strokeWidth: 1.15 }))
+    }
+
+    function PolaroidPhotoCard({ photo, gameTime, location, variant }) {
+      const desc = String(photo || '').trim()
+      if (!desc) return null
+      const tagLabel = variant === 'moment' ? '📷 随手拍' : '📷 实拍'
+      return h('div', { className: 'lw-polaroid', role: 'figure', 'aria-label': `文字照片：${desc}` },
+        h('div', { className: 'lw-polaroid-frame' },
+          h('span', { className: 'lw-vf-c tl', 'aria-hidden': true }),
+          h('span', { className: 'lw-vf-c tr', 'aria-hidden': true }),
+          h('span', { className: 'lw-vf-c bl', 'aria-hidden': true }),
+          h('span', { className: 'lw-vf-c br', 'aria-hidden': true }),
+          h('div', { className: 'lw-polaroid-top' },
+            h('span', { className: 'lw-polaroid-tag' }, h(CameraGlyph), h('span', null, tagLabel)),
+            h('span', { className: 'lw-polaroid-film' }, '35mm')),
+          h('div', { className: 'lw-polaroid-desc' }, desc)),
+        h('div', { className: 'lw-polaroid-chin' },
+          h('span', { className: 'lw-polaroid-loc' }, location ? `📍 ${location}` : 'INSTANT · FILM'),
+          h('span', null, gameTime || '')))
+    }
+
     function TaskList({ list }) {
       return h('div', { className: 'lw-task-list' },
         list.map((item, i) => h('div', { key: `t${i}`, className: 'lw-task-row ' + (item.done ? 'done' : 'todo') },
@@ -754,12 +1109,18 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null)
 
       const [chatDraft, setChatDraft] = useState('')
+      const [chatPhoto, setChatPhoto] = useState('')
+      const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
+      const [snapDraft, setSnapDraft] = useState('')
+      const [selectedAlbumId, setSelectedAlbumId] = useState('')
       const listRef = useRef(null)
 
       const [posting, setPosting] = useState(false)
       const [postText, setPostText] = useState('')
+      const [postPhoto, setPostPhoto] = useState('')
       const [postLoc, setPostLoc] = useState('')
       const [postSync, setPostSync] = useState(true)
+      const [momentAlbumOpen, setMomentAlbumOpen] = useState(false)
 
       const [commentTarget, setCommentTarget] = useState('')
       const [commentText, setCommentText] = useState('')
@@ -785,15 +1146,22 @@ window.__ModuleLoader__.load({
       const clockShort = String(context?.clock || '12:00').slice(0, 5)
       const messages = Array.isArray(phone?.messages) ? phone.messages : []
       const moments = Array.isArray(phone?.moments) ? phone.moments : []
+      const album = Array.isArray(phone?.album) ? phone.album : []
+      const selectedAlbumItem = album.find(item => item.id === selectedAlbumId) || null
 
-      const handleSendWechat = async () => {
-        const text = chatDraft.trim()
-        if (!text || busy || !isLatest) return
+      const sendWechatPayload = async (textOverride, photoOverride) => {
+        const text = String(textOverride ?? chatDraft).trim()
+        const photo = String(photoOverride ?? chatPhoto).trim()
+        if ((!text && !photo) || busy || !isLatest) return
         setBusy(true)
         setNotice(null)
         try {
-          const res = await call(ui, 'phone:wechat-send', { gameId, text })
+          const res = await call(ui, 'phone:wechat-send', { gameId, text, photo })
           setChatDraft('')
+          setChatPhoto('')
+          setSnapDraft('')
+          setSelectedAlbumId('')
+          setPlusView('')
           if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
             setNotice({ type: 'warn', text: res.notice })
@@ -802,6 +1170,27 @@ window.__ModuleLoader__.load({
           }
         } catch (err) {
           setNotice({ type: 'err', text: String(err?.message || err || '发送失败') })
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const handleSendWechat = () => sendWechatPayload(chatDraft, chatPhoto)
+
+      const handleAlbumSnapOnly = async () => {
+        const caption = snapDraft.trim()
+        if (!caption || busy || !isLatest) return
+        setBusy(true)
+        setNotice(null)
+        try {
+          const res = await call(ui, 'phone:album-snap', { gameId, caption })
+          setSnapDraft('')
+          if (res?.phone) onUpdate(res.phone, res.context)
+          if (res?.photo?.id) setSelectedAlbumId(res.photo.id)
+          setPlusView('album')
+          setNotice({ type: 'warn', text: res?.duplicated ? '相册里已有相同画面，已为你定位。' : '已存入手机相册（0 Token），可随时选发。' })
+        } catch (err) {
+          setNotice({ type: 'err', text: String(err?.message || err || '拍摄保存失败') })
         } finally {
           setBusy(false)
         }
@@ -822,13 +1211,22 @@ window.__ModuleLoader__.load({
 
       const handlePostMoment = async () => {
         const text = postText.trim()
-        if (!text || busy || !isLatest) return
+        const photo = postPhoto.trim()
+        if ((!text && !photo) || busy || !isLatest) return
         setBusy(true)
         setNotice(null)
         try {
-          const res = await call(ui, 'phone:moment-post', { gameId, text, location: postLoc.trim(), syncToChat: postSync })
+          const res = await call(ui, 'phone:moment-post', {
+            gameId,
+            text,
+            photo,
+            location: postLoc.trim(),
+            syncToChat: postSync,
+          })
           setPostText('')
+          setPostPhoto('')
           setPostLoc('')
+          setMomentAlbumOpen(false)
           setPosting(false)
           if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
@@ -911,13 +1309,16 @@ window.__ModuleLoader__.load({
                               : '发一条微信，会在主对话里自然触发林微回复。')
                         : messages.map(msg => {
                             const self = msg.sender === 'chenyan'
+                            const hasPhoto = Boolean(msg.photo && String(msg.photo).trim())
+                            const hasText = Boolean((msg.text && String(msg.text).trim()) || msg.emoji)
                             const unreadTag = self
                               ? (msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读')
                               : ''
                             return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
                               h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
-                              h('div', { className: 'lw-msg-col' },
-                                h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : ''),
+                              h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
+                                hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, gameTime: msg.gameTime, variant: 'wechat' }) : null,
+                                hasText ? h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : '') : null,
                                 h('div', { className: 'lw-msg-foot' },
                                   h('span', null, msg.gameTime),
                                   unreadTag ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag) : null)))
@@ -930,10 +1331,20 @@ window.__ModuleLoader__.load({
                               key: em, type: 'button', className: 'lw-emoji-btn', disabled: busy,
                               onClick: () => setChatDraft(prev => prev + em),
                             }, em))),
+                          chatPhoto.trim()
+                            ? h('div', { className: 'lw-photo-chip' },
+                                h('span', { className: 'lw-photo-chip-txt' }, `📷 已选照片：${chatPhoto.trim()}`),
+                                h('button', {
+                                  type: 'button', className: 'lw-photo-clear', title: '移除已选照片',
+                                  onClick: () => setChatPhoto(''),
+                                }, '×'))
+                            : null,
                           h('div', { className: 'lw-composer' },
                             h('input', {
                               type: 'text', className: 'lw-pill-input',
-                              placeholder: context.unavailableReason ? `林微${context.unavailableReason}（发后留作未读）…` : '发微信给林微…',
+                              placeholder: context.unavailableReason
+                                ? `林微${context.unavailableReason}（发后留作未读）…`
+                                : (chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…'),
                               value: chatDraft, disabled: busy,
                               onChange: e => setChatDraft(e.target.value),
                               onKeyDown: e => {
@@ -944,9 +1355,104 @@ window.__ModuleLoader__.load({
                               },
                             }),
                             h('button', {
+                              type: 'button',
+                              className: 'lw-plus-btn' + (plusView ? ' is-open' : ''),
+                              title: plusView ? '收起功能面板' : '随手拍 / 手机相册',
+                              disabled: busy,
+                              onClick: () => setPlusView(prev => (prev ? '' : 'menu')),
+                            }, '+'),
+                            h('button', {
                               type: 'button', className: 'lw-send-circle', title: '发送微信',
-                              disabled: busy || !chatDraft.trim(), onClick: handleSendWechat,
-                            }, '↑')))
+                              disabled: busy || (!chatDraft.trim() && !chatPhoto.trim()), onClick: handleSendWechat,
+                            }, '↑')),
+                          plusView
+                            ? h('div', { className: 'lw-plus-drawer' },
+                                plusView === 'menu'
+                                  ? h('div', { className: 'lw-plus-grid' },
+                                      h('button', {
+                                        type: 'button', className: 'lw-plus-tile', disabled: busy,
+                                        onClick: () => setPlusView('snap'),
+                                      },
+                                        h('span', { className: 'lw-plus-icon' }, '📷'),
+                                        h('span', null, '随手拍')),
+                                      h('button', {
+                                        type: 'button', className: 'lw-plus-tile', disabled: busy,
+                                        onClick: () => setPlusView('album'),
+                                      },
+                                        h('span', { className: 'lw-plus-icon' },
+                                          '🖼️',
+                                          album.length > 0 ? h('span', { className: 'lw-plus-count' }, String(album.length)) : null),
+                                        h('span', null, '相册')))
+                                  : plusView === 'snap'
+                                    ? h(React.Fragment, null,
+                                        h('div', { className: 'lw-drawer-hd' },
+                                          h('button', {
+                                            type: 'button', className: 'lw-drawer-back',
+                                            onClick: () => setPlusView('menu'),
+                                          }, '‹ 📷 随手拍'),
+                                          h('span', null, `${context.gameTime || ''} · ${context.heroLocation || '客厅'}`)),
+                                        h('input', {
+                                          type: 'text', className: 'lw-pill-input lw-photo-input', maxLength: 200,
+                                          placeholder: '描述拍下的画面（如：餐桌上刚端上来的番茄牛腩面）…',
+                                          value: snapDraft, disabled: busy,
+                                          onChange: e => setSnapDraft(e.target.value),
+                                          onKeyDown: e => {
+                                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                                              e.preventDefault()
+                                              sendWechatPayload(chatDraft, snapDraft)
+                                            }
+                                          },
+                                        }),
+                                        h('div', { className: 'lw-snap-actions' },
+                                          h('button', {
+                                            type: 'button', className: 'lw-appbar-btn',
+                                            disabled: busy || !snapDraft.trim(), onClick: handleAlbumSnapOnly,
+                                          }, '仅存相册'),
+                                          h('button', {
+                                            type: 'button', className: 'lw-appbar-btn is-accent',
+                                            disabled: busy || !snapDraft.trim(),
+                                            onClick: () => sendWechatPayload(chatDraft, snapDraft),
+                                          }, '拍完直接发送')))
+                                    : h(React.Fragment, null,
+                                        h('div', { className: 'lw-drawer-hd' },
+                                          h('button', {
+                                            type: 'button', className: 'lw-drawer-back',
+                                            onClick: () => setPlusView('menu'),
+                                          }, `‹ 🖼️ 手机相册 (${album.length})`),
+                                          h('button', {
+                                            type: 'button', className: 'lw-appbar-btn',
+                                            onClick: () => setPlusView('snap'),
+                                          }, '+ 拍一张')),
+                                        album.length === 0
+                                          ? h('div', { className: 'lw-empty', style: { margin: '2px 0', padding: '10px 8px' } }, '相册还是空的，点右上角「+ 拍一张」留住眼前画面吧。')
+                                          : h('div', { className: 'lw-album-grid' },
+                                              album.map(item => h('button', {
+                                                key: item.id,
+                                                type: 'button',
+                                                title: item.location ? `${item.location} · ${item.time}` : item.time,
+                                                className: 'lw-album-item' + (selectedAlbumId === item.id ? ' is-selected' : ''),
+                                                onClick: () => setSelectedAlbumId(prev => (prev === item.id ? '' : item.id)),
+                                              },
+                                                h('div', { className: 'lw-album-thumb' }, item.caption),
+                                                h('div', { className: 'lw-album-meta' },
+                                                  h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
+                                                  h('span', null, item.time))))),
+                                        selectedAlbumItem
+                                          ? h('div', { className: 'lw-album-bar' },
+                                              h('button', {
+                                                type: 'button', className: 'lw-appbar-btn', disabled: busy,
+                                                onClick: () => {
+                                                  setChatPhoto(selectedAlbumItem.caption)
+                                                  setSelectedAlbumId('')
+                                                  setPlusView('')
+                                                },
+                                              }, '挂为草稿配文'),
+                                              h('button', {
+                                                type: 'button', className: 'lw-appbar-btn is-accent', disabled: busy,
+                                                onClick: () => sendWechatPayload(chatDraft, selectedAlbumItem.caption),
+                                              }, '直接发送给林微'))
+                                          : null))
+                            : null)
                       : h('div', { className: 'lw-readonly-note' }, '历史轮次快照 · 请在最新轮次发送消息'))
                 : h('div', { className: 'lw-phone-body' },
                     h('div', { className: 'lw-appbar' },
@@ -974,9 +1480,44 @@ window.__ModuleLoader__.load({
                       isLatest && posting
                         ? h('div', { className: 'lw-post-box' },
                             h('textarea', {
-                              className: 'lw-textarea', placeholder: '记录此刻想发的朋友圈…',
+                              className: 'lw-textarea', placeholder: '记录此刻想发的朋友圈（若填了配图画面可留空）…',
                               value: postText, disabled: busy, onChange: e => setPostText(e.target.value),
                             }),
+                            h('input', {
+                              type: 'text', className: 'lw-pill-input lw-photo-input', maxLength: 200,
+                              placeholder: '📷 配图画面描述（可选，≤200 字，或点下方从相册选）',
+                              value: postPhoto, disabled: busy, onChange: e => setPostPhoto(e.target.value),
+                            }),
+                            h('div', { className: 'lw-album-pick-row' },
+                              h('button', {
+                                type: 'button', className: 'lw-appbar-btn', disabled: busy,
+                                onClick: () => setMomentAlbumOpen(v => !v),
+                              }, momentAlbumOpen ? '收起相册' : `🖼️ 从相册选图 (${album.length})`),
+                              postPhoto.trim()
+                                ? h('button', {
+                                    type: 'button', className: 'lw-photo-clear',
+                                    onClick: () => setPostPhoto(''),
+                                  }, '清除配图')
+                                : null),
+                            momentAlbumOpen
+                              ? (album.length === 0
+                                  ? h('div', { className: 'lw-empty', style: { margin: 0, padding: '8px' } }, '相册暂无照片，可先在微信「+」里随手拍，或直接上方手写画面。')
+                                  : h('div', { className: 'lw-album-grid is-compact' },
+                                      album.map(item => h('button', {
+                                        key: item.id,
+                                        type: 'button',
+                                        className: 'lw-album-item' + (postPhoto.trim() === item.caption ? ' is-selected' : ''),
+                                        onClick: () => {
+                                          setPostPhoto(item.caption)
+                                          if (!postLoc.trim() && item.location) setPostLoc(item.location)
+                                          setMomentAlbumOpen(false)
+                                        },
+                                      },
+                                        h('div', { className: 'lw-album-thumb' }, item.caption),
+                                        h('div', { className: 'lw-album-meta' },
+                                          h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
+                                          h('span', null, item.time))))))
+                              : null,
                             h('input', {
                               type: 'text', className: 'lw-pill-input', placeholder: '可选定位（如 客厅沙发 / 街角咖啡馆）',
                               value: postLoc, disabled: busy, onChange: e => setPostLoc(e.target.value),
@@ -987,7 +1528,7 @@ window.__ModuleLoader__.load({
                                 '同步进主对话'),
                               h('button', {
                                 type: 'button', className: 'lw-appbar-btn is-accent',
-                                disabled: busy || !postText.trim(), onClick: handlePostMoment,
+                                disabled: busy || (!postText.trim() && !postPhoto.trim()), onClick: handlePostMoment,
                               }, '发布')))
                         : null,
 
@@ -1003,7 +1544,8 @@ window.__ModuleLoader__.load({
                                 h('div', { className: 'lw-moment-head' },
                                   h('span', { className: 'lw-moment-author' + (isChenyan ? ' is-chenyan' : '') }, mom.authorName || (isChenyan ? '陈言' : '林微')),
                                   h('span', { className: 'lw-moment-time' }, mom.gameTime)),
-                                h('div', { className: 'lw-moment-text' }, mom.text),
+                                mom.text ? h('div', { className: 'lw-moment-text' }, mom.text) : null,
+                                mom.photo ? h(PolaroidPhotoCard, { photo: mom.photo, gameTime: mom.gameTime, location: mom.location, variant: 'moment' }) : null,
                                 mom.location ? h('div', { className: 'lw-moment-loc' }, `📍 ${mom.location}`) : null,
                                 isLatest
                                   ? h('div', { className: 'lw-moment-ops' },
@@ -1346,6 +1888,7 @@ window.__ModuleLoader__.load({
         UNIFIED_CSS,
         UnifiedStatusBar,
         SlenderPhone,
+        PolaroidPhotoCard,
       },
     }
   },

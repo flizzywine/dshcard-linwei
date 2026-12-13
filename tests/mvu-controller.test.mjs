@@ -18,11 +18,14 @@ import {
 import {
   createInitialPhoneState,
   extractLinweiPhoneContext,
+  sanitizePhoneState,
   applyLinweiWechatTool,
   applyLinweiMomentTool,
   applyPlayerWechatMessage,
   applyPlayerMomentAction,
+  applyPlayerAlbumSnap,
   buildPhoneTurnReminder,
+  parsePlayerPhoneInput,
 } from '../mvu-plugin/phone.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -3081,4 +3084,407 @@ test('随身手机重生成与切版本严格对齐 (turn, textVersion)：Turn 6
     ['我先回房间拿个画本', '你还好吗？', '我在客厅呢'],
     '切到版本 B 时必须丢弃 hashA 的缓存与 mirror，精准读回版本 B',
   )
+})
+
+test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文、玩家发照片、朋友圈配图、提示词、saveTurnData 持久化与重生成对齐', async () => {
+  // 1. 初始朋友圈自带生活感纯文字照片描述
+  const init = createInitialPhoneState()
+  assert.ok(init.moments.length >= 2)
+  assert.ok(init.moments[0].photo && init.moments[0].photo.length > 10, '初始朋友圈应自带纯文字照片描述')
+  assert.ok(init.moments[1].photo && init.moments[1].photo.length > 10)
+
+  const awakeCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '开放厨房', 林微位置: '客厅画架' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  })
+
+  // 2. 林微 phone_wechat：允许纯照片（无 text）、图文同发，超 200 字截断，text/photo 同空报错
+  const emptyErr = applyLinweiWechatTool(init, { text: '', photo: '' }, awakeCtx)
+  assert.equal(emptyErr.ok, false)
+
+  const photoOnly = applyLinweiWechatTool(
+    init,
+    { photo: '客厅落地窗边刚勾完线的插画稿，旁边放着半杯红糖姜茶' },
+    awakeCtx,
+  )
+  assert.equal(photoOnly.ok, true)
+  assert.equal(photoOnly.message.text, '')
+  assert.equal(photoOnly.message.photo, '客厅落地窗边刚勾完线的插画稿，旁边放着半杯红糖姜茶')
+
+  const overlongPhoto = '光'.repeat(240)
+  const textAndPhoto = applyLinweiWechatTool(
+    photoOnly.state,
+    { text: '刚画完给你看～', photo: overlongPhoto, emoji: '🎨' },
+    awakeCtx,
+  )
+  assert.equal(textAndPhoto.ok, true)
+  assert.equal(textAndPhoto.message.text, '刚画完给你看～')
+  assert.equal(textAndPhoto.message.photo.length, 200, 'photo 描述应自动截断至 ≤200 字')
+  assert.equal(textAndPhoto.message.emoji, '🎨')
+
+  // sanitizePhoneState 保留纯照片消息与纯照片朋友圈
+  const sanitized = sanitizePhoneState(textAndPhoto.state)
+  assert.equal(sanitized.messages.length, 2)
+  assert.equal(sanitized.messages[0].text, '')
+  assert.equal(sanitized.messages[0].photo, '客厅落地窗边刚勾完线的插画稿，旁边放着半杯红糖姜茶')
+
+  // 3. 玩家发照片（图文同发 & 纯照片）与 parsePlayerPhoneInput 往返解析
+  const pCombo = applyPlayerWechatMessage(
+    init,
+    { text: '快趁热吃', photo: '餐桌上刚端上来的番茄牛腩面' },
+    awakeCtx,
+  )
+  assert.equal(pCombo.ok, true)
+  assert.equal(pCombo.message.photo, '餐桌上刚端上来的番茄牛腩面')
+  assert.equal(pCombo.message.text, '快趁热吃')
+  assert.equal(pCombo.mainChatText, '[手机微信] 我给林微发了条微信：[照片：餐桌上刚端上来的番茄牛腩面] 快趁热吃')
+  assert.deepEqual(parsePlayerPhoneInput(pCombo.mainChatText), {
+    type: 'wechat',
+    text: '快趁热吃',
+    photo: '餐桌上刚端上来的番茄牛腩面',
+    mainChatText: pCombo.mainChatText,
+  })
+
+  const pOnly = applyPlayerWechatMessage(init, { photo: '阳台边刚浇过水的绿萝' }, awakeCtx)
+  assert.equal(pOnly.ok, true)
+  assert.equal(pOnly.message.text, '')
+  assert.equal(pOnly.message.photo, '阳台边刚浇过水的绿萝')
+  assert.equal(pOnly.mainChatText, '[手机微信] 我给林微发了条微信：[照片：阳台边刚浇过水的绿萝]')
+  assert.deepEqual(parsePlayerPhoneInput(pOnly.mainChatText), {
+    type: 'wechat',
+    text: '',
+    photo: '阳台边刚浇过水的绿萝',
+    mainChatText: pOnly.mainChatText,
+  })
+
+  // 4. 朋友圈配图（林微 post + 玩家 post）
+  const linweiMom = applyLinweiMomentTool(
+    init,
+    {
+      action: 'post',
+      text: '傍晚的橘色晚霞落进客厅里了。',
+      photo: '客厅窗帘被晚风吹起一角，橘色霞光铺满木地板和画架角落',
+      location: '客厅画架',
+    },
+    awakeCtx,
+  )
+  assert.equal(linweiMom.ok, true)
+  assert.equal(linweiMom.moment.photo, '客厅窗帘被晚风吹起一角，橘色霞光铺满木地板和画架角落')
+
+  const playerMom = applyPlayerMomentAction(
+    linweiMom.state,
+    {
+      action: 'post',
+      text: '今晚自己下厨',
+      photo: '开放厨房灶台上咕嘟冒泡的番茄牛腩锅',
+      location: '开放厨房',
+      syncToChat: true,
+    },
+    awakeCtx,
+  )
+  assert.equal(playerMom.ok, true)
+  assert.equal(playerMom.moment.photo, '开放厨房灶台上咕嘟冒泡的番茄牛腩锅')
+  assert.equal(
+    playerMom.mainChatText,
+    '[手机朋友圈] 我发了条新朋友圈：[照片：开放厨房灶台上咕嘟冒泡的番茄牛腩锅] 「今晚自己下厨」（定位：开放厨房）',
+  )
+  assert.deepEqual(parsePlayerPhoneInput(playerMom.mainChatText), {
+    type: 'moment-post',
+    text: '今晚自己下厨',
+    photo: '开放厨房灶台上咕嘟冒泡的番茄牛腩锅',
+    location: '开放厨房',
+    mainChatText: playerMom.mainChatText,
+  })
+
+  // 5. buildPhoneTurnReminder 包含 photo 引导、引用块照片标注与未读照片提醒
+  const wechatReminder = buildPhoneTurnReminder(pCombo.state, awakeCtx, pCombo.mainChatText, 2)
+  assert.ok(wechatReminder.includes('photo'), '微信互动提示应引导可选 photo 参数')
+  assert.ok(
+    wechatReminder.includes('> **林微**（微信 · 照片）：[照片画面描述]'),
+    '微信互动提示应包含照片 Markdown 引用块格式',
+  )
+  assert.ok(wechatReminder.includes('[照片：餐桌上刚端上来的番茄牛腩面]'), '未读提醒应清晰带上玩家发来的照片描述')
+
+  const momentReminder = buildPhoneTurnReminder(playerMom.state, awakeCtx, playerMom.mainChatText, 2)
+  assert.ok(momentReminder.includes('photo'), '朋友圈互动提示应引导可选 photo 参数')
+  assert.ok(momentReminder.includes('[照片：开放厨房灶台上咕嘟冒泡的番茄牛腩锅]'))
+
+  // 6. 宿主 RPC + 工具 schema + saveTurnData 持久化与重生成对齐
+  const gameId = 'game_photo_regen_01'
+  const baseStat = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:30', 主角位置: '开放厨房', 林微位置: '客厅画架' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  }
+  const turnDataStore = new Map()
+  const turnKeys = new Map([[1, 'v1']])
+  const turnVars = new Map([[1, baseStat]])
+  let gameDataStore = null
+  let currentTurn = 1
+  let generating = false
+  let settled = true
+
+  function mountPhotoHost() {
+    const tools = new Map()
+    const handles = new Map()
+    const sections = []
+    const settledHandlers = []
+    const timelineHandlers = []
+    const tavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(def) { tools.set(def.name, def) },
+      turnSection(def) { sections.push(def) },
+      handle(name, fn) { handles.set(name, fn) },
+      on(ev, fn) { if (ev === 'turn-settled') settledHandlers.push(fn) },
+      onTimelineChanged(fn) { timelineHandlers.push(fn) },
+      onGameRemoved() {},
+      onTurnSettled(fn) { settledHandlers.push(fn) },
+      async publishState() {},
+      async getTurnState() {
+        return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) ?? null, generating, settling: false, settled }
+      },
+      async getTurn({ turn }) { return { turn, variables: turnVars.get(turn) || baseStat } },
+      async readGameData() { return gameDataStore ? structuredClone(gameDataStore) : null },
+      async saveGameData({ data }) { gameDataStore = structuredClone(data) },
+      async saveTurnData({ turn, textVersion, data }) {
+        const key = textVersion || turnKeys.get(turn)
+        turnDataStore.set(`${turn}:${key}`, { turn, textVersion: key, data: structuredClone(data) })
+        return { turn, textVersion: key }
+      },
+      async readTurnData({ turn }) {
+        const key = turnKeys.get(turn)
+        const rec = turnDataStore.get(`${turn}:${key}`)
+        return rec ? structuredClone(rec) : null
+      },
+    }
+    linweiPlugin.apply({ tavern })
+    return { tools, handles, sections, settledHandlers, timelineHandlers }
+  }
+
+  const inst = mountPhotoHost()
+  // 工具 schema 校验：phone_wechat 不再强制 text，包含 photo；phone_moment 包含 photo
+  const wxSchema = inst.tools.get('phone_wechat').parameters
+  assert.ok(wxSchema.properties.photo, 'phone_wechat schema 应包含 photo 属性')
+  assert.equal(Array.isArray(wxSchema.required) && wxSchema.required.includes('text'), false, 'phone_wechat 应允许只发照片不填 text')
+  assert.ok(inst.tools.get('phone_moment').parameters.properties.photo, 'phone_moment schema 应包含 photo 属性')
+
+  // Turn 1 结算为基线
+  for (const fn of inst.settledHandlers) await fn({ gameId, turn: 1, textVersion: 'v1', variables: baseStat })
+
+  // Turn 2 版本 A：玩家 RPC 发图文照片 → 林微回纯照片 → 结算 (2, hashA)
+  const rpcSent = await inst.handles.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '快趁热吃',
+    photo: '餐桌上刚端上来的番茄牛腩面',
+  })
+  assert.equal(rpcSent.ok, true)
+  assert.equal(rpcSent.mainChatText, '[手机微信] 我给林微发了条微信：[照片：餐桌上刚端上来的番茄牛腩面] 快趁热吃')
+
+  currentTurn = 2
+  turnKeys.set(2, 'v2_placeholder_A')
+  turnVars.set(2, baseStat)
+  generating = true
+  settled = false
+
+  await inst.sections[0].text({ gameId, turn: 2, input: rpcSent.mainChatText })
+  const toolResA = JSON.parse(
+    await inst.tools.get('phone_wechat').execute(
+      { photo: '画架旁刚放下炭笔的手和半幅线稿' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(toolResA.ok, true)
+
+  generating = false
+  settled = true
+  turnKeys.set(2, 'hashA')
+  for (const fn of inst.settledHandlers) await fn({ gameId, turn: 2, textVersion: 'hashA', variables: baseStat })
+
+  // 重生成 Turn 2 版本 B：林微改为发图文照片 → 结算 (2, hashB)
+  turnKeys.set(2, 'v2_placeholder_B')
+  generating = true
+  settled = false
+  await inst.sections[0].text({ gameId, turn: 2, input: rpcSent.mainChatText })
+  const toolResB = JSON.parse(
+    await inst.tools.get('phone_wechat').execute(
+      { text: '来啦来啦！', photo: '已经收好画笔准备起身的客厅一角' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(toolResB.ok, true)
+
+  generating = false
+  settled = true
+  turnKeys.set(2, 'hashB')
+  for (const fn of inst.settledHandlers) await fn({ gameId, turn: 2, textVersion: 'hashB', variables: baseStat })
+
+  // 冷重启读版本 B，再切回版本 A 校验 photo 字段精准对齐
+  const inst2 = mountPhotoHost()
+  const stateB = await inst2.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateB.phone.messages.map(m => ({ sender: m.sender, text: m.text, photo: m.photo })),
+    [
+      { sender: 'chenyan', text: '快趁热吃', photo: '餐桌上刚端上来的番茄牛腩面' },
+      { sender: 'linwei', text: '来啦来啦！', photo: '已经收好画笔准备起身的客厅一角' },
+    ],
+  )
+
+  turnKeys.set(2, 'hashA')
+  const stateA = await inst2.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    stateA.phone.messages.map(m => ({ sender: m.sender, text: m.text, photo: m.photo })),
+    [
+      { sender: 'chenyan', text: '快趁热吃', photo: '餐桌上刚端上来的番茄牛腩面' },
+      { sender: 'linwei', text: '', photo: '画架旁刚放下炭笔的手和半幅线稿' },
+    ],
+    '切回版本 A 必须精准还原纯照片消息与玩家图文照片',
+  )
+
+  // 7. 手机相册（照片库）随手拍 phone:album-snap、去重沉淀、选图发微信/朋友圈与重生成 (turn, textVersion) 对齐
+  assert.ok(init.album.length >= 2, '开局相册应预置贴合初见氛围的初始照片')
+  const snapPure = applyPlayerAlbumSnap(init, { caption: '阳台上刚落下的夕阳余晖' }, awakeCtx)
+  assert.equal(snapPure.ok, true)
+  assert.equal(snapPure.duplicated, false)
+  assert.equal(snapPure.triggerMainChat, false)
+  assert.equal(snapPure.photo.time, '第2天 18:20')
+  assert.equal(snapPure.photo.location, '开放厨房')
+  assert.equal(snapPure.photo.source, 'player')
+  assert.equal(snapPure.state.album[0].caption, '阳台上刚落下的夕阳余晖')
+  // 同 caption 重复入库去重不堆积
+  const snapDup = applyPlayerAlbumSnap(snapPure.state, { caption: '阳台上刚落下的夕阳余晖' }, awakeCtx)
+  assert.equal(snapDup.ok, true)
+  assert.equal(snapDup.duplicated, true)
+  assert.equal(snapDup.state.album.length, snapPure.state.album.length)
+
+  // 宿主 RPC phone:album-snap（0 Token 持久化）+ 从相册选图发微信/朋友圈 + 重生成与切版本严格对齐 album
+  const albumGameId = 'game_album_timeline_01'
+  currentTurn = 1
+  turnKeys.set(1, 'a_v1')
+  turnVars.set(1, baseStat)
+  generating = false
+  settled = true
+  gameDataStore = null
+  turnDataStore.clear()
+
+  const instAlbum = mountPhotoHost()
+  for (const fn of instAlbum.settledHandlers) await fn({ gameId: albumGameId, turn: 1, textVersion: 'a_v1', variables: baseStat })
+
+  // Turn 1 上 0 Token 随手拍存入相册
+  const snapped = await instAlbum.handles.get('linwei-mvu-controller/phone:album-snap')({
+    gameId: albumGameId,
+    caption: '厨房案板上切好的番茄与炖锅热气',
+  })
+  assert.equal(snapped.ok, true)
+  assert.equal(snapped.photo.time, '第2天 18:30')
+  assert.equal(snapped.photo.location, '开放厨房')
+  assert.equal(snapped.photo.source, 'player')
+  assert.ok(snapped.phone.album.some(p => p.caption === '厨房案板上切好的番茄与炖锅热气'))
+
+  // 从相册选图发朋友圈（同步主对话，且不重复堆积相册）
+  const albumLenBeforeMoment = snapped.phone.album.length
+  const momFromAlbum = await instAlbum.handles.get('linwei-mvu-controller/phone:moment-post')({
+    gameId: albumGameId,
+    text: '今晚炖番茄牛腩',
+    photo: snapped.photo.caption,
+    location: snapped.photo.location,
+    syncToChat: true,
+  })
+  assert.equal(momFromAlbum.ok, true)
+  assert.equal(momFromAlbum.phone.album.length, albumLenBeforeMoment, '从相册选图发朋友圈时按 caption 去重不应重复堆积')
+  assert.ok(momFromAlbum.mainChatText.includes('[照片：厨房案板上切好的番茄与炖锅热气]'))
+
+  // Turn 2 版本 A：林微在朋友圈/微信中回复并附带一张新照片 → 自动沉淀进版本 A 的 album
+  currentTurn = 2
+  turnKeys.set(2, 'a_v2_ph_A')
+  turnVars.set(2, baseStat)
+  generating = true
+  settled = false
+  await instAlbum.sections[0].text({ gameId: albumGameId, turn: 2, input: momFromAlbum.mainChatText })
+  await instAlbum.tools.get('phone_wechat').execute(
+    { text: '好香呀', photo: '画架边刚收起的调色盘与沾着颜料的指尖' },
+    { agent: { session: { id: albumGameId } } },
+  )
+  generating = false
+  settled = true
+  turnKeys.set(2, 'a_hashA')
+  for (const fn of instAlbum.settledHandlers) await fn({ gameId: albumGameId, turn: 2, textVersion: 'a_hashA', variables: baseStat })
+
+  // 重生成 Turn 2 版本 B：林微发另一张照片 → 结算 (2, a_hashB)
+  turnKeys.set(2, 'a_v2_ph_B')
+  generating = true
+  settled = false
+  await instAlbum.sections[0].text({ gameId: albumGameId, turn: 2, input: momFromAlbum.mainChatText })
+  await instAlbum.tools.get('phone_wechat').execute(
+    { photo: '客厅落地窗外刚亮起的街灯' },
+    { agent: { session: { id: albumGameId } } },
+  )
+  generating = false
+  settled = true
+  turnKeys.set(2, 'a_hashB')
+  for (const fn of instAlbum.settledHandlers) await fn({ gameId: albumGameId, turn: 2, textVersion: 'a_hashB', variables: baseStat })
+
+  const instAlbumReload = mountPhotoHost()
+  const albumB = (await instAlbumReload.handles.get('linwei-mvu-controller/phone:state')({ gameId: albumGameId })).phone.album.map(p => p.caption)
+  assert.ok(albumB.includes('厨房案板上切好的番茄与炖锅热气'))
+  assert.ok(albumB.includes('客厅落地窗外刚亮起的街灯'))
+  assert.equal(albumB.includes('画架边刚收起的调色盘与沾着颜料的指尖'), false, '版本 B 的相册不得残留版本 A 的林微照片')
+
+  // 切回版本 A：相册精准还原版本 A 的林微照片，不见版本 B 的照片
+  turnKeys.set(2, 'a_hashA')
+  const albumA = (await instAlbumReload.handles.get('linwei-mvu-controller/phone:state')({ gameId: albumGameId })).phone.album.map(p => p.caption)
+  assert.ok(albumA.includes('厨房案板上切好的番茄与炖锅热气'))
+  assert.ok(albumA.includes('画架边刚收起的调色盘与沾着颜料的指尖'))
+  assert.equal(albumA.includes('客厅落地窗外刚亮起的街灯'), false, '切回版本 A 后相册必须精准对齐版本 A')
+
+  // 8. client.js 语法、ModuleLoader 与拍立得照片卡 / 仿微信「+」抽屉 / 相册类名校验
+  const clientCode = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  let loadedModule = null
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(spec) {
+          loadedModule = spec.factory(name => {
+            if (name === 'react') {
+              return {
+                Fragment: Symbol('Fragment'),
+                createElement: (type, props, ...children) => ({ type, props, children }),
+                useState: v => [v, () => {}],
+                useEffect: () => {},
+                useRef: v => ({ current: v }),
+              }
+            }
+            throw new Error(`unexpected require: ${name}`)
+          })
+        },
+      },
+    },
+    document: undefined,
+  }
+  vm.runInNewContext(clientCode, sandbox, { filename: 'mvu-plugin/client.js' })
+  assert.ok(loadedModule?.__test?.PolaroidPhotoCard, 'client.js 应导出 PolaroidPhotoCard 照片卡组件')
+  const css = loadedModule.__test.UNIFIED_CSS
+  for (const cls of [
+    '.lw-polaroid',
+    '.lw-polaroid-frame',
+    '.lw-polaroid-desc',
+    '.lw-plus-btn',
+    '.lw-plus-drawer',
+    '.lw-plus-tile',
+    '.lw-album-grid',
+    '.lw-album-item',
+    '.lw-photo-input',
+  ]) {
+    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含拍立得/微信「+」抽屉/相册样式类 ${cls}`)
+  }
+  const renderedCard = loadedModule.__test.PolaroidPhotoCard({
+    photo: '客厅落地窗边刚勾完线的插画稿',
+    gameTime: '第2天 18:30',
+    location: '客厅画架',
+    variant: 'moment',
+  })
+  assert.equal(renderedCard.props.className, 'lw-polaroid')
 })
