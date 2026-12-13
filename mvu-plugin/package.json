@@ -1,0 +1,10 @@
+{
+  "name": "linwei-mvu-controller",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "《同居女友（林微）》纯文字 MVU 轻量程序控制插件：时空跨日推进、生理周期与每日作息、好感动态封顶与四阶段晋升",
+  "exports": {
+    ".": "./index.mjs"
+  }
+}
