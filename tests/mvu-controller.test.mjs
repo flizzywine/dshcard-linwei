@@ -2126,6 +2126,7 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   const panels = []
   const statusSections = []
   const composerActions = []
+  const turnViews = []
   const openedPanels = []
   mod.apply({
     tavernUi: {
@@ -2137,6 +2138,12 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
       },
       registerComposerAction(spec) {
         composerActions.push(spec)
+      },
+      registerTurnView(spec) {
+        turnViews.push(spec)
+      },
+      watchState() {
+        return () => {}
       },
       openPanel(panelId, gameId) {
         openedPanels.push({ panelId, gameId })
@@ -2163,4 +2170,14 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.equal(composerActions[0].when({ gameId: '' }), false)
   composerActions[0].run({ gameId: 'g1' })
   assert.deepEqual(openedPanels, [{ panelId: 'linwei-phone', gameId: 'g1' }])
+
+  assert.equal(turnViews.length, 1, '应注册正文底部未读微信轻提示条 registerTurnView')
+  assert.equal(turnViews[0].id, 'linwei-phone-badge')
+  assert.equal(turnViews[0].placement, 'after')
+
+  // 校验拟真手机外壳样式元素（灵动岛、状态栏、底部 Tab 栏、iOS Home 指示条）
+  assert.ok(mod.__test.PHONE_CSS.includes('.lw-iphone'))
+  assert.ok(mod.__test.PHONE_CSS.includes('.lw-island'))
+  assert.ok(mod.__test.PHONE_CSS.includes('.lw-tabbar'))
+  assert.ok(mod.__test.PHONE_CSS.includes('.lw-home-bar'))
 })
