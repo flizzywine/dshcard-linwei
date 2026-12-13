@@ -86,14 +86,13 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
 
 /**
  * 前台 LLM 隐藏路径声明（foregroundHidden）：
- * 仅声明需要隐藏的基础变量（所有 derived 派生节点已由引擎默认对前后台双向隐身，无需重复列入）。
- * 命中路径及其子树将从前台 <variable_directory>、tavern_read_variables 与前台变量更新注入中彻底隐藏，
- * 仅影响前台 LLM 可见性，不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
+ * 仅声明非 codeOnly 的内部/剧透 LLM 变量（所有 codeOnly 基础变量与 derived 派生节点已由引擎默认对前台隐身，无需重复列入）。
+ * 配合 hideAllUpdatesFromForeground: true 彻底关闭前台变量变更 diff 回灌，全交由动态世界书按需注入，
+ * 前台 <variable_directory> + tavern_read_variables 仅保留 9 个纯生活资料字段供按需查阅；
+ * 不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
-  '/系统门控',
   '/时空/本轮经过分钟',
-  '/关系/阶段索引',
   '/关系/当前阶段任务',
 ])
 
@@ -730,7 +729,7 @@ export function createLinweiMvuController() {
     classification: LINWEI_MVU_CLASSIFICATION,
     derived: LINWEI_MVU_DERIVED,
     foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],
-    hideCodeUpdatesFromForeground: true,
+    hideAllUpdatesFromForeground: true,
     modulate(ctx) {
       return modulateAffectionProposal(ctx)
     },

@@ -38,7 +38,11 @@ const {
   compileMvuDerivedGraph,
   mergeDerivedAutoClassification,
 } = await import(pathToFileURL(resolveDshTavernDomainModule('mvu-derived-graph.js')).href)
-const { createMvuSettlementModule } = await import(
+const {
+  createMvuSettlementModule,
+  createMvuBackgroundTaskFrame,
+  projectMvuBackgroundRequest,
+} = await import(
   pathToFileURL(resolveDshTavernDomainModule('mvu-background-settlement.js')).href,
 )
 const { isCodeOwnedPath, isCoManagedPath } = await import(
@@ -707,7 +711,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   assert.ok(affectionCodeEntry.content.includes('今日好感已涨'))
   const gateCodeEntry = codeList.find(e => e.comment === '04_[mvu_code] 世界书动态开关门控')
   assert.ok(gateCodeEntry.content.includes('foregroundHidden'))
-  assert.ok(gateCodeEntry.content.includes('hideCodeUpdatesFromForeground: true'))
+  assert.ok(gateCodeEntry.content.includes('hideAllUpdatesFromForeground: true'))
   for (const hiddenPath of LINWEI_MVU_FOREGROUND_HIDDEN) {
     assert.ok(gateCodeEntry.content.includes(hiddenPath), `04_[mvu_code] 应清晰列出前台隐藏路径 ${hiddenPath}`)
   }
@@ -1459,8 +1463,8 @@ test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 de
   }
 })
 
-test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregroundHidden + hideCodeUpdatesFromForeground）：目录/读取/变量更新过滤且不影响状态栏与后台结算', async () => {
-  // 1) 插件注册项校验：foregroundHidden 仅保留基础隐藏变量，不再冗余列入 derived 路径
+test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + codeOnly/derived 默认隐身 + 2 条 foregroundHidden + /force 隐藏 unlisted）：目录仅 9 生活资料、diff 回灌为 0 且不影响状态栏与后台结算', async () => {
+  // 1) 插件注册项校验：hideAllUpdatesFromForeground: true，foregroundHidden 仅保留 2 条非 codeOnly 路径
   let registeredCtrl = null
   let registeredGate = null
   linweiPlugin.apply({
@@ -1475,18 +1479,16 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
   })
   assert.ok(registeredCtrl, 'apply() 应注册 MVU 控制器')
   assert.equal(registeredGate, resolveLinweiWorldbookGate)
-  assert.equal(registeredCtrl.hideCodeUpdatesFromForeground, true)
+  assert.equal(registeredCtrl.hideAllUpdatesFromForeground, true)
   assert.deepEqual(registeredCtrl.foregroundHidden, [
-    '/系统门控',
     '/时空/本轮经过分钟',
-    '/关系/阶段索引',
     '/关系/当前阶段任务',
   ])
-  for (const redundantDerived of ['/生理周期', '/关系/阶段好感上限']) {
+  for (const redundant of ['/生理周期', '/系统门控', '/关系/阶段索引', '/关系/阶段好感上限']) {
     assert.equal(
-      registeredCtrl.foregroundHidden.includes(redundantDerived),
+      registeredCtrl.foregroundHidden.includes(redundant),
       false,
-      `derived 路径 ${redundantDerived} 已由引擎默认隐身，不应在 foregroundHidden 中重复声明`,
+      `已由 codeOnly/derived/unlisted 自动隐身的路径 ${redundant} 不应在 foregroundHidden 中重复声明`,
     )
   }
   const checkedHidden = validateForegroundHidden(registeredCtrl.foregroundHidden)
@@ -1500,15 +1502,15 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
     mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
   })
   assert.ok(policy, '应成功构建林微卡前台可见性策略')
-  assert.equal(policy.hideCodeUpdates, true)
+  assert.equal(policy.hideAllUpdates, true)
 
-  // 全部 16 个 derived 节点均未声明 foregroundVisible: true，应由引擎自动对前台隐身
-  for (const derivedPath of Object.keys(LINWEI_MVU_DERIVED)) {
-    assert.equal(isPathHiddenFromForeground(policy, derivedPath, makeBaseline()), true, `derived 节点 ${derivedPath} 应默认对前台隐身`)
+  // 全部 7 个 codeOnly 基础变量与 16 个 derived 派生节点均应默认对前台隐身
+  const statData = makeBaseline()
+  for (const hiddenAutoPath of [...LINWEI_MVU_CLASSIFICATION.codeOnly, ...Object.keys(LINWEI_MVU_DERIVED)]) {
+    assert.equal(isPathHiddenFromForeground(policy, hiddenAutoPath, statData), true, `${hiddenAutoPath} 应默认对前台隐身`)
   }
 
-  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：derived 与基础隐藏路径彻底消失，可见基础路径保留
-  const statData = makeBaseline()
+  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：精确仅保留 9 个纯生活资料叶字段 + 对应容器
   const makeSession = id => {
     const events = []
     return {
@@ -1533,56 +1535,73 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
     messages: [{ role: 'assistant', turn: 1, swipeId: 0, variables: [{ stat_data: statData }] }],
   }
 
+  const expectedNineLifestylePaths = [
+    '/时空/主角位置',
+    '/时空/林微位置',
+    '/日程/陪伴延后说明',
+    '/关系/好感度',
+    '/关系/林微心境',
+    '/记忆与扩展/最近事件',
+    '/记忆与扩展/关键记忆',
+    '/记忆与扩展/预留扩展/当前衣着简述',
+    '/记忆与扩展/预留扩展/待办约定',
+  ]
+  const expectedDirPaths = [
+    '/时空',
+    '/时空/主角位置',
+    '/时空/林微位置',
+    '/日程',
+    '/日程/陪伴延后说明',
+    '/关系',
+    '/关系/好感度',
+    '/关系/林微心境',
+    '/记忆与扩展',
+    '/记忆与扩展/最近事件',
+    '/记忆与扩展/关键记忆',
+    '/记忆与扩展/预留扩展',
+    '/记忆与扩展/预留扩展/当前衣着简述',
+    '/记忆与扩展/预留扩展/待办约定',
+  ]
+
   const freshSession = makeSession('s-linwei-fg-fresh')
   const frozenEvent = ensureSessionVariableDirectory(freshSession, chat, policy)
   assert.ok(frozenEvent)
   const freshDir = sessionVariableDirectorySection(freshSession)
   assert.ok(freshDir)
-  for (const forbidden of [
-    '生理周期',
-    '周期天数',
-    '周期阶段',
-    '体感状态',
-    '系统门控',
-    '应当注入时空',
-    '今日好感已涨',
-    '本轮经过分钟',
-    '星期',
-    '时段',
-    '是否同处一室',
-    '林微当前去向',
-    '林微在场状态',
-    '关系阶段',
-    '阶段索引',
-    '阶段好感上限',
-    '当前阶段任务',
-    '破冰谈心',
-    '真诚安抚烦恼',
-    '正式告白回应',
-  ]) {
-    assert.equal(freshDir.text.includes(forbidden), false, `<variable_directory> 不应暴露 ${forbidden}`)
-  }
-  for (const visible of ['/时空/累计天数', '/时空/当前时间', '/时空/主角位置', '/时空/林微位置', '/关系/好感度', '/关系/林微心境', '/记忆与扩展/最近事件']) {
-    assert.ok(freshDir.text.includes(`"${visible}"`), `<variable_directory> 应保留可见基础路径 ${visible}`)
-  }
+  const extractDirPaths = text => [...text.matchAll(/"path":\s*"([^"]+)"/g)].map(m => m[1])
+  assert.deepEqual(
+    extractDirPaths(freshDir.text),
+    expectedDirPaths,
+    '<variable_directory> 应精确仅包含 9 个纯生活资料叶字段及其容器',
+  )
 
-  // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部 derived 与基础隐藏路径
+  // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部 codeOnly/derived/foregroundHidden 路径
   const legacySession = makeSession('s-linwei-fg-legacy')
   ensureSessionVariableDirectory(legacySession, chat, null)
   const legacyRaw = sessionVariableDirectorySection(legacySession)
   assert.ok(legacyRaw.text.includes('生理周期'), '无 policy 冻结的旧目录原本包含生理周期')
   const projected = projectVariableDirectorySection(legacyRaw, chat, policy)
   assert.ok(projected)
-  assert.doesNotMatch(projected.text, /生理周期|系统门控|本轮经过分钟|关系阶段|阶段索引|阶段好感上限|当前阶段任务|破冰谈心|真诚安抚烦恼|正式告白回应/)
+  assert.deepEqual(
+    extractDirPaths(projected.text),
+    expectedDirPaths,
+    '旧存档目录投影后也必须精确仅保留 9 个纯生活资料叶字段及其容器',
+  )
 
-  // 3) tavern_read_variables：list / search / read 全部拦截 derived 与基础隐藏路径，可见基础路径可读
+  // 3) tavern_read_variables：9 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
   const rootList = readVariables(chat, { action: 'list' }, { foregroundPolicy: policy })
   assert.deepEqual(rootList.entries.map(e => e.path), ['/时空', '/日程', '/关系', '/记忆与扩展'])
   assert.equal(isSubtreeHiddenFromForeground(policy, '/生理周期', statData.生理周期, statData), true, '全派生子树 /生理周期 应自动整棵隐藏')
+  assert.equal(isSubtreeHiddenFromForeground(policy, '/系统门控', statData.系统门控, statData), true, '/系统门控 应整棵隐藏')
 
-  for (const query of ['生理', '门控', '经过分钟', '关系阶段', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
+  for (const visiblePath of expectedNineLifestylePaths) {
+    const res = readVariables(chat, { action: 'read', path: visiblePath }, { foregroundPolicy: policy })
+    assert.equal(res.found, true, `tavern_read_variables 应可正常查阅生活资料 ${visiblePath}`)
+  }
+
+  for (const query of ['生理', '门控', '累计天数', '当前时间', '作息概要', '经过分钟', '关系阶段', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
     const res = readVariables(chat, { action: 'search', query }, { foregroundPolicy: policy })
-    assert.deepEqual(res.entries, [], `search("${query}") 不应命中任何隐藏或派生路径`)
+    assert.deepEqual(res.entries, [], `search("${query}") 不应命中任何隐藏、codeOnly 或 derived 路径`)
   }
   const hiddenReadTargets = [
     '/生理周期',
@@ -1592,15 +1611,23 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
     '/系统门控',
     '/系统门控/应当注入时空',
     '/系统门控/今日好感已涨',
+    '/系统门控/今日好感统计日',
+    '/时空/累计天数',
+    '/时空/当前时间',
     '/时空/本轮经过分钟',
     '/时空/星期',
     '/时空/时段',
+    '/时空/是否同处一室',
+    '/日程/今日作息概要',
+    '/日程/林微当前去向',
+    '/日程/林微在场状态',
     '/关系/关系阶段',
     '/关系/阶段索引',
     '/关系/阶段好感上限',
     '/关系/当前阶段任务',
     '/关系/当前阶段任务/好感达标',
     '/关系/当前阶段任务/破冰谈心',
+    '/关系/当前阶段任务/咖啡馆偶遇或约会',
     '/关系/当前阶段任务/真诚安抚烦恼',
     '/关系/当前阶段任务/正式告白回应',
   ]
@@ -1610,28 +1637,24 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
     assert.equal(Object.hasOwn(res, 'value'), false)
   }
 
-  const relRead = readVariables(chat, { action: 'read', path: '/关系' }, { foregroundPolicy: policy })
-  assert.equal(relRead.found, true)
   assert.deepEqual(
-    relRead.entries.map(e => e.path),
-    ['/关系/好感度', '/关系/林微心境'],
-    '读取 /关系 仅返回前台可见基础子字段',
+    readVariables(chat, { action: 'read', path: '/时空' }, { foregroundPolicy: policy }).entries.map(e => e.path),
+    ['/时空/主角位置', '/时空/林微位置'],
   )
-  const spaceRead = readVariables(chat, { action: 'read', path: '/时空' }, { foregroundPolicy: policy })
-  assert.equal(spaceRead.found, true)
   assert.deepEqual(
-    spaceRead.entries.map(e => e.path),
-    ['/时空/累计天数', '/时空/当前时间', '/时空/主角位置', '/时空/林微位置'],
-    '读取 /时空 仅返回前台可见基础子字段（derived 与 本轮经过分钟 均隐藏）',
+    readVariables(chat, { action: 'read', path: '/日程' }, { foregroundPolicy: policy }).entries.map(e => e.path),
+    ['/日程/陪伴延后说明'],
+  )
+  assert.deepEqual(
+    readVariables(chat, { action: 'read', path: '/关系' }, { foregroundPolicy: policy }).entries.map(e => e.path),
+    ['/关系/好感度', '/关系/林微心境'],
   )
 
-  // 4) 前台变量更新注入过滤：程序管理/派生路径与隐藏路径变更全部过滤，仅保留前台可见非 codeOnly 变更
-  for (const codePath of [...LINWEI_MVU_CLASSIFICATION.codeOnly, ...Object.keys(LINWEI_MVU_DERIVED)]) {
-    assert.equal(isUpdateHiddenFromForeground(policy, codePath, statData), true, `程序管理/派生路径 ${codePath} 变更应对前台隐藏`)
-  }
+  // 4) 前台变量变更 diff 回灌彻底关闭（0 Token）：即便生活资料与好感度变化也不再回灌 diff
   const beforeStat = makeBaseline()
   const afterMixed = makeBaseline({
-    时空: { 当前时间: '12:15', 本轮经过分钟: 15, 主角位置: '客厅沙发' },
+    时空: { 当前时间: '12:15', 本轮经过分钟: 15, 主角位置: '客厅沙发', 林微位置: '客厅沙发' },
+    日程: { 陪伴延后说明: '推迟去咖啡馆，先喝完热茶' },
     生理周期: { 周期天数: 28, 周期阶段: '经前敏感', 体感状态: '情绪略微脆弱，更需要温柔倾听' },
     关系: {
       好感度: 17,
@@ -1639,6 +1662,7 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
       阶段好感上限: 55,
       当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
+    记忆与扩展: { 最近事件: '两人在客厅沙发泡热茶聊天，氛围轻松了许多。' },
     系统门控: { 距上次时空注入轮数: 1, 今日好感已涨: 2 },
   })
   const mixedChat = {
@@ -1650,35 +1674,64 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
       { role: 'assistant', swipeId: 0, variables: [{ stat_data: afterMixed }] },
     ],
   }
-  const fgUpdateText = lastRoundVariableChanges(mixedChat, policy)
-  assert.ok(fgUpdateText)
-  assert.match(fgUpdateText, /\/时空\/主角位置 = "客厅沙发"/)
-  assert.match(fgUpdateText, /\/关系\/好感度 = 17/)
-  assert.match(fgUpdateText, /\/关系\/林微心境 = "放松温和"/)
-  assert.doesNotMatch(fgUpdateText, /当前时间|本轮经过分钟|生理周期|周期天数|系统门控|今日好感已涨|阶段好感上限|当前阶段任务|破冰谈心/)
-  assert.deepEqual(
-    lastRoundVariableValues(mixedChat, policy).map(v => v.names.join('/')),
-    ['时空/主角位置', '关系/好感度', '关系/林微心境'],
-  )
+  assert.equal(isUpdateHiddenFromForeground(policy, '/关系/好感度', afterMixed), true)
+  assert.equal(lastRoundVariableChanges(mixedChat, policy), null, 'hideAllUpdatesFromForeground: true 时前台变量变更 diff 回灌必须为 0')
+  assert.deepEqual(lastRoundVariableValues(mixedChat, policy), [])
 
-  // 仅程序管理/派生/隐藏路径变更时返回 null（0 Token 注入）
-  const afterCodeOnly = makeBaseline({
-    时空: { 当前时间: '12:02', 本轮经过分钟: 2 },
-    生理周期: { 周期天数: 28 },
-    系统门控: { 应当注入时空: false, 距上次时空注入轮数: 1 },
+  // 5) /force 下 /系统门控 下的 unlisted 计数器也保持隐身（既不出现在后台 /force 快照中，也不允许直写）
+  const forceFrame = createMvuBackgroundTaskFrame({
+    operationId: 'op-force-unlisted-frame',
+    chatId: 'c-force-unlisted',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-force-unlisted',
+    turn: 2,
+    messageId: 2,
+    swipeId: 0,
+    storyText: '调试修改累计天数与好感度。',
+    currentVariables: { stat_data: makeBaseline() },
+    mvuControllers: [engineCtrl],
+    mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
+    debugDirective: { instruction: '累计天数=4', mode: 'force', forceBypass: true },
   })
-  const codeOnlyChat = {
-    mode: 'story',
-    mvu: { enabled: true },
-    messages: [
-      { role: 'assistant', swipeId: 0, variables: [{ stat_data: beforeStat }] },
-      { role: 'user', text: '嗯' },
-      { role: 'assistant', swipeId: 0, variables: [{ stat_data: afterCodeOnly }] },
-    ],
-  }
-  assert.equal(lastRoundVariableChanges(codeOnlyChat, policy), null, '仅程序管理/隐藏路径变更时前台不注入变量更新')
+  const forceReq = projectMvuBackgroundRequest(forceFrame)
+  const forcePromptText = JSON.stringify(forceReq)
+  assert.equal(forcePromptText.includes('系统门控'), false, '/force 后台提示词快照不应暴露 unlisted 的 /系统门控')
+  assert.equal(forcePromptText.includes('今日好感已涨'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感已涨')
+  assert.equal(forcePromptText.includes('今日好感统计日'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感统计日')
+  assert.equal(forcePromptText.includes('累计天数'), true, '/force 后台提示词应正常解锁非 unlisted 的 codeOnly 基础变量 累计天数')
 
-  // 5) 玩家状态栏渲染（status-block.html）与后台结算完全不受影响
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+  const forceUnlistedWrite = await mod.resumeVariables({
+    operationId: 'op-force-unlisted-blocked',
+    chatId: 'c-force-unlisted',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-force-unlisted',
+    turn: 2,
+    messageId: 2,
+    swipeId: 0,
+    storyText: '调试改累计天数=4，同时尝试改 unlisted 计数器。',
+    currentVariables: { stat_data: makeBaseline() },
+    mvuControllers: [engineCtrl],
+    mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
+    debugDirective: { instruction: '累计天数=4', mode: 'force', forceBypass: true },
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
+        { op: 'replace', path: '/stat_data/系统门控/今日好感已涨', value: 99 },
+        { op: 'replace', path: '/stat_data/系统门控/今日好感统计日', value: 99 },
+      ],
+    },
+  })
+  assert.equal(forceUnlistedWrite.variables.stat_data.时空.累计天数, 4)
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感已涨, 0, '/force 下 unlisted 计数器 今日好感已涨 不可被后台直改')
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感统计日, 1, '/force 下 unlisted 计数器 今日好感统计日 不可被后台直改')
+
+  // 6) 玩家状态栏渲染（status-block.html）与正常后台结算完全不受影响
   const displayStat = maskMvuStatDataForDisplay(statData, cardVisibility)
   assert.equal('系统门控' in displayStat, false, 'mvuVisibility unlisted 仅隐藏系统门控')
   assert.equal(displayStat.生理周期.周期天数, 27, '状态栏展示视图完整保留生理周期')
@@ -1695,10 +1748,6 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
   assert.equal(readVariables(chat, { action: 'read', path: '/关系/阶段好感上限' }).value, 25)
   assert.equal(readVariables(chat, { action: 'read', path: '/关系/当前阶段任务/破冰谈心' }).value, false)
 
-  const mod = createMvuSettlementModule({
-    model: { async run() { throw new Error('unused') } },
-    runtime: makeMockSettlementRuntime(),
-  })
   const settled = await mod.resumeVariables({
     operationId: 'op-fg-policy-bg-check',
     chatId: 'c-bg',
@@ -1711,6 +1760,7 @@ test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregrou
     storyText: '两人聊了许多画稿和生活里的心事，彼此放松下来。',
     currentVariables: { stat_data: makeBaseline() },
     mvuControllers: [engineCtrl],
+    mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
     submission: {
       operations: [
         { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 20 },
