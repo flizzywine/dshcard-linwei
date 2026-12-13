@@ -102,12 +102,12 @@ export function sanitizePhoneState(raw) {
   const rawMoments = Array.isArray(raw.moments) ? raw.moments : []
 
   const messages = rawMessages
-    .filter(item => item && typeof item === 'object' && cleanText(item.text, 500))
+    .filter(item => item && typeof item === 'object' && cleanText(item.text, 800))
     .slice(-PHONE_MAX_MESSAGES)
     .map((item, idx) => ({
       id: cleanText(item.id, 64) || `msg_${idx + 1}`,
       sender: item.sender === 'chenyan' ? 'chenyan' : 'linwei',
-      text: cleanText(item.text, 500),
+      text: cleanText(item.text, 800),
       emoji: cleanText(item.emoji, 16),
       gameTime: cleanText(item.gameTime, 32) || '第1天 12:00',
       day: Math.max(1, Math.floor(Number(item.day) || 1)),
@@ -167,7 +167,7 @@ export function sanitizePhoneState(raw) {
  * - 正常发送时自动附带当前游戏内时间，并把此前未读的陈言微信全部标为已读。
  */
 export function applyLinweiWechatTool(currentState, args = {}, ctxInfo = extractLinweiPhoneContext(null)) {
-  const text = cleanText(args?.text, 500)
+  const text = cleanText(args?.text, 800)
   const emoji = cleanText(args?.emoji, 16)
   if (!text) {
     return { ok: false, error: '消息内容 text 不能为空。', state: sanitizePhoneState(currentState) }
@@ -296,7 +296,7 @@ export function applyLinweiMomentTool(currentState, args = {}, ctxInfo = extract
  * - 林微清醒中：写入手机记录，并返回主对话自然文本供触发前台演出与 phone_wechat 回复。
  */
 export function applyPlayerWechatMessage(currentState, { text } = {}, ctxInfo = extractLinweiPhoneContext(null)) {
-  const clean = cleanText(text, 500)
+  const clean = cleanText(text, 800)
   if (!clean) {
     return { ok: false, error: '发送内容不能为空。', state: sanitizePhoneState(currentState) }
   }
@@ -473,7 +473,7 @@ export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhon
         '【手机微信互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机回复（最常见）：',
-        '  1. 自由调用 phone_wechat 1~3 次（可按真实微信聊天习惯分成多条短消息连发，支持带 emoji）；',
+        '  1. 完全根据当下情境与情绪，模仿真实人类的微信聊天习惯调用 phone_wechat——可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；',
         '  2. 禁止推进任何故事正文、环境或心理描写，最终正文只输出一句极简一行确认（如「📱 林微回复了微信。」），绝不扩写剧情！',
         '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
         '  1. 不调用 phone_wechat；',
@@ -486,7 +486,7 @@ export function buildPhoneTurnReminder(currentState, ctxInfo = extractLinweiPhon
         '【手机朋友圈互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机互动（最常见）：',
-        '  1. 自由调用 phone_moment（like / comment / post）或 phone_wechat（可连发 1~3 条短消息）完成互动；',
+        '  1. 完全根据当下情境与情绪，模仿真实人类习惯调用 phone_moment（like / comment / post）或 phone_wechat 回应（条数与长短不限）；',
         '  2. 禁止推进任何故事正文、环境或心理描写，最终正文只输出一句极简一行确认（如「📱 林微互动了朋友圈。」），绝不扩写剧情！',
         '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
         '  1. 不调用 phone_moment / phone_wechat；',
@@ -795,7 +795,7 @@ export function registerLinweiPhoneModule(ctx) {
         additionalProperties: false,
         required: ['text'],
         properties: {
-          text: { type: 'string', description: '微信消息正文（简短自然，贴合林微日常口吻，不超过 500 字）' },
+          text: { type: 'string', description: '微信消息正文（贴合林微日常口吻，可短可长，最多 800 字）' },
           emoji: { type: 'string', description: '可选表情符号（如 😊、🐱、☕ 等）' },
         },
       },
