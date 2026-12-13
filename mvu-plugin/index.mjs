@@ -1,10 +1,18 @@
-import { createLinweiMvuController, resolveLinweiWorldbookGate } from './controller.mjs'
+import {
+  createLinweiMvuController,
+  LINWEI_MVU_FOREGROUND_HIDDEN,
+  resolveLinweiWorldbookGate,
+} from './controller.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
 
 export function apply(ctx) {
-  ctx.tavern.registerMvuController(createLinweiMvuController())
+  ctx.tavern.registerMvuController({
+    ...createLinweiMvuController(),
+    foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],
+    hideCodeUpdatesFromForeground: true,
+  })
   if (typeof ctx.tavern.registerWorldbookGate === 'function') {
     ctx.tavern.registerWorldbookGate(resolveLinweiWorldbookGate)
   }

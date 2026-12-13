@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import {
   LINWEI_MVU_CLASSIFICATION,
   LINWEI_MVU_DERIVED,
+  LINWEI_MVU_FOREGROUND_HIDDEN,
   advanceTimeAndDay,
   advanceCycleAndDailyState,
   modulateAffectionProposal,
@@ -301,6 +302,31 @@ function formatDerivedDagOverview(derivedSpec) {
   return rows.join('\n')
 }
 
+const FOREGROUND_HIDDEN_REASONS = Object.freeze({
+  '/生理周期': '平稳期前台零感知，生理期/经前敏感由动态世界书按需注入',
+  '/系统门控': '内部世界书注入门控与每日好感统计，禁止前台窥探',
+  '/时空/本轮经过分钟': '后台结算临时耗时字段，不暴露给前台目录与读取工具',
+  '/关系/阶段索引': '内部数值阶段索引（1-4），前台已有关系阶段与阶段边界条目',
+  '/关系/阶段好感上限': '内部阶段好感封顶阈值（25/55/80/100），避免前台出戏',
+  '/关系/当前阶段任务': '隐藏各阶段软/硬任务清单，防止前台提前剧透后续阶段任务',
+})
+
+function formatForegroundVisibilityOverview(hiddenPaths, hideCodeUpdates) {
+  const rows = [
+    '### 前台可见性隔离策略（foregroundHidden + hideCodeUpdatesFromForeground）',
+    `- \`hideCodeUpdatesFromForeground: ${Boolean(hideCodeUpdates)}\`：所有程序管理（codeOnly）与声明式派生（derived）变量的更新绝不注入前台。`,
+    `- \`foregroundHidden\`（共 ${hiddenPaths.length} 条路径，命中路径及其子树从 \`<variable_directory>\`、\`tavern_read_variables\` 与前台变量更新注入中彻底隐藏；不影响玩家状态栏、后台结算与动态世界书）：`,
+    '',
+    '| 前台隐藏路径 | 说明 |',
+    '| --- | --- |',
+  ]
+  for (const p of hiddenPaths) {
+    const reason = FOREGROUND_HIDDEN_REASONS[p] || '内部/敏感变量，仅后台与状态栏使用'
+    rows.push(`| \`${p}\` | ${reason} |`)
+  }
+  return rows.join('\n')
+}
+
 /**
  * 从真实插件源码（mvu-plugin/controller.mjs）自动生成只读 [mvu_code] 世界书条目（Single Source of Truth）。
  * 这些条目由 DSH Tavern 在前后台全程 0 Token 屏蔽，仅在世界书编辑器中供作者与玩家只读审阅。
@@ -338,7 +364,8 @@ export function buildMvuCodeEntries() {
       comment: '04_[mvu_code] 世界书动态开关门控',
       insertion_order: 204,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerWorldbookGate，按阶段/生理周期/系统门控与软任务完成态，在前台与后台结算实时控制全部独立世界书条目的 enabled 开关。',
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideCodeUpdatesFromForeground: true }) 前台可见性隔离与 ctx.tavern.registerWorldbookGate 世界书动态门控，按阶段/生理周期/系统门控与软任务完成态精准控制前台信息暴露。',
+      extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true),
       fns: [resolveLinweiWorldbookGate],
     },
   ]

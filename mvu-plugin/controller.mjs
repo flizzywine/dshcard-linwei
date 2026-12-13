@@ -84,6 +84,20 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   ],
 })
 
+/**
+ * 前台 LLM 隐藏路径声明（foregroundHidden）：
+ * 命中路径及其子树将从前台 <variable_directory>、tavern_read_variables 与前台变量更新注入中彻底隐藏，
+ * 仅影响前台 LLM 可见性，不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
+ */
+export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
+  '/生理周期',
+  '/系统门控',
+  '/时空/本轮经过分钟',
+  '/关系/阶段索引',
+  '/关系/阶段好感上限',
+  '/关系/当前阶段任务',
+])
+
 function normalizePointer(path) {
   const text = String(path || '').trim()
   if (!text) return ''
@@ -716,6 +730,8 @@ export function createLinweiMvuController() {
     name: 'linwei-mvu-controller',
     classification: LINWEI_MVU_CLASSIFICATION,
     derived: LINWEI_MVU_DERIVED,
+    foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],
+    hideCodeUpdatesFromForeground: true,
     modulate(ctx) {
       return modulateAffectionProposal(ctx)
     },
