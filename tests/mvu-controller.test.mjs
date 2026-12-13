@@ -47,6 +47,7 @@ const { isCodeOwnedPath, isCoManagedPath } = await import(
 const {
   buildMvuForegroundPolicy,
   isPathHiddenFromForeground,
+  isSubtreeHiddenFromForeground,
   isUpdateHiddenFromForeground,
   validateForegroundHidden,
 } = await import(pathToFileURL(resolveDshTavernDomainModule('mvu-foreground-visibility.js')).href)
@@ -1297,7 +1298,8 @@ test('真实引擎 mvu-background-settlement.js：正常游玩 tick + derived DA
   assert.equal(res.variables.stat_data.系统门控.距上次时空注入轮数, 0)
   assert.equal(res.variables.stat_data.系统门控.应当注入日程, true)
   assert.ok(res.receipt.derivedGraphEval, 'receipt 应包含 derivedGraphEval 摘要')
-  assert.deepEqual(res.receipt.derivedGraphEval.skippedExplicitPaths, [])
+  assert.equal(res.receipt.derivedGraphEval.order.length, 16)
+  assert.deepEqual(res.receipt.derivedGraphEval.skippedGuardPaths, [])
 })
 
 test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、好感度=65：DAG 按拓扑顺序全链路联动并点亮世界书门控', async () => {
@@ -1347,7 +1349,8 @@ test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、�
   assert.equal(s.系统门控.距上次时空注入轮数, 0)
   assert.equal(s.系统门控.应当注入日程, true)
   assert.equal(s.系统门控.应当注入地点, true)
-  assert.deepEqual(res.receipt.derivedGraphEval.skippedExplicitPaths, [])
+  assert.equal(res.receipt.derivedGraphEval.order.length, 16)
+  assert.deepEqual(res.receipt.derivedGraphEval.skippedGuardPaths, [])
 
   const fgGate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: s })
   assert.equal(fgGate['[生理] 生理期体感'], true, 'registerWorldbookGate 应点亮生理期体感')
@@ -1358,17 +1361,17 @@ test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、�
   assert.equal(fgGate['[地点] 晚风游乐场'], true)
 })
 
-test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天数不被累计天数盖回，且下游周期阶段/体感状态立刻按 15 联动重算', async () => {
+test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 derived 路径被剥离并由 DAG 权威值覆盖', async () => {
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({
     model: { async run() { throw new Error('unused') } },
     runtime: makeMockSettlementRuntime(),
   })
 
-  // Case 1: Only override 周期天数 = 15 (累计天数 remains 1 which would compute 27)
+  // Case 1: /force 尝试直改 derived 路径 /生理周期/周期天数=15 与 /关系/阶段好感上限=99 -> 被剥离并保持 DAG 权威值
   const base = makeBaseline()
-  const onlyCycle = await mod.resumeVariables({
-    operationId: 'op-force-cycle-15',
+  const directDerivedAttempt = await mod.resumeVariables({
+    operationId: 'op-force-derived-blocked',
     chatId: 'c1',
     branchId: 'main',
     basedOnRevision: 1,
@@ -1376,26 +1379,24 @@ test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天�
     turn: 2,
     messageId: 2,
     swipeId: 0,
-    storyText: '强制把生理周期设为第15天。',
+    storyText: '尝试直接覆写派生变量周期天数=15、阶段好感上限=99。',
     currentVariables: { stat_data: base },
     mvuControllers: [engineCtrl],
-    debugDirective: { instruction: '周期天数=15', mode: 'force', forceBypass: true },
+    debugDirective: { instruction: '周期天数=15 阶段好感上限=99', mode: 'force', forceBypass: true },
     submission: {
-      operations: [{ op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 }],
+      operations: [
+        { op: 'replace', path: '/stat_data/生理周期/周期天数', value: 15 },
+        { op: 'replace', path: '/stat_data/关系/阶段好感上限', value: 99 },
+      ],
     },
   })
-  assert.equal(onlyCycle.variables.stat_data.生理周期.周期天数, 15, '显式周期天数=15 不被累计天数盖回 27')
-  assert.equal(onlyCycle.variables.stat_data.生理周期.周期阶段, '排卵期')
-  assert.equal(onlyCycle.variables.stat_data.生理周期.体感状态, '平稳')
-  assert.deepEqual(onlyCycle.receipt.derivedGraphEval.skippedExplicitPaths, ['/生理周期/周期天数'])
-  assert.deepEqual(onlyCycle.receipt.protectedDerivePaths, ['/stat_data/生理周期/周期天数'])
-  const gate1 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: onlyCycle.variables.stat_data })
-  assert.equal(gate1['[生理] 生理期体感'], false)
-  assert.equal(gate1['[生理] 经前敏感体感'], false)
+  assert.equal(directDerivedAttempt.variables.stat_data.生理周期.周期天数, 27, 'derived 路径不可直改，始终由累计天数=1推导为27')
+  assert.equal(directDerivedAttempt.variables.stat_data.生理周期.周期阶段, '经前敏感')
+  assert.equal(directDerivedAttempt.variables.stat_data.关系.阶段好感上限, 25, '阶段好感上限不可直改，始终由阶段索引=1推导为25')
 
-  // Case 2: Override BOTH 累计天数 = 4 AND 周期天数 = 15 -> 15 protected from day-based 2, downstream cascades from 15
-  const bothChanged = await mod.resumeVariables({
-    operationId: 'op-force-both-15',
+  // Case 2: /force 同时改基础变量 累计天数=4 且尝试直改 derived 周期天数=15 -> 剥离派生写入，按 累计天数=4 级联推导出 周期天数=2（生理期）
+  const mixedForce = await mod.resumeVariables({
+    operationId: 'op-force-base-and-derived',
     chatId: 'c1',
     branchId: 'main',
     basedOnRevision: 1,
@@ -1403,7 +1404,7 @@ test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天�
     turn: 3,
     messageId: 3,
     swipeId: 0,
-    storyText: '同时跳到第4天且强制设为周期第15天。',
+    storyText: '跳到第4天并同时尝试直改周期天数=15。',
     currentVariables: { stat_data: base },
     mvuControllers: [engineCtrl],
     debugDirective: { instruction: '累计天数=4 且 周期天数=15', mode: 'force', forceBypass: true },
@@ -1414,14 +1415,13 @@ test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天�
       ],
     },
   })
-  assert.equal(bothChanged.variables.stat_data.时空.累计天数, 4)
-  assert.equal(bothChanged.variables.stat_data.时空.星期, '周四')
-  assert.equal(bothChanged.variables.stat_data.生理周期.周期天数, 15, '显式指定的周期天数 15 必须优先于天数推算值 2')
-  assert.equal(bothChanged.variables.stat_data.生理周期.周期阶段, '排卵期')
-  assert.equal(bothChanged.variables.stat_data.生理周期.体感状态, '平稳')
-  assert.deepEqual(bothChanged.receipt.derivedGraphEval.skippedExplicitPaths, ['/生理周期/周期天数'])
-  const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: bothChanged.variables.stat_data })
-  assert.equal(gate2['[生理] 生理期体感'], false)
+  assert.equal(mixedForce.variables.stat_data.时空.累计天数, 4)
+  assert.equal(mixedForce.variables.stat_data.时空.星期, '周四')
+  assert.equal(mixedForce.variables.stat_data.生理周期.周期天数, 2, 'DAG 为唯一权威来源：直改周期天数=15 被剥离，由累计天数=4 推导出 2')
+  assert.equal(mixedForce.variables.stat_data.生理周期.周期阶段, '生理期')
+  assert.match(mixedForce.variables.stat_data.生理周期.体感状态, /怕冷/)
+  const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: mixedForce.variables.stat_data })
+  assert.equal(gate2['[生理] 生理期体感'], true)
   assert.equal(gate2['[生理] 经前敏感体感'], false)
 
   // Case 3: Legacy chat without 系统门控 under /force skips all 5 /系统门控/* nodes cleanly via when() guard
@@ -1459,8 +1459,8 @@ test('真实引擎 /force 显式改周期天数=15：DAG 自动保护周期天�
   }
 })
 
-test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFromForeground）：目录/读取/变量更新过滤且不影响状态栏与后台结算', async () => {
-  // 1) 插件注册项校验：registerMvuController 传入 foregroundHidden 与 hideCodeUpdatesFromForeground: true
+test('真实引擎前台可见性隔离（derived 默认隐身 + 瘦身 foregroundHidden + hideCodeUpdatesFromForeground）：目录/读取/变量更新过滤且不影响状态栏与后台结算', async () => {
+  // 1) 插件注册项校验：foregroundHidden 仅保留基础隐藏变量，不再冗余列入 derived 路径
   let registeredCtrl = null
   let registeredGate = null
   linweiPlugin.apply({
@@ -1476,15 +1476,18 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
   assert.ok(registeredCtrl, 'apply() 应注册 MVU 控制器')
   assert.equal(registeredGate, resolveLinweiWorldbookGate)
   assert.equal(registeredCtrl.hideCodeUpdatesFromForeground, true)
-  const requiredHidden = [
-    '/生理周期',
+  assert.deepEqual(registeredCtrl.foregroundHidden, [
     '/系统门控',
     '/时空/本轮经过分钟',
-    '/关系/阶段好感上限',
+    '/关系/阶段索引',
     '/关系/当前阶段任务',
-  ]
-  for (const p of requiredHidden) {
-    assert.ok(registeredCtrl.foregroundHidden.includes(p), `foregroundHidden 必须包含 ${p}`)
+  ])
+  for (const redundantDerived of ['/生理周期', '/关系/阶段好感上限']) {
+    assert.equal(
+      registeredCtrl.foregroundHidden.includes(redundantDerived),
+      false,
+      `derived 路径 ${redundantDerived} 已由引擎默认隐身，不应在 foregroundHidden 中重复声明`,
+    )
   }
   const checkedHidden = validateForegroundHidden(registeredCtrl.foregroundHidden)
   assert.equal(checkedHidden.errors.length, 0, 'foregroundHidden 路径列表应全部通过校验')
@@ -1499,7 +1502,12 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
   assert.ok(policy, '应成功构建林微卡前台可见性策略')
   assert.equal(policy.hideCodeUpdates, true)
 
-  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：隐藏路径及子树彻底消失，可见路径保留
+  // 全部 16 个 derived 节点均未声明 foregroundVisible: true，应由引擎自动对前台隐身
+  for (const derivedPath of Object.keys(LINWEI_MVU_DERIVED)) {
+    assert.equal(isPathHiddenFromForeground(policy, derivedPath, makeBaseline()), true, `derived 节点 ${derivedPath} 应默认对前台隐身`)
+  }
+
+  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：derived 与基础隐藏路径彻底消失，可见基础路径保留
   const statData = makeBaseline()
   const makeSession = id => {
     const events = []
@@ -1539,6 +1547,12 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
     '应当注入时空',
     '今日好感已涨',
     '本轮经过分钟',
+    '星期',
+    '时段',
+    '是否同处一室',
+    '林微当前去向',
+    '林微在场状态',
+    '关系阶段',
     '阶段索引',
     '阶段好感上限',
     '当前阶段任务',
@@ -1548,26 +1562,27 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
   ]) {
     assert.equal(freshDir.text.includes(forbidden), false, `<variable_directory> 不应暴露 ${forbidden}`)
   }
-  for (const visible of ['/时空/当前时间', '/时空/主角位置', '/关系/好感度', '/关系/关系阶段', '/关系/林微心境', '/记忆与扩展/最近事件']) {
-    assert.ok(freshDir.text.includes(`"${visible}"`), `<variable_directory> 应保留可见路径 ${visible}`)
+  for (const visible of ['/时空/累计天数', '/时空/当前时间', '/时空/主角位置', '/时空/林微位置', '/关系/好感度', '/关系/林微心境', '/记忆与扩展/最近事件']) {
+    assert.ok(freshDir.text.includes(`"${visible}"`), `<variable_directory> 应保留可见基础路径 ${visible}`)
   }
 
-  // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部隐藏路径
+  // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部 derived 与基础隐藏路径
   const legacySession = makeSession('s-linwei-fg-legacy')
   ensureSessionVariableDirectory(legacySession, chat, null)
   const legacyRaw = sessionVariableDirectorySection(legacySession)
   assert.ok(legacyRaw.text.includes('生理周期'), '无 policy 冻结的旧目录原本包含生理周期')
   const projected = projectVariableDirectorySection(legacyRaw, chat, policy)
   assert.ok(projected)
-  assert.doesNotMatch(projected.text, /生理周期|系统门控|本轮经过分钟|阶段索引|阶段好感上限|当前阶段任务|破冰谈心|真诚安抚烦恼|正式告白回应/)
+  assert.doesNotMatch(projected.text, /生理周期|系统门控|本轮经过分钟|关系阶段|阶段索引|阶段好感上限|当前阶段任务|破冰谈心|真诚安抚烦恼|正式告白回应/)
 
-  // 3) tavern_read_variables：list / search / read 全部拦截隐藏路径，正常路径可读
+  // 3) tavern_read_variables：list / search / read 全部拦截 derived 与基础隐藏路径，可见基础路径可读
   const rootList = readVariables(chat, { action: 'list' }, { foregroundPolicy: policy })
   assert.deepEqual(rootList.entries.map(e => e.path), ['/时空', '/日程', '/关系', '/记忆与扩展'])
+  assert.equal(isSubtreeHiddenFromForeground(policy, '/生理周期', statData.生理周期, statData), true, '全派生子树 /生理周期 应自动整棵隐藏')
 
-  for (const query of ['生理', '门控', '经过分钟', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
+  for (const query of ['生理', '门控', '经过分钟', '关系阶段', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
     const res = readVariables(chat, { action: 'search', query }, { foregroundPolicy: policy })
-    assert.deepEqual(res.entries, [], `search("${query}") 不应命中任何隐藏路径`)
+    assert.deepEqual(res.entries, [], `search("${query}") 不应命中任何隐藏或派生路径`)
   }
   const hiddenReadTargets = [
     '/生理周期',
@@ -1578,6 +1593,9 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
     '/系统门控/应当注入时空',
     '/系统门控/今日好感已涨',
     '/时空/本轮经过分钟',
+    '/时空/星期',
+    '/时空/时段',
+    '/关系/关系阶段',
     '/关系/阶段索引',
     '/关系/阶段好感上限',
     '/关系/当前阶段任务',
@@ -1587,7 +1605,6 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
     '/关系/当前阶段任务/正式告白回应',
   ]
   for (const hiddenPath of hiddenReadTargets) {
-    assert.equal(isPathHiddenFromForeground(policy, hiddenPath, statData), true, `${hiddenPath} 应被策略判定为隐藏`)
     const res = readVariables(chat, { action: 'read', path: hiddenPath }, { foregroundPolicy: policy })
     assert.equal(res.found, false, `tavern_read_variables read ${hiddenPath} 必须拒绝读取`)
     assert.equal(Object.hasOwn(res, 'value'), false)
@@ -1597,12 +1614,16 @@ test('真实引擎前台可见性隔离（foregroundHidden + hideCodeUpdatesFrom
   assert.equal(relRead.found, true)
   assert.deepEqual(
     relRead.entries.map(e => e.path),
-    ['/关系/好感度', '/关系/关系阶段', '/关系/林微心境'],
-    '读取 /关系 仅返回前台可见子字段',
+    ['/关系/好感度', '/关系/林微心境'],
+    '读取 /关系 仅返回前台可见基础子字段',
   )
   const spaceRead = readVariables(chat, { action: 'read', path: '/时空' }, { foregroundPolicy: policy })
   assert.equal(spaceRead.found, true)
-  assert.equal(spaceRead.entries.some(e => e.path === '/时空/本轮经过分钟'), false)
+  assert.deepEqual(
+    spaceRead.entries.map(e => e.path),
+    ['/时空/累计天数', '/时空/当前时间', '/时空/主角位置', '/时空/林微位置'],
+    '读取 /时空 仅返回前台可见基础子字段（derived 与 本轮经过分钟 均隐藏）',
+  )
 
   // 4) 前台变量更新注入过滤：程序管理/派生路径与隐藏路径变更全部过滤，仅保留前台可见非 codeOnly 变更
   for (const codePath of [...LINWEI_MVU_CLASSIFICATION.codeOnly, ...Object.keys(LINWEI_MVU_DERIVED)]) {

@@ -288,7 +288,7 @@ function formatCodeSnippet(sourceText, fn) {
 function formatDerivedDagOverview(derivedSpec) {
   const rows = [
     '### 声明式变量依赖图（MVU Derived DAG）',
-    '共 ' + Object.keys(derivedSpec).length + ' 个声明式派生节点（自动归入 codeOnly，引擎按拓扑顺序级联求值，`/force` 显式覆写中间节点自动保护并重算下游）：',
+    '共 ' + Object.keys(derivedSpec).length + ' 个声明式派生节点（自动归入 codeOnly 且默认对前后台双向隐身；引擎按拓扑顺序级联求值，`/force` 仅解锁基础变量、派生节点始终由 DAG 唯一权威推导）：',
     '',
     '| 派生目标路径 | 上游依赖 (deps) | 守卫 (when) | 说明 |',
     '| --- | --- | --- | --- |',
@@ -303,25 +303,24 @@ function formatDerivedDagOverview(derivedSpec) {
 }
 
 const FOREGROUND_HIDDEN_REASONS = Object.freeze({
-  '/生理周期': '平稳期前台零感知，生理期/经前敏感由动态世界书按需注入',
-  '/系统门控': '内部世界书注入门控与每日好感统计，禁止前台窥探',
-  '/时空/本轮经过分钟': '后台结算临时耗时字段，不暴露给前台目录与读取工具',
-  '/关系/阶段索引': '内部数值阶段索引（1-4），前台已有关系阶段与阶段边界条目',
-  '/关系/阶段好感上限': '内部阶段好感封顶阈值（25/55/80/100），避免前台出戏',
-  '/关系/当前阶段任务': '隐藏各阶段软/硬任务清单，防止前台提前剧透后续阶段任务',
+  '/系统门控': '隐藏基础门控计数（今日好感已涨 / 今日好感统计日）及整棵门控子树，禁止前台窥探',
+  '/时空/本轮经过分钟': '后台结算临时耗时基础字段，不暴露给前台目录与读取工具',
+  '/关系/阶段索引': '内部数值阶段索引（1-4），前台已有动态世界书阶段边界条目',
+  '/关系/当前阶段任务': '隐藏各阶段软/硬任务基础清单，防止前台提前剧透后续阶段任务',
 })
 
 function formatForegroundVisibilityOverview(hiddenPaths, hideCodeUpdates) {
   const rows = [
-    '### 前台可见性隔离策略（foregroundHidden + hideCodeUpdatesFromForeground）',
+    '### 前台可见性隔离策略（derived 默认双向隐身 + foregroundHidden + hideCodeUpdatesFromForeground）',
+    `- **引擎默认 derived 双向隐身**：全部 ${Object.keys(LINWEI_MVU_DERIVED).length} 个声明式派生节点（含 \`/生理周期/*\`、\`/关系/阶段好感上限\`、\`/系统门控/*\` 派生项等）由引擎自动对前后台双向隐身，无需在 \`foregroundHidden\` 重复声明。`,
     `- \`hideCodeUpdatesFromForeground: ${Boolean(hideCodeUpdates)}\`：所有程序管理（codeOnly）与声明式派生（derived）变量的更新绝不注入前台。`,
-    `- \`foregroundHidden\`（共 ${hiddenPaths.length} 条路径，命中路径及其子树从 \`<variable_directory>\`、\`tavern_read_variables\` 与前台变量更新注入中彻底隐藏；不影响玩家状态栏、后台结算与动态世界书）：`,
+    `- \`foregroundHidden\`（共 ${hiddenPaths.length} 条基础变量路径，命中路径及其子树从 \`<variable_directory>\`、\`tavern_read_variables\` 与前台变量更新注入中彻底隐藏；不影响玩家状态栏、后台结算与动态世界书）：`,
     '',
-    '| 前台隐藏路径 | 说明 |',
+    '| 前台隐藏基础路径 | 说明 |',
     '| --- | --- |',
   ]
   for (const p of hiddenPaths) {
-    const reason = FOREGROUND_HIDDEN_REASONS[p] || '内部/敏感变量，仅后台与状态栏使用'
+    const reason = FOREGROUND_HIDDEN_REASONS[p] || '内部/敏感基础变量，仅后台与状态栏使用'
     rows.push(`| \`${p}\` | ${reason} |`)
   }
   return rows.join('\n')
@@ -364,7 +363,7 @@ export function buildMvuCodeEntries() {
       comment: '04_[mvu_code] 世界书动态开关门控',
       insertion_order: 204,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideCodeUpdatesFromForeground: true }) 前台可见性隔离与 ctx.tavern.registerWorldbookGate 世界书动态门控，按阶段/生理周期/系统门控与软任务完成态精准控制前台信息暴露。',
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideCodeUpdatesFromForeground: true }) 基础变量前台隔离（16 个 derived 派生节点已由引擎默认双向隐身）与 ctx.tavern.registerWorldbookGate 世界书动态门控，按阶段/生理周期/系统门控与软任务完成态精准控制前台信息暴露。',
       extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true),
       fns: [resolveLinweiWorldbookGate],
     },
@@ -554,7 +553,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       creator: 'DSH Tavern Prototype',
       character_version: '0.4.0-mvu-derived-dag',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG 与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController({ derived }) 声明式派生依赖图（16 个纯派生节点拓扑级联求值、/force 显式覆写自动保护）与 ctx.tavern.registerWorldbookGate，并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG 与世界书动态开关门控版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController({ derived, foregroundHidden, hideCodeUpdatesFromForeground: true }) 声明式派生依赖图（16 个纯派生节点默认前后台双向隐身、/force 仅解锁基础变量并由 DAG 唯一权威推导）与 ctx.tavern.registerWorldbookGate，并从真实插件源码自动生成 4 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',

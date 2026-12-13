@@ -86,15 +86,14 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
 
 /**
  * 前台 LLM 隐藏路径声明（foregroundHidden）：
+ * 仅声明需要隐藏的基础变量（所有 derived 派生节点已由引擎默认对前后台双向隐身，无需重复列入）。
  * 命中路径及其子树将从前台 <variable_directory>、tavern_read_variables 与前台变量更新注入中彻底隐藏，
  * 仅影响前台 LLM 可见性，不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
-  '/生理周期',
   '/系统门控',
   '/时空/本轮经过分钟',
   '/关系/阶段索引',
-  '/关系/阶段好感上限',
   '/关系/当前阶段任务',
 ])
 
@@ -490,8 +489,8 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay
 /**
  * [声明式派生变量依赖图（MVU Derived DAG）]
  * 全部 16 个纯派生变量由 DSH Tavern 引擎按拓扑顺序自动级联求值：
- * - 自动归类为 codeOnly（后台 LLM 不可见，非 /force 越权写入自动剥离）；
- * - /force 显式覆写中间节点（如 /生理周期/周期天数=15）时，引擎自动保护该节点不被上游覆盖，并立即按新值重算下游；
+ * - 自动归类为 codeOnly（默认对前后台双向隐身，除非单节点显式声明 foregroundVisible: true）；
+ * - 作为唯一权威来源，/force 仅解锁基础变量，派生路径始终由 DAG 唯一推导，禁止直改；
  * - /系统门控/* 全部挂载 when: ({ has }) => has('/系统门控') 守卫，兼容旧局缺少容器时安全跳过。
  */
 export const LINWEI_MVU_DERIVED = Object.freeze({
