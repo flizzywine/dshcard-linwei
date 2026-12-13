@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import {
   createLinweiMvuController,
   LINWEI_MVU_CLASSIFICATION,
@@ -597,4 +598,103 @@ test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲�
   assert.match(locOutS3, /街角咖啡馆/)
   assert.match(locOutS3, /晚风游乐场/)
   assert.match(locOutS3, /城市室外（街角咖啡馆）/)
+})
+
+test('03_[mvu_update] 阶段软任务（dsh-tavern 真实模板运行时）：按阶段动态渲染、不泄露他阶段、达成/阶段4静默空串', async t => {
+  const softTaskEntry = mvuUpdateEntries.find(e => e.comment === '03_[mvu_update] 阶段软任务')
+  assert.ok(softTaskEntry, '03_[mvu_update] 阶段软任务 should exist')
+
+  const runtimePath = '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/server-template-runtime.js'
+  assert.equal(existsSync(runtimePath), true, 'dsh-tavern server-template-runtime.js should exist')
+  const { createServerTemplateRuntime } = await import(pathToFileURL(runtimePath).href)
+
+  let currentStatData = makeBaseline()
+  const runtime = createServerTemplateRuntime({
+    rpc: async method => {
+      if (method === 'getFullPromptTemplateState') {
+        return {
+          state: {
+            sessionId: 'linwei-mvu-test',
+            chatId: 'linwei-mvu-test',
+            stateRevision: 0,
+            lifecycleRevision: 0,
+            chat: [{ mes: 'opening', is_user: false, variables: [{ stat_data: structuredClone(currentStatData) }] }],
+            chat_metadata: { variables: { stat_data: structuredClone(currentStatData) } },
+          },
+          environment: {
+            name1: '陈言',
+            name2: '林微',
+            this_chid: '0',
+            characters: [{ name: '林微', data: { name: '林微', extensions: {} } }],
+            extension_settings: { regex: [], variables: { global: {} }, EjsTemplate: { enabled: true } },
+            world_names: [],
+            selected_world_info: [],
+            worldbooks: {},
+            dsh: {},
+          },
+        }
+      }
+      throw new Error(`unexpected rpc: ${method}`)
+    },
+  })
+  t.after(() => runtime.dispose())
+
+  async function renderWithRealRuntime(statData) {
+    currentStatData = statData
+    const engine = runtime.forReadOnlyProjection('linwei-mvu-test')
+    const res = await engine.render(softTaskEntry.content)
+    assert.equal(res.ok, true, `template render failed: ${res.error || 'unknown'}`)
+    return res.text
+  }
+
+  // 1) 阶段 1 未完成 破冰谈心 -> 仅输出 破冰谈心
+  const s1Todo = await renderWithRealRuntime(makeBaseline({
+    关系: {
+      阶段索引: 1,
+      当前阶段任务: { 好感达标: false, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+  }))
+  assert.match(s1Todo, /\/关系\/当前阶段任务\/破冰谈心/)
+  assert.match(s1Todo, /反例一律不算/)
+  assert.doesNotMatch(s1Todo, /真诚安抚烦恼|正式告白回应/, '阶段 1 不泄露阶段 2/3 软任务')
+
+  // 2) 阶段 1 已完成 破冰谈心 -> 渲染为空字符串（0 Token 静默）
+  const s1Done = await renderWithRealRuntime(makeBaseline({
+    关系: {
+      阶段索引: 1,
+      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+  }))
+  assert.equal(s1Done.trim(), '', '阶段 1 软任务完成后应渲染为空串')
+
+  // 3) 阶段 2 未完成 真诚安抚烦恼 -> 仅输出 真诚安抚烦恼
+  const s2Todo = await renderWithRealRuntime(makeBaseline({
+    关系: {
+      阶段索引: 2,
+      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
+    },
+  }))
+  assert.match(s2Todo, /\/关系\/当前阶段任务\/真诚安抚烦恼/)
+  assert.match(s2Todo, /反例一律不算/)
+  assert.doesNotMatch(s2Todo, /破冰谈心|正式告白回应/, '阶段 2 不泄露阶段 1/3 软任务')
+
+  // 4) 阶段 3 未完成 正式告白回应 -> 仅输出 正式告白回应
+  const s3Todo = await renderWithRealRuntime(makeBaseline({
+    关系: {
+      阶段索引: 3,
+      当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: false },
+    },
+  }))
+  assert.match(s3Todo, /\/关系\/当前阶段任务\/正式告白回应/)
+  assert.match(s3Todo, /反例一律不算/)
+  assert.doesNotMatch(s3Todo, /破冰谈心|真诚安抚烦恼/, '阶段 3 不泄露阶段 1/2 软任务')
+
+  // 5) 阶段 4 -> 渲染为空字符串（0 Token 静默）
+  const s4Done = await renderWithRealRuntime(makeBaseline({
+    关系: {
+      阶段索引: 4,
+      当前阶段任务: { 好感达标: true, 破冰谈心: true, 咖啡馆偶遇或约会: true, 真诚安抚烦恼: true, 正式告白回应: true },
+    },
+  }))
+  assert.equal(s4Done.trim(), '', '阶段 4 应渲染为空串')
 })
