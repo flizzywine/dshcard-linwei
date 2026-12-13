@@ -80,11 +80,11 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
     '/关系/阶段好感上限',
     '/关系/当前阶段任务/好感达标',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
-    '/_门控/时空注入计数',
-    '/_门控/应当注入时空',
-    '/_门控/距上次时空注入轮数',
-    '/_门控/应当注入日程',
-    '/_门控/应当注入地点',
+    '/系统门控/时空注入计数',
+    '/系统门控/应当注入时空',
+    '/系统门控/距上次时空注入轮数',
+    '/系统门控/应当注入日程',
+    '/系统门控/应当注入地点',
   ],
   coManaged: [
     '/关系/好感度',
@@ -183,10 +183,11 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
 
 /**
  * [纯程序多维注入门控]
- * 维护 /_门控/*（codeOnly，后台 LLM 与状态栏均不可见），统一控制前台 3 条按需 EJS 动态条目的放行与静默：
+ * 维护 /系统门控/*（codeOnly，后台 LLM 与状态栏均不可见），统一控制前台 3 条按需 EJS 动态条目的放行与静默：
  * 1) 应当注入时空：跨日、跨时段、本轮经过分钟 >= 30、主角或林微位置/在场变化、或距上次注入轮数 >= 5 时放行并递增计数；其余短对话静默；
  * 2) 应当注入日程：跨日、日程段切换或陪伴延后说明变化时放行，其余轮次静默；
- * 3) 应当注入地点：主角/林微地点变化或阶段晋升解锁新地点时放行，其余轮次静默。
+ * 3) 应当注入地点：主角/林微地点变化或阶段晋升解锁新地点时放行，其余轮次静默；
+ * 4) 兼容旧局兜底：若旧局 stat_data 快照中尚无 系统门控 对象（官方 MVU 严格 schema 禁止凭空新增顶层键），安全跳过写入。
  */
 export function evaluateInjectionGates({
   baseline,
@@ -195,6 +196,11 @@ export function evaluateInjectionGates({
   dailyRes,
   nextStageIdx,
 }) {
+  const gateState = state?.系统门控
+  if (!gateState || typeof gateState !== 'object' || Array.isArray(gateState)) {
+    return {}
+  }
+
   const prevSlot = String(baseline?.时空?.时段 || resolveTimeSlot(baseline?.时空?.当前时间))
   const nextSlot = resolveTimeSlot(timeRes.nextTime)
   const prevHeroLoc = String(baseline?.时空?.主角位置 || '')
@@ -206,8 +212,8 @@ export function evaluateInjectionGates({
   )
   const nextPresence = resolvePresenceStatus(timeRes.nextTime, nextHeroLoc, curLinweiLoc)
 
-  const prevGap = Math.max(0, Math.floor(Number(baseline?._门控?.距上次时空注入轮数) || 0))
-  const prevCount = Math.max(0, Math.floor(Number(baseline?._门控?.时空注入计数) || 0))
+  const prevGap = Math.max(0, Math.floor(Number(baseline?.系统门控?.距上次时空注入轮数 ?? gateState.距上次时空注入轮数) || 0))
+  const prevCount = Math.max(0, Math.floor(Number(baseline?.系统门控?.时空注入计数 ?? gateState.时空注入计数) || 0))
 
   const locationChanged = prevHeroLoc !== nextHeroLoc || prevLinweiLoc !== curLinweiLoc
   const shouldInjectTimeSpace =
@@ -234,17 +240,17 @@ export function evaluateInjectionGates({
   const shouldInjectLocations = locationChanged || curStageIdx !== prevStageIdx
 
   return {
-    '/_门控/应当注入时空': shouldInjectTimeSpace,
+    '/系统门控/应当注入时空': shouldInjectTimeSpace,
     ...(shouldInjectTimeSpace
       ? {
-          '/_门控/时空注入计数': prevCount + 1,
-          '/_门控/距上次时空注入轮数': 0,
+          '/系统门控/时空注入计数': prevCount + 1,
+          '/系统门控/距上次时空注入轮数': 0,
         }
       : {
-          '/_门控/距上次时空注入轮数': prevGap + 1,
+          '/系统门控/距上次时空注入轮数': prevGap + 1,
         }),
-    '/_门控/应当注入日程': shouldInjectSchedule,
-    '/_门控/应当注入地点': shouldInjectLocations,
+    '/系统门控/应当注入日程': shouldInjectSchedule,
+    '/系统门控/应当注入地点': shouldInjectLocations,
   }
 }
 

@@ -113,6 +113,8 @@ function runControllerTurn({ baseline, llmOperations = [], storyText = '', turn 
 
   return {
     state,
+    tickSet: tickOut?.set || {},
+    deriveSet: deriveOut?.set || {},
     signals: [...(modOut?.signals || []), ...(tickOut?.signals || []), ...(deriveOut?.signals || [])],
     modulated: modOut?.modulated || [],
   }
@@ -372,39 +374,39 @@ function renderEjsTemplate(template, statData) {
   return new Function('getvar', code)(getvar)
 }
 
-test('纯程序门控 /_门控/*：短对话静默、满 5 轮防遗忘、跨时段/日程切换/地点变化/阶段晋升放行', () => {
+test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗忘、跨时段/日程切换/地点变化/阶段晋升放行', () => {
   // 1) Normal short turn (default +2 min, same slot, same location) -> all 3 gates silent, gap increments
   let cur = makeBaseline({ 时空: { 累计天数: 1, 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' } })
   for (let i = 1; i <= 5; i++) {
     const res = runControllerTurn({ baseline: cur, llmOperations: [], turn: i })
-    assert.equal(res.state._门控.应当注入时空, false, `quiet turn ${i} should silence time-space`)
-    assert.equal(res.state._门控.应当注入日程, false, `quiet turn ${i} should silence schedule`)
-    assert.equal(res.state._门控.应当注入地点, false, `quiet turn ${i} should silence locations`)
-    assert.equal(res.state._门控.距上次时空注入轮数, i)
-    assert.equal(res.state._门控.时空注入计数, 1)
+    assert.equal(res.state.系统门控.应当注入时空, false, `quiet turn ${i} should silence time-space`)
+    assert.equal(res.state.系统门控.应当注入日程, false, `quiet turn ${i} should silence schedule`)
+    assert.equal(res.state.系统门控.应当注入地点, false, `quiet turn ${i} should silence locations`)
+    assert.equal(res.state.系统门控.距上次时空注入轮数, i)
+    assert.equal(res.state.系统门控.时空注入计数, 1)
     cur = res.state
   }
 
   // 2) Next turn (prevGap === 5) triggers anti-forgetting time-space injection and resets gap
   const antiForget = runControllerTurn({ baseline: cur, llmOperations: [], turn: 6 })
-  assert.equal(antiForget.state._门控.应当注入时空, true)
-  assert.equal(antiForget.state._门控.时空注入计数, 2)
-  assert.equal(antiForget.state._门控.距上次时空注入轮数, 0)
-  assert.equal(antiForget.state._门控.应当注入日程, false)
-  assert.equal(antiForget.state._门控.应当注入地点, false)
+  assert.equal(antiForget.state.系统门控.应当注入时空, true)
+  assert.equal(antiForget.state.系统门控.时空注入计数, 2)
+  assert.equal(antiForget.state.系统门控.距上次时空注入轮数, 0)
+  assert.equal(antiForget.state.系统门控.应当注入日程, false)
+  assert.equal(antiForget.state.系统门控.应当注入地点, false)
 
   // 3) Schedule slot switch (13:25 -> 13:35) triggers schedule + location + time-space gates
   const beforeSwitch = makeBaseline({
     时空: { 当前时间: '13:25', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
-    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
   })
   const switched = runControllerTurn({
     baseline: beforeSwitch,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
   })
-  assert.equal(switched.state._门控.应当注入日程, true)
-  assert.equal(switched.state._门控.应当注入地点, true)
-  assert.equal(switched.state._门控.应当注入时空, true)
+  assert.equal(switched.state.系统门控.应当注入日程, true)
+  assert.equal(switched.state.系统门控.应当注入地点, true)
+  assert.equal(switched.state.系统门控.应当注入时空, true)
 
   // 4) Stage promotion unlocks new locations -> triggers 应当注入地点 even without moving
   const readyPromote = makeBaseline({
@@ -416,14 +418,43 @@ test('纯程序门控 /_门控/*：短对话静默、满 5 轮防遗忘、跨时
       阶段好感上限: 25,
       当前阶段任务: { 好感达标: true, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
-    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 1, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 1, 应当注入日程: false, 应当注入地点: false },
   })
   const promoted = runControllerTurn({
     baseline: readyPromote,
     llmOperations: [{ op: 'replace', path: '/stat_data/关系/当前阶段任务/破冰谈心', value: true }],
   })
   assert.equal(promoted.state.关系.阶段索引, 2)
-  assert.equal(promoted.state._门控.应当注入地点, true)
+  assert.equal(promoted.state.系统门控.应当注入地点, true)
+})
+
+test('兼容旧局兜底：缺少 系统门控 顶层键时控制器安全跳过门控写入，不产生无效 replace 操作', () => {
+  const legacyBaseline = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+    关系: { 好感度: 15, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
+  })
+  delete legacyBaseline.系统门控
+  assert.deepEqual(Object.keys(legacyBaseline), ['时空', '日程', '生理周期', '关系', '记忆与扩展'])
+
+  const res = runControllerTurn({
+    baseline: legacyBaseline,
+    llmOperations: [
+      { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 15 },
+      { op: 'delta', path: '/stat_data/关系/好感度', value: 3 },
+    ],
+    storyText: '两人在客厅轻松聊了几句合租作息。',
+    turn: 1,
+  })
+
+  const emittedPaths = [...Object.keys(res.tickSet), ...Object.keys(res.deriveSet)]
+  assert.equal(
+    emittedPaths.some(p => p.includes('系统门控') || p.includes('_门控')),
+    false,
+    '旧局缺少 系统门控 时不得发出任何门控 replace 路径',
+  )
+  assert.equal('系统门控' in res.state, false)
+  assert.equal(res.state.时空.当前时间, '12:15')
+  assert.equal(res.state.关系.好感度, 18)
 })
 
 test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲染与 0 Token 空串静默', () => {
@@ -450,7 +481,7 @@ test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲�
 
   // 03 / 04 / 05 gated entries: empty string when gates are false
   const silentState = makeBaseline({
-    _门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
   })
   assert.equal(renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], silentState).trim(), '')
   assert.equal(renderEjsTemplate(byComment['04_[动态] 今日日程与去向'], silentState).trim(), '')
@@ -459,7 +490,7 @@ test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲�
   // 03 / 04 / 05 when gates are true
   const openStateS1 = makeBaseline({
     关系: { 阶段索引: 1 },
-    _门控: { 时空注入计数: 2, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+    系统门控: { 时空注入计数: 2, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
   })
   const tsOut = renderEjsTemplate(byComment['03_[动态] 当前时空与在场'], openStateS1)
   assert.match(tsOut, /第 1 天 · 周一 12:00（午后）/)
@@ -476,7 +507,7 @@ test('5 条 EJS 动态世界书条目：按阶段/生理周期/门控精准渲�
   const openStateS3 = makeBaseline({
     关系: { 阶段索引: 3 },
     时空: { 主角位置: '街角咖啡馆' },
-    _门控: { 时空注入计数: 3, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+    系统门控: { 时空注入计数: 3, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
   })
   const locOutS3 = renderEjsTemplate(byComment['05_[动态] 当前可用地点'], openStateS3)
   assert.match(locOutS3, /林微卧室/)

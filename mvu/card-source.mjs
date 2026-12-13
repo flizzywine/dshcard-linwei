@@ -158,7 +158,7 @@ export const initialVariables = {
       },
     },
   },
-  _门控: {
+  系统门控: {
     时空注入计数: 1,
     应当注入时空: true,
     距上次时空注入轮数: 0,
@@ -267,7 +267,7 @@ export function buildMvuCodeEntries() {
       comment: '01_[mvu_code] 时空推进与跨日级联',
       insertion_order: 201,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间、/时空/累计天数、/时空/星期、/时空/时段、/时空/是否同处一室 的自动推进与派生计算，以及 /_门控/* 多维纯程序注入门控（时空/日程/地点）。',
+        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间、/时空/累计天数、/时空/星期、/时空/时段、/时空/是否同处一室 的自动推进与派生计算，以及 /系统门控/* 多维纯程序注入门控（时空/日程/地点，含旧局无门控键时的安全跳过兜底）。',
       fns: [advanceTimeAndDay, deriveTimeSpaceFields, evaluateInjectionGates],
     },
     {
@@ -342,7 +342,7 @@ export const dynamicWorldbookEntries = [
     comment: '03_[动态] 当前时空与在场',
     insertion_order: 93,
     content: [
-      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入时空", { defaults: false })); -%>',
+      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入时空", { defaults: false })); -%>',
       '<% if (shouldInject) { -%>',
       '<% const day = getvar("stat_data.时空.累计天数", { defaults: 1 }); -%>',
       '<% const weekday = getvar("stat_data.时空.星期", { defaults: "周一" }); -%>',
@@ -362,7 +362,7 @@ export const dynamicWorldbookEntries = [
     comment: '04_[动态] 今日日程与去向',
     insertion_order: 94,
     content: [
-      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入日程", { defaults: false })); -%>',
+      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入日程", { defaults: false })); -%>',
       '<% if (shouldInject) { -%>',
       '<% const activity = getvar("stat_data.日程.林微当前去向", { defaults: "" }); -%>',
       '<% const delay = String(getvar("stat_data.日程.陪伴延后说明", { defaults: "无" })); -%>',
@@ -377,7 +377,7 @@ export const dynamicWorldbookEntries = [
     comment: '05_[动态] 当前可用地点',
     insertion_order: 95,
     content: [
-      '<% const shouldInject = Boolean(getvar("stat_data._门控.应当注入地点", { defaults: false })); -%>',
+      '<% const shouldInject = Boolean(getvar("stat_data.系统门控.应当注入地点", { defaults: false })); -%>',
       '<% if (shouldInject) { -%>',
       '<% const stageIdx = Number(getvar("stat_data.关系.阶段索引", { defaults: 1 })); -%>',
       '<% const heroLoc = String(getvar("stat_data.时空.主角位置", { defaults: "客厅画架" })); -%>',
