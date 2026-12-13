@@ -523,9 +523,12 @@ export function registerLinweiPhoneModule(ctx) {
   const tavern = ctx?.tavern
   if (!tavern) return
 
-  // 每局内存缓存与待结算缓冲：按轮快照存在 saveTurnData，整局轻量镜像存在 saveGameData
-  const cache = new Map() // gameId -> { turn, state, dirty, pending }
-  const gauges = new Map() // gameId -> { phoneTurn, mirror }
+  // 每局内存缓存与待落盘缓冲：
+  // - pendingByGame: 独立于 cache，记录前台生成期间由工具产生的未锚定状态，绝不被 loadPhoneState 覆盖；
+  // - 同时镜像到 saveGameData.pending，确保热重载/刷新/重启后也能恢复并自愈刷盘到 saveTurnData。
+  const cache = new Map() // gameId -> { turn, state }
+  const pendingByGame = new Map() // gameId -> { baseTurn, targetTurn, state, at }
+  const gauges = new Map() // gameId -> { phoneTurn, mirror, pending }
   const flushQueue = new Map()
 
   async function readGauge(gameId) {
@@ -563,11 +566,12 @@ export function registerLinweiPhoneModule(ctx) {
             textVersion: live.textVersion ?? null,
             generating: live.generating === true,
             settling: live.settling === true,
+            settled: live.settled === true,
           }
         }
       }
     } catch {}
-    return { turn: 0, textVersion: null, generating: false, settling: false }
+    return { turn: 0, textVersion: null, generating: false, settling: false, settled: false }
   }
 
   async function readTurnStatData(gameId, turnHint = 0) {
@@ -596,41 +600,123 @@ export function registerLinweiPhoneModule(ctx) {
     return extractLinweiPhoneContext(statData)
   }
 
+  async function commitTurnSnapshot(gameId, clean, { turn, textVersion } = {}) {
+    const at = new Date().toISOString()
+    let savedTurn = false
+    if (turn >= 1 && typeof tavern.saveTurnData === 'function') {
+      try {
+        await tavern.saveTurnData({
+          gameId,
+          turn,
+          ...(textVersion ? { textVersion } : {}),
+          data: { phone: clean, at },
+        })
+        savedTurn = true
+      } catch (err) {
+        if (err?.code === 'TAVERN_PLUGIN_STALE_VERSION') {
+          try {
+            await tavern.saveTurnData({
+              gameId,
+              turn,
+              data: { phone: clean, at },
+            })
+            savedTurn = true
+          } catch {}
+        }
+      }
+    }
+    const gauge = await readGauge(gameId)
+    const anchoredTurn = Math.max(1, turn || 1)
+    gauge.phoneTurn = anchoredTurn
+    gauge.mirror = { turn: anchoredTurn, phone: clean, at }
+    delete gauge.pending
+    pendingByGame.delete(gameId)
+    await flushGauge(gameId)
+    cache.set(gameId, { turn: anchoredTurn, state: clean })
+    return { savedTurn, turn: anchoredTurn }
+  }
+
+  async function resolvePendingFor(gameId) {
+    const mem = pendingByGame.get(gameId)
+    if (mem) return mem
+    const gauge = await readGauge(gameId)
+    if (gauge?.pending?.phone) {
+      const restored = {
+        baseTurn: Math.max(0, Math.floor(Number(gauge.pending.baseTurn) || 0)),
+        targetTurn: Math.max(1, Math.floor(Number(gauge.pending.targetTurn) || 1)),
+        state: sanitizePhoneState(gauge.pending.phone),
+        at: String(gauge.pending.at || new Date().toISOString()),
+      }
+      pendingByGame.set(gameId, restored)
+      return restored
+    }
+    return null
+  }
+
   async function loadPhoneState(gameId, turnOverride = null) {
     const head = await readTurnHead(gameId)
     const targetTurn = turnOverride !== null ? Math.max(0, Math.floor(Number(turnOverride) || 0)) : head.turn
 
+    // 优先检查是否有未锚定到 saveTurnData 的前台工具写入（内存或 saveGameData.pending）：
+    // 绝不让生成结束→结算前的窗口期读回旧轮快照把工具写入覆盖掉。
+    const pending = await resolvePendingFor(gameId)
+    if (pending && (turnOverride === null || targetTurn >= pending.baseTurn)) {
+      if (!head.generating && !head.settling && head.turn >= pending.targetTurn) {
+        // 自愈刷盘：若热重载/事件错过导致 onTurnSettled 未刷盘，此时立刻落盘锚定到该轮 saveTurnData
+        await commitTurnSnapshot(gameId, pending.state, { turn: head.turn, textVersion: head.textVersion })
+        return { state: pending.state, turn: head.turn, head }
+      }
+      return { state: pending.state, turn: Math.max(targetTurn, pending.baseTurn), head }
+    }
+
     const cached = cache.get(gameId)
-    if (cached) {
-      if (cached.pending && head.generating) return { state: cached.state, turn: targetTurn, head }
-      if (cached.turn === targetTurn) return { state: cached.state, turn: targetTurn, head }
+    if (cached && cached.turn === targetTurn) {
+      return { state: cached.state, turn: targetTurn, head }
     }
 
     const gauge = await readGauge(gameId)
+    let turnRecord = null
     if (targetTurn >= 1 && typeof tavern.readTurnData === 'function') {
-      const start = Math.min(targetTurn, gauge.phoneTurn ?? targetTurn)
-      for (let jump = 0, at = start; jump < WALK_JUMPS && at >= 1; jump += 1, at -= WALK_STEP) {
-        let record = null
-        try {
-          record = await tavern.readTurnData({ gameId, turn: at })
-        } catch {
-          break
+      try {
+        const direct = await tavern.readTurnData({ gameId, turn: targetTurn })
+        if (direct?.data?.phone) turnRecord = direct
+      } catch {}
+      if (!turnRecord) {
+        const start = Math.min(targetTurn, gauge.phoneTurn ?? targetTurn)
+        for (let jump = 0, at = start; jump < WALK_JUMPS && at >= 1; jump += 1, at -= WALK_STEP) {
+          let record = null
+          try {
+            record = await tavern.readTurnData({ gameId, turn: at })
+          } catch {
+            break
+          }
+          if (record?.data?.phone) {
+            turnRecord = record
+            break
+          }
+          if (at === 1) break
         }
-        if (record?.data?.phone) {
-          const state = sanitizePhoneState(record.data.phone)
-          cache.set(gameId, { turn: targetTurn, state, pending: false })
-          return { state, turn: targetTurn, head }
-        }
-        if (at === 1) break
       }
     }
 
     const mirrorTurn = Number(gauge.mirror?.turn) || 0
-    const state =
-      gauge.mirror?.phone && mirrorTurn <= Math.max(1, targetTurn)
-        ? sanitizePhoneState(gauge.mirror.phone)
-        : createInitialPhoneState()
-    cache.set(gameId, { turn: targetTurn, state, pending: false })
+    const canUseMirror = Boolean(gauge.mirror?.phone) && mirrorTurn <= Math.max(1, targetTurn)
+
+    let state
+    if (turnRecord?.data?.phone) {
+      // 若同时间线最新轮存在更新的 mirror（如 saveTurnData 曾因轮次未就绪失败），以较新轮为准；回退时严格以 turnRecord 为准
+      if (canUseMirror && mirrorTurn > turnRecord.turn && targetTurn === head.turn) {
+        state = sanitizePhoneState(gauge.mirror.phone)
+      } else {
+        state = sanitizePhoneState(turnRecord.data.phone)
+      }
+    } else if (canUseMirror) {
+      state = sanitizePhoneState(gauge.mirror.phone)
+    } else {
+      state = createInitialPhoneState()
+    }
+
+    cache.set(gameId, { turn: targetTurn, state })
     return { state, turn: targetTurn, head }
   }
 
@@ -656,42 +742,25 @@ export function registerLinweiPhoneModule(ctx) {
   async function persistPhoneState(gameId, nextState, context, { head, fromTool = false, reason = 'update' } = {}) {
     const clean = sanitizePhoneState(nextState)
     const liveHead = head || (await readTurnHead(gameId))
+    const now = new Date().toISOString()
 
-    // 前台流式生成期间由工具写入：先挂内存缓冲并立刻 publishState 刷新面板，
-    // 待 onTurnSettled 拿到最终 turn/textVersion 后落盘到 saveTurnData，保证回退/重生成 100% 干净。
-    if (fromTool && liveHead.generating) {
-      cache.set(gameId, { turn: liveHead.turn, state: clean, pending: true })
+    // 前台流式生成/结算期间由工具写入：
+    // 1. 立刻落盘到 saveGameData.pending（保证刷新、热重载、重启绝不丢失）；
+    // 2. 挂入独立 pendingByGame 缓冲并立刻 publishState 刷新面板；
+    // 3. 待 onTurnSettled 拿到最终 (turn, textVersion) 后正式写入 saveTurnData 锚定时间线，
+    //    不污染上一轮的 saveTurnData 快照，确保剧情回退/重生成 100% 干净。
+    if (fromTool && (liveHead.generating || liveHead.settling)) {
+      const targetTurn = liveHead.settled ? liveHead.turn + 1 : Math.max(1, liveHead.turn)
+      const pendingEntry = { baseTurn: liveHead.turn, targetTurn, state: clean, at: now }
+      pendingByGame.set(gameId, pendingEntry)
+      const gauge = await readGauge(gameId)
+      gauge.pending = { baseTurn: liveHead.turn, targetTurn, phone: clean, at: now }
+      await flushGauge(gameId)
       await publishPhone(gameId, clean, context, reason)
       return { ok: true, deferred: true }
     }
 
-    if (liveHead.turn >= 1 && typeof tavern.saveTurnData === 'function') {
-      try {
-        await tavern.saveTurnData({
-          gameId,
-          turn: liveHead.turn,
-          ...(liveHead.textVersion ? { textVersion: liveHead.textVersion } : {}),
-          data: { phone: clean, at: new Date().toISOString() },
-        })
-      } catch (err) {
-        if (err?.code === 'TAVERN_PLUGIN_STALE_VERSION') {
-          try {
-            await tavern.saveTurnData({
-              gameId,
-              turn: liveHead.turn,
-              data: { phone: clean, at: new Date().toISOString() },
-            })
-          } catch {}
-        }
-      }
-    }
-
-    const gauge = await readGauge(gameId)
-    gauge.phoneTurn = Math.max(1, liveHead.turn || 1)
-    gauge.mirror = { turn: gauge.phoneTurn, phone: clean, at: new Date().toISOString() }
-    await flushGauge(gameId)
-
-    cache.set(gameId, { turn: liveHead.turn, state: clean, pending: false })
+    await commitTurnSnapshot(gameId, clean, { turn: liveHead.turn, textVersion: liveHead.textVersion })
     await publishPhone(gameId, clean, context, reason)
     return { ok: true, deferred: false }
   }
@@ -822,17 +891,44 @@ export function registerLinweiPhoneModule(ctx) {
   // 3. 时间线回退 / 重生成 / 分叉 / 结算同步
   const invalidateGame = async gameId => {
     if (!gameId) return
+    pendingByGame.delete(gameId)
     cache.delete(gameId)
+    const gauge = await readGauge(gameId).catch(() => null)
+    if (gauge?.pending) {
+      delete gauge.pending
+      await flushGauge(gameId)
+    }
     gauges.delete(gameId)
     const { state } = await loadPhoneState(gameId).catch(() => ({ state: createInitialPhoneState() }))
     const context = await readCurrentContext(gameId).catch(() => extractLinweiPhoneContext(null))
     await publishPhone(gameId, state, context, 'timeline-changed')
   }
 
+  const settleGameTurn = async ({ gameId, turn, textVersion, variables } = {}) => {
+    if (!gameId) return
+    const context = variables
+      ? extractLinweiPhoneContext(variables)
+      : await readCurrentContext(gameId, turn)
+    const pending = await resolvePendingFor(gameId)
+    if (pending && (!turn || turn >= pending.baseTurn)) {
+      const targetTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : pending.targetTurn
+      await commitTurnSnapshot(gameId, pending.state, { turn: targetTurn, textVersion })
+      await publishPhone(gameId, pending.state, context, 'turn-settled')
+      return
+    }
+    const { state } = await loadPhoneState(gameId, turn || null)
+    await publishPhone(gameId, state, context, 'turn-settled')
+  }
+
   if (typeof tavern.on === 'function') {
     try {
       tavern.on('story-rewound', ({ gameId }) => {
         void invalidateGame(gameId)
+      })
+    } catch {}
+    try {
+      tavern.on('turn-settled', payload => {
+        void settleGameTurn(payload)
       })
     } catch {}
   }
@@ -846,6 +942,7 @@ export function registerLinweiPhoneModule(ctx) {
   if (typeof tavern.onGameRemoved === 'function') {
     try {
       tavern.onGameRemoved(({ gameId }) => {
+        pendingByGame.delete(gameId)
         cache.delete(gameId)
         gauges.delete(gameId)
       })
@@ -853,23 +950,7 @@ export function registerLinweiPhoneModule(ctx) {
   }
   if (typeof tavern.onTurnSettled === 'function') {
     try {
-      tavern.onTurnSettled(async ({ gameId, turn, textVersion, variables }) => {
-        if (!gameId) return
-        const context = variables
-          ? extractLinweiPhoneContext(variables)
-          : await readCurrentContext(gameId, turn)
-        const cached = cache.get(gameId)
-        if (cached?.pending) {
-          await persistPhoneState(gameId, cached.state, context, {
-            head: { turn, textVersion, generating: false, settling: false },
-            fromTool: false,
-            reason: 'turn-settled',
-          })
-          return
-        }
-        const { state } = await loadPhoneState(gameId, turn)
-        await publishPhone(gameId, state, context, 'turn-settled')
-      })
+      tavern.onTurnSettled(payload => settleGameTurn(payload))
     } catch {}
   }
 

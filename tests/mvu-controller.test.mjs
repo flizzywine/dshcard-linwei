@@ -2198,3 +2198,176 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
     '旧版 <mvu-status/> iframe 替换正则应已移除避免重复渲染',
   )
 })
+
+test('随身手机持久化回归：前台生成中调 phone_wechat → 生成结束/结算窗口期读 phone:state → turn-settled → 插件冷重启不丢失，且回退可还原', async () => {
+  // 模拟宿主持久化磁盘存储（跨插件热重载/冷重启持久存在）
+  const turnDataStore = new Map() // `${turn}:${key}` -> data
+  let gameDataStore = null
+
+  let currentTurn = 3
+  let generating = false
+  let settling = false
+  let settled = true
+  const turnKeys = new Map([[3, 'v3']])
+  const turnVars = new Map([
+    [
+      3,
+      {
+        stat_data: makeBaseline({
+          时空: { 累计天数: 1, 当前时间: '12:15', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+          日程: { 林微在场状态: '同处一室' },
+        }),
+      },
+    ],
+  ])
+
+  function mountPluginInstance() {
+    const tools = new Map()
+    const handles = new Map()
+    const listeners = new Map()
+    const settledHandlers = []
+    const mockTavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(spec) {
+        tools.set(spec.name, spec)
+      },
+      turnSection() {},
+      handle(name, fn) {
+        handles.set(name, fn)
+      },
+      on(event, fn) {
+        listeners.set(event, fn)
+      },
+      onTurnSettled(fn) {
+        settledHandlers.push(fn)
+      },
+      onTimelineChanged() {},
+      onGameRemoved() {},
+      async getTurnState() {
+        return {
+          turn: currentTurn,
+          textVersion: turnKeys.get(currentTurn) || null,
+          generating,
+          settling,
+          settled,
+        }
+      },
+      async getTurn({ turn }) {
+        const vars = turnVars.get(turn)
+        return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
+      },
+      async saveTurnData({ turn, textVersion, data }) {
+        const key = turnKeys.get(turn)
+        if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
+        if (textVersion && textVersion !== key) {
+          throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
+        }
+        turnDataStore.set(`${turn}:${key}`, structuredClone(data))
+        return { turn, textVersion: key }
+      },
+      async readTurnData({ turn }) {
+        for (let t = turn; t >= 1; t -= 1) {
+          const key = turnKeys.get(t)
+          const hit = key ? turnDataStore.get(`${t}:${key}`) : null
+          if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
+        }
+        return null
+      },
+      async saveGameData({ data }) {
+        gameDataStore = structuredClone(data)
+      },
+      async readGameData() {
+        return structuredClone(gameDataStore)
+      },
+      async publishState() {},
+    }
+    linweiPlugin.apply({ tavern: mockTavern })
+    return { tools, handles, listeners, settledHandlers }
+  }
+
+  const gameId = 'game_persist_regression'
+  const inst1 = mountPluginInstance()
+
+  // Turn 3：陈言发微信
+  const sent = await inst1.handles.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '初次见面，请多关照❤️',
+  })
+  assert.equal(sent.ok, true)
+  assert.equal(sent.phone.messages.length, 1)
+  assert.equal(sent.phone.messages[0].status, 'unread')
+
+  // Turn 4 开始前台流式生成（此时 currentTurn 仍为 3，Turn 4 尚未落盘）
+  generating = true
+  settling = false
+  settled = true
+  const toolReply = JSON.parse(
+    await inst1.tools.get('phone_wechat').execute(
+      { text: '嗯...也请你多关照', emoji: '😊' },
+      { agent: { session: { id: gameId } } },
+    ),
+  )
+  assert.equal(toolReply.ok, true)
+  assert.equal(toolReply.markedReadCount, 1)
+
+  // 关键竞态窗口：正文刚写完、进入后台结算（generating=false, settling=true, turn=4），
+  // 此时前端刷新触发 phone:state，绝不能读回 Turn 3 旧快照把 pending 冲掉！
+  generating = false
+  settling = true
+  settled = false
+  currentTurn = 4
+  turnKeys.set(4, 'v4')
+  turnVars.set(4, turnVars.get(3))
+
+  const midSettlingState = await inst1.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(midSettlingState.phone.messages.length, 2, '结算窗口期内必须保留林微回复')
+  assert.equal(midSettlingState.phone.messages[0].status, 'read', '结算窗口期内陈言消息必须保持已读')
+  assert.equal(midSettlingState.phone.messages[1].text, '嗯...也请你多关照')
+
+  // Turn 4 结算完成，onTurnSettled 正式写入 saveTurnData(turn=4, key='v4')
+  settling = false
+  settled = true
+  for (const fn of inst1.settledHandlers) {
+    await fn({ gameId, turn: 4, textVersion: 'v4', variables: turnVars.get(4) })
+  }
+
+  // 模拟插件冷重启 / 页面刷新（全新实例、内存 cache 与 pendingByGame 全部清空）
+  const inst2 = mountPluginInstance()
+  const afterReload = await inst2.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterReload.phone.messages.length, 2, '冷重启后林微第 4 轮回复绝不能丢失')
+  assert.equal(afterReload.phone.messages[0].status, 'read', '冷重启后陈言消息必须仍为已读')
+  assert.equal(afterReload.phone.messages[1].text, '嗯...也请你多关照')
+  assert.equal(afterReload.phone.messages[1].emoji, '😊')
+
+  // 模拟自愈场景：Turn 5 生成中调 phone_wechat 后未触发 onTurnSettled 就直接冷重启
+  generating = true
+  settling = false
+  settled = true
+  await inst2.tools.get('phone_wechat').execute(
+    { text: '下午一起去咖啡馆吗？' },
+    { agent: { session: { id: gameId } } },
+  )
+  generating = false
+  settling = false
+  settled = true
+  currentTurn = 5
+  turnKeys.set(5, 'v5')
+  turnVars.set(5, turnVars.get(4))
+
+  const inst3 = mountPluginInstance()
+  const afterSelfHeal = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterSelfHeal.phone.messages.length, 3, '错过 onTurnSettled 后冷重启也应自愈恢复并刷盘')
+  assert.equal(afterSelfHeal.phone.messages[2].text, '下午一起去咖啡馆吗？')
+  assert.ok(turnDataStore.has('5:v5'), '自愈应把第 5 轮手机快照正式写入 saveTurnData')
+
+  // 剧情回退到 Turn 3：仍能 100% 准确回到第 3 轮快照（只有陈言 1 条未读）
+  currentTurn = 3
+  turnKeys.delete(4)
+  turnKeys.delete(5)
+  inst3.listeners.get('story-rewound')?.({ gameId })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  const afterRewind = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterRewind.phone.messages.length, 1, '回退到第 3 轮应还原第 3 轮快照')
+  assert.equal(afterRewind.phone.messages[0].status, 'unread')
+})
