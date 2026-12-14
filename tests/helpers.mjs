@@ -7,8 +7,8 @@ import { initialVariables } from '../mvu/card-source.mjs'
 
 export function resolveDshTavernDomainModule(relPath) {
   const candidates = [
-    `/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/${relPath}`,
     `/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/${relPath}`,
+    `/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/${relPath}`,
   ]
   const found = candidates.find(p => existsSync(p))
   assert.ok(found, `dsh-tavern domain module ${relPath} should exist`)

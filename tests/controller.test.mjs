@@ -881,8 +881,8 @@ test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runti
   assert.ok(scheduleEntry, '[日程] 今日日程与去向 should exist')
 
   const runtimeCandidates = [
-    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/server-template-runtime.js',
     '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/server-template-runtime.js',
+    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/server-template-runtime.js',
   ]
   const runtimePath = runtimeCandidates.find(p => existsSync(p))
   assert.ok(runtimePath, 'dsh-tavern server-template-runtime.js should exist')
@@ -957,8 +957,8 @@ test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runti
 
 test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展示视图彻底隐藏，正常变量变更不受影响', async () => {
   const visCandidates = [
-    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/mvu-visibility.js',
     '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/mvu-visibility.js',
+    '/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/mvu-visibility.js',
   ]
   const visPath = visCandidates.find(p => existsSync(p))
   assert.ok(visPath, 'dsh-tavern mvu-visibility.js should exist')
