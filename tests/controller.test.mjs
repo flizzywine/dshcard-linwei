@@ -2195,3 +2195,14 @@ test('关键记忆数组规范化回归：自动兼容 add/-、insert、单字�
   assert.match(memRuleEntry.content, /扁平字符串数组/)
   assert.match(memRuleEntry.content, /勿用 add \/ -/)
 })
+
+test('角色描述与全局场景回归：固定男主「陈言」、不含 {{user}} 替换冲突病句，且清空卡片级 scenario', () => {
+  const card = buildMvuCard()
+  const desc = card.data.description
+  assert.match(desc, /玩家扮演男主角「陈言」/)
+  assert.match(desc, /不得代替玩家（陈言）发言/)
+  assert.doesNotMatch(desc, /\{\{user\}\}\s*扮演/, '禁止出现 {{user}} 扮演，避免替换为默认「你」后与前文冲突')
+  assert.doesNotMatch(desc, /代替\s*\{\{user\}\}/, '禁止出现代替{{user}}，避免替换为默认「你」后语义冲突')
+  assert.doesNotMatch(JSON.stringify(card), /\{\{user\}\}/, '卡片产物中不应残留易与「你」冲突的 {{user}} 模板')
+  assert.equal(card.data.scenario, '', '卡片级 scenario 应清空，避免覆盖开场 2/3 的多日时空设定')
+})
