@@ -4957,7 +4957,12 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
       return rec
     },
     async publishState() {},
-    async getReplyPrefix() {
+    async getReplyPrefix({ turn } = {}) {
+      // 模拟真实宿主 readReplyPrefix：不传 turn 时返回当前运行 attempt（Step 1 为空串）；
+      // 若误传 storyTurn=6，会命中历史 native attempt 6 的旧 5 段正文导致锚点掉到文末！
+      if (turn === 6) {
+        return '旧段一\n\n旧段二\n\n旧段三\n\n旧段四\n\n“这样以后谁忘了，一看就知道，不用猜。”'
+      }
       return ''
     },
     async publishStreamingMedia({ gameId: gid, turn, item }) {
@@ -5049,6 +5054,8 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   assert.equal(toolRes.gameTime, '第1天 12:17', '应从 Turn 5 继承真实游戏时间，而非回退到 12:00')
   assert.equal(streamingCalls.length, 1)
   assert.equal(streamingCalls[0].turn, 6, '流式内嵌卡片应绑定逻辑 storyTurn=6 而非 attempt=7')
+  assert.equal(streamingCalls[0].item.anchor, '', 'Step 1 无前缀文本调工具应锚定在开头而非误读旧轮正文')
+  assert.deepEqual(streamingCalls[0].item.anchorPoint, { para: 0, end: 0 })
   assert.equal(streamingCalls[0].item.data.sender, 'player')
   assert.equal(streamingCalls[0].item.data.text, '收到，不问了')
 
@@ -5081,6 +5088,8 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   assert.equal(attachedCalls.length, 1, 'onTurnSettled 应将「收到，不问了」内嵌卡片永久 attach 到 (turn=6, v6_new)')
   assert.equal(attachedCalls[0].turn, 6)
   assert.equal(attachedCalls[0].textVersion, 'v6_new')
+  assert.equal(attachedCalls[0].item.anchor, '')
+  assert.deepEqual(attachedCalls[0].item.anchorPoint, { para: 0, end: 0 })
   assert.equal(attachedCalls[0].item.data.sender, 'player')
   assert.equal(attachedCalls[0].item.data.text, '收到，不问了')
 

@@ -1571,18 +1571,15 @@ export function registerLinweiPhoneModule(ctx) {
     } catch {}
   }
 
-  async function readReplyPrefixSafe(gameId, activeTurn) {
+  async function readReplyPrefixSafe(gameId) {
     if (typeof tavern.getReplyPrefix !== 'function') return ''
     try {
-      const value = await tavern.getReplyPrefix({ gameId, turn: activeTurn })
+      // 不传 turn，让宿主按当前运行中的原生 attempt（agent.phase.turn）读取前缀；
+      // 重生成时 storyTurn 与原生 attempt 编号不同，若传 storyTurn 会误读到旧轮次的历史正文导致锚点漂移。
+      const value = await tavern.getReplyPrefix({ gameId })
       return String(value ?? '')
     } catch {
-      try {
-        const value = await tavern.getReplyPrefix({ gameId })
-        return String(value ?? '')
-      } catch {
-        return ''
-      }
+      return ''
     }
   }
 
@@ -1799,7 +1796,7 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
-          const replyPrefix = await readReplyPrefixSafe(gameId, activeTurn)
+          const replyPrefix = await readReplyPrefixSafe(gameId)
           const anchorInfo = buildInlineAnchorFromPrefix(replyPrefix)
           const mediaItem = buildWechatMediaItem(res.message, anchorInfo)
           await persistPhoneState(gameId, res.state, context, {
@@ -1884,7 +1881,7 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
-          const replyPrefix = await readReplyPrefixSafe(gameId, activeTurn)
+          const replyPrefix = await readReplyPrefixSafe(gameId)
           const anchorInfo = buildInlineAnchorFromPrefix(replyPrefix)
           const mediaItem = buildMomentMediaItem(res, context, anchorInfo)
           await persistPhoneState(gameId, res.state, context, {
