@@ -947,6 +947,7 @@ window.__ModuleLoader__.load({
   text-align: left;
   cursor: pointer;
   white-space: normal;
+  overflow-wrap: anywhere;
   word-break: break-word;
   transition: border-color 140ms ease, background 140ms ease;
 }
@@ -974,6 +975,7 @@ window.__ModuleLoader__.load({
   display: block;
   width: 100%;
   white-space: normal;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 .lw-cand-send {
@@ -1012,9 +1014,32 @@ window.__ModuleLoader__.load({
   border-color: color-mix(in srgb, var(--lp-err) 40%, transparent);
   background: color-mix(in srgb, var(--lp-err) 10%, var(--lp-card-bg));
 }
-.lw-composer { display: flex; align-items: center; gap: 6px; padding: 5px 9px 7px; background: var(--lp-topbar-bg); flex: none; }
+.lw-composer { display: flex; align-items: flex-end; gap: 6px; padding: 5px 9px 7px; background: var(--lp-topbar-bg); flex: none; }
 .lw-pill-input { flex: 1 1 auto; min-width: 0; border-radius: 999px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 11px; outline: none; }
 .lw-pill-input:focus-visible { border-color: var(--rose); }
+.lw-chat-textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 92px;
+  border-radius: 15px;
+  border: 1px solid var(--lp-input-border);
+  background: var(--lp-input-bg);
+  color: var(--lp-screen-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 5.5px 11px;
+  outline: none;
+  resize: none;
+  overflow-y: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-sizing: border-box;
+}
+.lw-chat-textarea:focus-visible { border-color: var(--rose); }
+.lw-cmt-textarea { max-height: 76px; }
 .lw-send-circle { appearance: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: linear-gradient(135deg, #34c759, #1fb148); color: #fff; font-size: 14px; font-weight: 800; display: grid; place-items: center; cursor: pointer; flex: none; }
 .lw-send-circle:disabled { opacity: 0.42; cursor: not-allowed; }
 .lw-readonly-note { text-align: center; padding: 6px 10px; font-size: 10.5px; color: var(--lp-screen-subtle); border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); }
@@ -1025,7 +1050,7 @@ window.__ModuleLoader__.load({
 .lw-cover-name { font-size: 14px; font-weight: 800; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.2); }
 .lw-cover-bio { font-size: 10.5px; opacity: 0.9; }
 .lw-post-box { margin: 0 10px; padding: 9px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--rose) 48%, transparent); background: var(--lp-card-bg); display: flex; flex-direction: column; gap: 6px; }
-.lw-textarea { width: 100%; min-height: 52px; resize: vertical; border-radius: 9px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 8px; outline: none; }
+.lw-textarea { width: 100%; min-height: 52px; resize: vertical; border-radius: 9px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 8px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; box-sizing: border-box; }
 .lw-post-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--lp-screen-muted); cursor: pointer; }
 .lw-moment-card { margin: 0 10px; padding: 9px 10px; border-radius: 13px; border: 1px solid var(--lp-card-border); background: var(--lp-card-bg); display: flex; gap: 8px; }
@@ -1044,7 +1069,7 @@ window.__ModuleLoader__.load({
 .lw-cmt-author { font-weight: 700; color: var(--lp-screen-ink); }
 .lw-cmt-time { margin-left: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); }
 .lw-cmt-form { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; }
-.lw-cmt-row { display: flex; gap: 5px; align-items: center; }
+.lw-cmt-row { display: flex; gap: 5px; align-items: flex-end; }
 
 /* 手机主屏 */
 .lw-homescreen { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 22px 16px 14px; }
@@ -1309,6 +1334,23 @@ window.__ModuleLoader__.load({
       else wechatCandidateCache.delete(key)
     }
 
+    const CHAT_TEXTAREA_MAX_HEIGHT = 92
+    const CMT_TEXTAREA_MAX_HEIGHT = 76
+
+    function syncTextareaHeight(el, maxHeight = CHAT_TEXTAREA_MAX_HEIGHT) {
+      if (!el || !el.style) return
+      el.style.height = 'auto'
+      const scrollH = Number(el.scrollHeight) || 0
+      if (scrollH > 0) {
+        const nextH = Math.min(maxHeight, scrollH)
+        el.style.height = `${nextH}px`
+        el.style.overflowY = scrollH > maxHeight ? 'auto' : 'hidden'
+      } else {
+        el.style.height = ''
+        el.style.overflowY = 'hidden'
+      }
+    }
+
     function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion, onUpdate }) {
       const [app, setApp] = useState('wechat')
       const [busy, setBusy] = useState(false)
@@ -1335,6 +1377,7 @@ window.__ModuleLoader__.load({
       const [selectedCandIdx, setSelectedCandIdx] = useState(() => (initialCached ? initialCached.selectedIdx : -1))
       const listRef = useRef(null)
       const chatInputRef = useRef(null)
+      const commentInputRef = useRef(null)
       const candCacheKeyRef = useRef(candCacheKey)
 
       const [posting, setPosting] = useState(false)
@@ -1362,6 +1405,14 @@ window.__ModuleLoader__.load({
           listRef.current.scrollTop = listRef.current.scrollHeight
         }
       }, [app, phone?.messages?.length])
+
+      useEffect(() => {
+        syncTextareaHeight(chatInputRef.current, CHAT_TEXTAREA_MAX_HEIGHT)
+      }, [chatDraft, app, isLatest])
+
+      useEffect(() => {
+        syncTextareaHeight(commentInputRef.current, CMT_TEXTAREA_MAX_HEIGHT)
+      }, [commentText, commentTarget, app])
 
       useEffect(() => {
         candCacheKeyRef.current = candCacheKey
@@ -1706,16 +1757,20 @@ window.__ModuleLoader__.load({
                                 }, '×'))
                             : null,
                           h('div', { className: 'lw-composer' },
-                            h('input', {
+                            h('textarea', {
                               ref: chatInputRef,
-                              type: 'text', className: 'lw-pill-input',
+                              rows: 1,
+                              className: 'lw-chat-textarea',
                               placeholder: context.unavailableReason
                                 ? `林微${context.unavailableReason}（发后留作未读）…`
                                 : (chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…'),
                               value: chatDraft, disabled: busy,
-                              onChange: e => setChatDraft(e.target.value),
+                              onChange: e => {
+                                setChatDraft(e.target.value)
+                                syncTextareaHeight(e.target, CHAT_TEXTAREA_MAX_HEIGHT)
+                              },
                               onKeyDown: e => {
-                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.nativeEvent?.isComposing) {
                                   e.preventDefault()
                                   handleSendWechat()
                                 }
@@ -1936,11 +1991,18 @@ window.__ModuleLoader__.load({
                                 isLatest && commenting
                                   ? h('div', { className: 'lw-cmt-form' },
                                       h('div', { className: 'lw-cmt-row' },
-                                        h('input', {
-                                          type: 'text', className: 'lw-pill-input', placeholder: '写一条评论…',
-                                          value: commentText, disabled: busy, onChange: e => setCommentText(e.target.value),
+                                        h('textarea', {
+                                          ref: commentInputRef,
+                                          rows: 1,
+                                          className: 'lw-chat-textarea lw-cmt-textarea',
+                                          placeholder: '写一条评论…',
+                                          value: commentText, disabled: busy,
+                                          onChange: e => {
+                                            setCommentText(e.target.value)
+                                            syncTextareaHeight(e.target, CMT_TEXTAREA_MAX_HEIGHT)
+                                          },
                                           onKeyDown: e => {
-                                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                                            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.nativeEvent?.isComposing) {
                                               e.preventDefault()
                                               handleCommentMoment(mom.id)
                                             }
@@ -2263,6 +2325,7 @@ window.__ModuleLoader__.load({
         readWechatCandidateCache,
         writeWechatCandidateCache,
         clearWechatCandidateCache,
+        syncTextareaHeight,
       },
     }
   },

@@ -3769,14 +3769,19 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
     '.lw-cand-label',
     '.lw-cand-text',
     '.lw-cand-send',
+    '.lw-chat-textarea',
+    '.lw-cmt-textarea',
   ]) {
-    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含微信候选项样式类 ${cls}`)
+    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含微信候选项/多行输入框样式类 ${cls}`)
   }
+  assert.ok(css.includes('.lw-composer { display: flex; align-items: flex-end;'), '.lw-composer 应使用 align-items: flex-end 底部对齐按钮')
+  assert.ok(css.includes('resize: none;') && css.includes('max-height: 92px;') && css.includes('overflow-wrap: anywhere;'), '.lw-chat-textarea 应支持自动换行、禁止手动拖拽与最大高度限制')
 
   // 9. 交互与模块级缓存验证：生成 -> 收起/展开(0 RPC) -> 点选填入保留缓存 -> 切页卸载重挂载仍保留 -> 独立重新生成 -> 轮次/版本/消息变化自动失效
-  const { SlenderPhone, clearWechatCandidateCache } = loadedModule.__test
+  const { SlenderPhone, clearWechatCandidateCache, syncTextareaHeight } = loadedModule.__test
   clearWechatCandidateCache()
   let rpcCount = 0
+  let sendCount = 0
   let batchNo = 0
   const mockUi = {
     async callHost(action) {
@@ -3791,6 +3796,10 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
             { text: `第${batchNo}批候选项C`, label: '日常分享' },
           ],
         }
+      }
+      if (action === 'linwei-mvu-controller/phone:wechat-send') {
+        sendCount++
+        return { ok: true, phone: basePhoneProps.phone, context: basePhoneProps.context }
       }
       return { ok: true }
     },
@@ -3836,11 +3845,41 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   pills = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-pill'))
   assert.equal(pills.length, 3)
 
-  // 点选第 2 条候选项：填入输入框并收起，但依然保留 3 条缓存
+  // 点选第 2 条候选项：填入多行 textarea 输入框并收起，但依然保留 3 条缓存
   pills[1].props.onClick()
   tree = renderComponent(SlenderPhone, basePhoneProps)
-  const inputNode = findNodes(tree, n => n.type === 'input' && String(n.props?.className || '').includes('lw-pill-input'))[0]
-  assert.equal(inputNode.props.value, '第1批候选项B', '点选胶囊应把文案填入微信输入框')
+  const inputNode = findNodes(tree, n => n.type === 'textarea' && String(n.props?.className || '').includes('lw-chat-textarea'))[0]
+  assert.ok(inputNode, '微信输入框应渲染为自动换行 textarea.lw-chat-textarea')
+  assert.equal(inputNode.props.rows, 1, '微信 textarea 初始应为 rows=1')
+  assert.equal(inputNode.props.value, '第1批候选项B', '点选胶囊应把文案填入微信 textarea 输入框')
+
+  // 键盘交互：Shift+Enter 与 IME 组合态不发送，纯 Enter 才发送
+  let prevented = false
+  inputNode.props.onKeyDown({ key: 'Enter', shiftKey: true, isComposing: false, preventDefault() { prevented = true } })
+  assert.equal(prevented, false, 'Shift+Enter 应保留换行而不触发发送')
+  assert.equal(sendCount, 0)
+  inputNode.props.onKeyDown({ key: 'Enter', shiftKey: false, isComposing: true, preventDefault() { prevented = true } })
+  assert.equal(prevented, false, 'IME 组合态按 Enter 不应触发发送')
+  assert.equal(sendCount, 0)
+
+  // 自适应高度函数校验：单行 -> 多行 -> 超过 maxHeight 开启 overflow-y:auto -> 清空恢复单行
+  const fakeTextarea = { style: { height: '', overflowY: '' }, scrollHeight: 30 }
+  syncTextareaHeight(fakeTextarea, 92)
+  assert.equal(fakeTextarea.style.height, '30px')
+  assert.equal(fakeTextarea.style.overflowY, 'hidden')
+  fakeTextarea.scrollHeight = 68
+  syncTextareaHeight(fakeTextarea, 92)
+  assert.equal(fakeTextarea.style.height, '68px')
+  assert.equal(fakeTextarea.style.overflowY, 'hidden')
+  fakeTextarea.scrollHeight = 148
+  syncTextareaHeight(fakeTextarea, 92)
+  assert.equal(fakeTextarea.style.height, '92px')
+  assert.equal(fakeTextarea.style.overflowY, 'auto')
+  fakeTextarea.scrollHeight = 30
+  syncTextareaHeight(fakeTextarea, 92)
+  assert.equal(fakeTextarea.style.height, '30px')
+  assert.equal(fakeTextarea.style.overflowY, 'hidden')
+
   trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
   assert.equal(nodeText(trigger), '✨ 候选项 (3) ▾', '点选填入收起后仍保留缓存的 3 条候选项')
 
