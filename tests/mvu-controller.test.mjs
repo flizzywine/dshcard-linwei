@@ -3669,9 +3669,42 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   const emptySecText = await candidateSections.get('linwei-phone-recent').text({ gameId: 'game-no-wechat', turn: 1 })
   assert.equal(emptySecText, '')
 
-  // 8. client.js 语法与候选项按钮 / 悬浮胶囊类名校验
+  // 8. client.js 语法、候选项按钮 / 悬浮胶囊类名，以及跨重挂载缓存 & 生成/展开收起/重新生成状态机校验
   const clientCode = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
   let loadedModule = null
+  let hookStates = []
+  let hookEffects = []
+  let hookIdx = 0
+  const resetHookInstance = () => {
+    hookStates = []
+    hookEffects = []
+    hookIdx = 0
+  }
+  const renderComponent = (Comp, props) => {
+    hookIdx = 0
+    const pendingEffects = []
+    const tree = Comp(props)
+    for (const eff of pendingEffects) eff()
+    return tree
+  }
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out
+    if (Array.isArray(node)) {
+      for (const item of node) findNodes(item, pred, out)
+      return out
+    }
+    if (pred(node)) out.push(node)
+    if (node.children) findNodes(node.children, pred, out)
+    return out
+  }
+  const nodeText = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(nodeText).join('')
+    if (typeof node === 'object' && node.children) return nodeText(node.children)
+    return ''
+  }
+
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -3680,10 +3713,35 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
             if (name === 'react') {
               return {
                 Fragment: Symbol('Fragment'),
-                createElement: (type, props, ...children) => ({ type, props, children }),
-                useState: v => [v, () => {}],
-                useEffect: () => {},
-                useRef: v => ({ current: v }),
+                createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+                useState(initial) {
+                  const idx = hookIdx++
+                  if (!(idx in hookStates)) {
+                    hookStates[idx] = typeof initial === 'function' ? initial() : initial
+                  }
+                  const setter = next => {
+                    hookStates[idx] = typeof next === 'function' ? next(hookStates[idx]) : next
+                  }
+                  return [hookStates[idx], setter]
+                },
+                useEffect(fn, deps) {
+                  const idx = hookIdx++
+                  const prev = hookEffects[idx]
+                  const changed =
+                    !prev ||
+                    !Array.isArray(deps) ||
+                    deps.length !== prev.deps.length ||
+                    deps.some((d, i) => !Object.is(d, prev.deps[i]))
+                  if (changed) {
+                    hookEffects[idx] = { deps: Array.isArray(deps) ? deps.slice() : null }
+                    fn()
+                  }
+                },
+                useRef(initial) {
+                  const idx = hookIdx++
+                  if (!(idx in hookStates)) hookStates[idx] = { current: initial }
+                  return hookStates[idx]
+                },
               }
             }
             throw new Error(`unexpected require: ${name}`)
@@ -3696,7 +3754,9 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   vm.runInNewContext(clientCode, sandbox, { filename: 'mvu-plugin/client.js' })
   assert.ok(loadedModule?.__test?.UNIFIED_CSS, 'client.js 应正常加载并导出 UNIFIED_CSS')
   assert.ok(clientCode.includes("'phone:candidates'"), 'client.js 应调用 phone:candidates RPC')
-  assert.ok(clientCode.includes('✨ 候选项'), 'client.js 应包含「✨ 候选项」按钮文案')
+  assert.ok(clientCode.includes('✨ 生成候选项'), 'client.js 应包含「✨ 生成候选项」未生成态文案')
+  assert.ok(clientCode.includes('✨ 候选项 ('), 'client.js 应包含已生成态「✨ 候选项 (N) ▾/▴」文案')
+  assert.ok(clientCode.includes('↻ 重新生成'), 'client.js 应包含独立的「↻ 重新生成」按钮文案')
   assert.ok(clientCode.includes('✨ 生成中…'), 'client.js 应包含加载中文案')
   const css = loadedModule.__test.UNIFIED_CSS
   for (const cls of [
@@ -3711,5 +3771,115 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
     '.lw-cand-send',
   ]) {
     assert.ok(css.includes(cls), `UNIFIED_CSS 应包含微信候选项样式类 ${cls}`)
+  }
+
+  // 9. 交互与模块级缓存验证：生成 -> 收起/展开(0 RPC) -> 点选填入保留缓存 -> 切页卸载重挂载仍保留 -> 独立重新生成 -> 轮次/版本/消息变化自动失效
+  const { SlenderPhone, clearWechatCandidateCache } = loadedModule.__test
+  clearWechatCandidateCache()
+  let rpcCount = 0
+  let batchNo = 0
+  const mockUi = {
+    async callHost(action) {
+      if (action === 'linwei-mvu-controller/phone:candidates') {
+        rpcCount++
+        batchNo++
+        return {
+          ok: true,
+          candidates: [
+            { text: `第${batchNo}批候选项A`, label: '温和关心' },
+            { text: `第${batchNo}批候选项B`, label: '轻巧调侃' },
+            { text: `第${batchNo}批候选项C`, label: '日常分享' },
+          ],
+        }
+      }
+      return { ok: true }
+    },
+  }
+  const basePhoneProps = {
+    ui: mockUi,
+    gameId: 'g-cache-test',
+    phone: { messages: [{ id: 'm1', sender: 'linwei', text: '在干嘛呀', gameTime: '第1天 18:00' }], moments: [], album: [], unreadFromLinwei: 0 },
+    context: { day: 1, weekday: '周一', clock: '18:05', presence: '各自独处', unavailableReason: '' },
+    isLatest: true,
+    turn: 5,
+    textVersion: 'v5a',
+    onUpdate() {},
+  }
+
+  resetHookInstance()
+  let tree = renderComponent(SlenderPhone, basePhoneProps)
+  let trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+  assert.equal(nodeText(trigger), '✨ 生成候选项', '未生成态应显示「✨ 生成候选项」')
+  assert.equal(findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-panel')).length, 0)
+
+  // 点击「✨ 生成候选项」：触发第 1 次 RPC 并自动展开
+  await trigger.props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.equal(rpcCount, 1, '首次点击「✨ 生成候选项」应发起 1 次 RPC')
+  trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+  assert.equal(nodeText(trigger), '✨ 候选项 (3) ▴', '生成后展开态应显示「✨ 候选项 (3) ▴」')
+  let pills = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-pill'))
+  assert.equal(pills.length, 3)
+
+  // 再次点击主按钮：仅收起，绝不重新请求 RPC
+  trigger.props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.equal(rpcCount, 1, '收起候选项不得触发 RPC')
+  trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+  assert.equal(nodeText(trigger), '✨ 候选项 (3) ▾', '收起态应显示「✨ 候选项 (3) ▾」')
+  assert.equal(findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-panel')).length, 0)
+
+  // 再点主按钮：仅展开，绝不重新请求 RPC
+  trigger.props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.equal(rpcCount, 1, '再次展开候选项不得触发 RPC')
+  pills = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-pill'))
+  assert.equal(pills.length, 3)
+
+  // 点选第 2 条候选项：填入输入框并收起，但依然保留 3 条缓存
+  pills[1].props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  const inputNode = findNodes(tree, n => n.type === 'input' && String(n.props?.className || '').includes('lw-pill-input'))[0]
+  assert.equal(inputNode.props.value, '第1批候选项B', '点选胶囊应把文案填入微信输入框')
+  trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+  assert.equal(nodeText(trigger), '✨ 候选项 (3) ▾', '点选填入收起后仍保留缓存的 3 条候选项')
+
+  // 模拟切去「概览 / 朋友圈」导致 SlenderPhone 卸载后重新挂载：已生成的 3 条候选项完好保留
+  resetHookInstance()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.equal(rpcCount, 1, '切页重挂载不应重新请求 RPC')
+  trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+  assert.equal(nodeText(trigger), '✨ 候选项 (3) ▾', '重挂载后应直接恢复已生成的 3 条候选项状态')
+  trigger.props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  pills = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-pill'))
+  assert.equal(pills.length, 3, '重挂载后点击展开应立即看到原 3 条胶囊')
+  assert.ok(String(pills[1].props.className).includes('is-selected'), '重挂载后仍保留上次点选的高亮态')
+
+  // 点击面板内独立的「↻ 重新生成」：才发起第 2 次 RPC 换一批
+  const regenBtn = findNodes(tree, n => n.type === 'button' && nodeText(n) === '↻ 重新生成')[0]
+  assert.ok(regenBtn, '展开面板顶部应有独立的「↻ 重新生成」按钮')
+  await regenBtn.props.onClick()
+  tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.equal(rpcCount, 2, '只有点击「↻ 重新生成」才应再次调用 phone:candidates')
+  pills = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-pill'))
+  assert.ok(nodeText(pills[0]).includes('第2批候选项A'), '重新生成后应展示新一批候选项')
+
+  // 对话进入下一轮 / textVersion 变化 / 新微信到来时自动失效回退「✨ 生成候选项」
+  for (const nextProps of [
+    { ...basePhoneProps, turn: 6 },
+    { ...basePhoneProps, textVersion: 'v5b' },
+    {
+      ...basePhoneProps,
+      phone: {
+        ...basePhoneProps.phone,
+        messages: [...basePhoneProps.phone.messages, { id: 'm2', sender: 'chenyan', text: '马上回', gameTime: '第1天 18:06' }],
+      },
+    },
+  ]) {
+    resetHookInstance()
+    const invalidatedTree = renderComponent(SlenderPhone, nextProps)
+    const invalidatedTrigger = findNodes(invalidatedTree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
+    assert.equal(nodeText(invalidatedTrigger), '✨ 生成候选项', '轮次/版本/消息数变化后旧缓存应自动失效并回到未生成态')
   }
 })

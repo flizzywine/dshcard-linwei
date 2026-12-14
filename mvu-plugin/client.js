@@ -1267,23 +1267,75 @@ window.__ModuleLoader__.load({
         list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
     }
 
-    function SlenderPhone({ ui, gameId, phone, context, isLatest, onUpdate }) {
+    const WECHAT_CAND_CACHE_MAX = 30
+    const wechatCandidateCache = new Map()
+
+    function buildWechatCandidateCacheKey({ gameId, turn, textVersion, messagesLength } = {}) {
+      const g = String(gameId || '')
+      const t = Number.isFinite(Number(turn)) ? Math.floor(Number(turn)) : 0
+      const v = String(textVersion || '')
+      const m = Math.max(0, Math.floor(Number(messagesLength) || 0))
+      return `${g}::${t}::${v}::${m}`
+    }
+
+    function readWechatCandidateCache(key) {
+      if (!key) return null
+      const entry = wechatCandidateCache.get(key)
+      if (!entry || !Array.isArray(entry.candidates) || entry.candidates.length === 0) return null
+      return entry
+    }
+
+    function writeWechatCandidateCache(key, entry) {
+      if (!key) return
+      if (!entry || !Array.isArray(entry.candidates) || entry.candidates.length === 0) {
+        wechatCandidateCache.delete(key)
+        return
+      }
+      if (wechatCandidateCache.has(key)) wechatCandidateCache.delete(key)
+      wechatCandidateCache.set(key, {
+        candidates: entry.candidates,
+        open: Boolean(entry.open),
+        selectedIdx: Number.isInteger(entry.selectedIdx) ? entry.selectedIdx : -1,
+      })
+      while (wechatCandidateCache.size > WECHAT_CAND_CACHE_MAX) {
+        const oldest = wechatCandidateCache.keys().next().value
+        if (oldest === undefined) break
+        wechatCandidateCache.delete(oldest)
+      }
+    }
+
+    function clearWechatCandidateCache(key) {
+      if (key === undefined) wechatCandidateCache.clear()
+      else wechatCandidateCache.delete(key)
+    }
+
+    function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion, onUpdate }) {
       const [app, setApp] = useState('wechat')
       const [busy, setBusy] = useState(false)
       const [notice, setNotice] = useState(null)
+
+      const messages = Array.isArray(phone?.messages) ? phone.messages : []
+      const candCacheKey = buildWechatCandidateCacheKey({
+        gameId,
+        turn,
+        textVersion,
+        messagesLength: messages.length,
+      })
+      const initialCached = readWechatCandidateCache(candCacheKey)
 
       const [chatDraft, setChatDraft] = useState('')
       const [chatPhoto, setChatPhoto] = useState('')
       const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
       const [snapDraft, setSnapDraft] = useState('')
       const [selectedAlbumId, setSelectedAlbumId] = useState('')
-      const [candidates, setCandidates] = useState([])
-      const [candOpen, setCandOpen] = useState(false)
+      const [candidates, setCandidates] = useState(() => (initialCached ? initialCached.candidates : []))
+      const [candOpen, setCandOpen] = useState(() => Boolean(initialCached?.open))
       const [candLoading, setCandLoading] = useState(false)
       const [candError, setCandError] = useState('')
-      const [selectedCandIdx, setSelectedCandIdx] = useState(-1)
+      const [selectedCandIdx, setSelectedCandIdx] = useState(() => (initialCached ? initialCached.selectedIdx : -1))
       const listRef = useRef(null)
       const chatInputRef = useRef(null)
+      const candCacheKeyRef = useRef(candCacheKey)
 
       const [posting, setPosting] = useState(false)
       const [postText, setPostText] = useState('')
@@ -1312,19 +1364,28 @@ window.__ModuleLoader__.load({
       }, [app, phone?.messages?.length])
 
       useEffect(() => {
-        setCandidates([])
-        setCandOpen(false)
-        setCandError('')
-        setSelectedCandIdx(-1)
-      }, [gameId])
+        candCacheKeyRef.current = candCacheKey
+        const cached = readWechatCandidateCache(candCacheKey)
+        if (cached) {
+          setCandidates(cached.candidates)
+          setCandOpen(Boolean(cached.open))
+          setSelectedCandIdx(cached.selectedIdx)
+          setCandError('')
+        } else {
+          setCandidates([])
+          setCandOpen(false)
+          setSelectedCandIdx(-1)
+          setCandError('')
+        }
+      }, [candCacheKey])
 
       const status = presenceMeta(context)
       const unread = phone?.unreadFromLinwei || 0
       const clockShort = String(context?.clock || '12:00').slice(0, 5)
-      const messages = Array.isArray(phone?.messages) ? phone.messages : []
       const moments = Array.isArray(phone?.moments) ? phone.moments : []
       const album = Array.isArray(phone?.album) ? phone.album : []
       const selectedAlbumItem = album.find(item => item.id === selectedAlbumId) || null
+      const hasCandidates = candidates.length > 0
 
       const sendWechatPayload = async (textOverride, photoOverride) => {
         const text = String(textOverride ?? chatDraft).trim()
@@ -1339,6 +1400,7 @@ window.__ModuleLoader__.load({
           setSnapDraft('')
           setSelectedAlbumId('')
           setPlusView('')
+          clearWechatCandidateCache(candCacheKey)
           setCandidates([])
           setCandOpen(false)
           setCandError('')
@@ -1358,8 +1420,20 @@ window.__ModuleLoader__.load({
 
       const handleSendWechat = () => sendWechatPayload(chatDraft, chatPhoto)
 
+      const setCandidateOpenState = nextOpen => {
+        setCandOpen(nextOpen)
+        if (candidates.length > 0) {
+          writeWechatCandidateCache(candCacheKey, {
+            candidates,
+            open: nextOpen,
+            selectedIdx: selectedCandIdx,
+          })
+        }
+      }
+
       const handleGenerateCandidates = async () => {
         if (candLoading || busy || !isLatest || !gameId) return
+        const requestKey = candCacheKey
         setCandOpen(true)
         setCandLoading(true)
         setCandError('')
@@ -1367,15 +1441,26 @@ window.__ModuleLoader__.load({
         try {
           const res = await call(ui, 'phone:candidates', { gameId, count: 3 })
           if (res?.ok && Array.isArray(res.candidates) && res.candidates.length > 0) {
-            setCandidates(res.candidates)
-            setCandError('')
+            writeWechatCandidateCache(requestKey, {
+              candidates: res.candidates,
+              open: true,
+              selectedIdx: -1,
+            })
+            if (candCacheKeyRef.current === requestKey) {
+              setCandidates(res.candidates)
+              setCandOpen(true)
+              setCandError('')
+              setSelectedCandIdx(-1)
+            }
           } else {
-            setCandidates([])
-            setCandError(String(res?.error || '未能生成微信候选项，请重试'))
+            if (candCacheKeyRef.current === requestKey) {
+              setCandError(String(res?.error || '未能生成微信候选项，请重试'))
+            }
           }
         } catch (err) {
-          setCandidates([])
-          setCandError(String(err?.message || err || '生成微信候选项失败'))
+          if (candCacheKeyRef.current === requestKey) {
+            setCandError(String(err?.message || err || '生成微信候选项失败'))
+          }
         } finally {
           setCandLoading(false)
         }
@@ -1383,15 +1468,11 @@ window.__ModuleLoader__.load({
 
       const handleToggleCandidates = () => {
         if (candLoading) return
-        if (candOpen) {
-          setCandOpen(false)
+        if (hasCandidates) {
+          setCandidateOpenState(!candOpen)
           return
         }
-        if (candidates.length > 0 && !candError) {
-          setCandOpen(true)
-          return
-        }
-        handleGenerateCandidates()
+        return handleGenerateCandidates()
       }
 
       const handlePickCandidate = (cand, idx) => {
@@ -1399,6 +1480,11 @@ window.__ModuleLoader__.load({
         setChatDraft(cand.text)
         setSelectedCandIdx(idx)
         setCandOpen(false)
+        writeWechatCandidateCache(candCacheKey, {
+          candidates,
+          open: false,
+          selectedIdx: idx,
+        })
         if (chatInputRef.current && typeof chatInputRef.current.focus === 'function') {
           chatInputRef.current.focus()
         }
@@ -1563,11 +1649,11 @@ window.__ModuleLoader__.load({
                                       className: 'lw-cand-mini-btn',
                                       disabled: candLoading || busy,
                                       onClick: handleGenerateCandidates,
-                                    }, '↻ 换一批'),
+                                    }, '↻ 重新生成'),
                                     h('button', {
                                       type: 'button',
                                       className: 'lw-cand-mini-btn',
-                                      onClick: () => setCandOpen(false),
+                                      onClick: () => setCandidateOpenState(false),
                                     }, '收起'))),
                                 candLoading
                                   ? h('div', { className: 'lw-cand-state' }, '结合当前剧情与最近微信生成中…')
@@ -1600,11 +1686,17 @@ window.__ModuleLoader__.load({
                               }, em))),
                             h('button', {
                               type: 'button',
-                              className: 'lw-cand-trigger' + (candOpen ? ' is-open' : ''),
+                              className: 'lw-cand-trigger' + (candOpen ? ' is-open' : '') + (hasCandidates ? ' has-cached' : ''),
                               disabled: busy || candLoading,
-                              title: candOpen ? '收起微信候选项' : '结合当前剧情与微信记录生成 3 条口语回复',
+                              title: hasCandidates
+                                ? (candOpen ? '收起已生成的微信候选项' : '展开已生成的微信候选项（不重新生成）')
+                                : '结合当前剧情与微信记录生成 3 条口语回复',
                               onClick: handleToggleCandidates,
-                            }, candLoading ? '✨ 生成中…' : '✨ 候选项')),
+                            }, candLoading
+                              ? '✨ 生成中…'
+                              : hasCandidates
+                                ? `✨ 候选项 (${candidates.length}) ${candOpen ? '▴' : '▾'}`
+                                : '✨ 生成候选项')),
                           chatPhoto.trim()
                             ? h('div', { className: 'lw-photo-chip' },
                                 h('span', { className: 'lw-photo-chip-txt' }, `📷 已选照片：${chatPhoto.trim()}`),
@@ -2119,6 +2211,8 @@ window.__ModuleLoader__.load({
                         phone,
                         context,
                         isLatest,
+                        turn: payload?.turn ?? turn ?? 0,
+                        textVersion: payload?.textVersion || '',
                         onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
                           ...(prev || {}),
                           phone: nextPhone,
@@ -2164,6 +2258,11 @@ window.__ModuleLoader__.load({
         UnifiedStatusBar,
         SlenderPhone,
         PolaroidPhotoCard,
+        wechatCandidateCache,
+        buildWechatCandidateCacheKey,
+        readWechatCandidateCache,
+        writeWechatCandidateCache,
+        clearWechatCandidateCache,
       },
     }
   },
