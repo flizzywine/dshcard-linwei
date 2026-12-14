@@ -87,7 +87,7 @@ test('常规对话未改本轮经过分钟时，tick 默认推进 +2 分钟；�
   assert.equal(resCross.state.时空.时段, '深夜')
 })
 
-test('跨日生理周期 (prev % 28) + 1 取模回绕，生理期过滤外出且 seededRandom 确定性可复现', () => {
+test('跨日生理周期 (prev % 28) + 1 取模回绕，生理期自动切换保暖穿搭且 seededRandom 确定性可复现', () => {
   const base = makeBaseline({
     时空: { 累计天数: 2, 当前时间: '23:40' },
     生理周期: { 周期天数: 28, 周期阶段: '经前敏感' },
@@ -107,9 +107,8 @@ test('跨日生理周期 (prev % 28) + 1 取模回绕，生理期过滤外出且
 
   assert.equal(run1.state.生理周期.周期天数, 1)
   assert.equal(run1.state.生理周期.周期阶段, '生理期')
-  assert.match(run1.state.生理周期.体感状态, /怕冷/)
-  assert.doesNotMatch(run1.state.日程.今日作息概要, /街角咖啡馆|街区商店/, '生理期自动过滤外出写生/采买')
-  assert.deepEqual(run1.state, run2.state, '同一 seed 下跨日作息与穿搭 100% 可复现')
+  assert.match(run1.state.记忆与扩展.预留扩展.当前衣着简述, /加厚|保暖|羊毛袜|厚袜/, '生理期自动切换保暖居家穿搭')
+  assert.deepEqual(run1.state, run2.state, '同一 seed 下跨日穿搭 100% 可复现')
 })
 
 test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 倍率 + 按当前阶段上限（25/55/80/100）动态封顶', () => {
@@ -431,11 +430,10 @@ test('程序硬天数门槛：第 1 天好感 25 且破冰谈心=true 也不晋�
   assert.equal(promotedDay7.state.关系.阶段好感上限, 100)
 })
 
-test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊天保持同处一室，陪伴延后说明向后兼容', () => {
-  // 1) 两人在开放厨房聊天，跨过 09:30 上午画稿时段（且未填陪伴延后说明），程序绝不擅自瞬移林微到客厅画架
+test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊天保持同处一室', () => {
+  // 1) 两人在开放厨房聊天，跨过 09:30 上午画稿时段，程序绝不擅自瞬移林微到客厅画架
   const kitchenChatBase = makeBaseline({
-    时空: { 当前时间: '09:28', 主角位置: '开放厨房', 林微位置: '开放厨房', 是否同处一室: true },
-    日程: { 林微当前去向: '在开放厨房准备早餐', 林微在场状态: '同处一室', 陪伴延后说明: '无' },
+    时空: { 当前时间: '09:28', 主角位置: '开放厨房', 林微位置: '开放厨房', 林微在场状态: '同处一室' },
   })
   const acrossMorningSlot = runControllerTurn({
     baseline: kitchenChatBase,
@@ -443,13 +441,7 @@ test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊�
   })
   assert.equal(acrossMorningSlot.state.时空.当前时间, '09:38')
   assert.equal(acrossMorningSlot.state.时空.林微位置, '开放厨房', '跨过 09:30 时段程序不得将林微瞬移回客厅画架')
-  assert.equal(acrossMorningSlot.state.时空.是否同处一室, true, '同处一室状态必须保持 true')
-  assert.equal(acrossMorningSlot.state.日程.林微在场状态, '同处一室')
-  assert.equal(
-    acrossMorningSlot.state.日程.林微当前去向,
-    '在开放厨房活动',
-    '林微当前去向应基于真实位置派生，不应被覆盖为客厅画架赶商稿',
-  )
+  assert.equal(acrossMorningSlot.state.时空.林微在场状态, '同处一室', '同处一室状态必须保持')
 
   // 2) 继续推进跨过 13:30 午后咖啡馆时段，林微仍在开放厨房，依然不瞬移
   const acrossAfternoonSlot = runControllerTurn({
@@ -461,10 +453,9 @@ test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊�
   })
   assert.equal(acrossAfternoonSlot.state.时空.当前时间, '13:35')
   assert.equal(acrossAfternoonSlot.state.时空.林微位置, '开放厨房', '跨过 13:30 时段也不得擅自瞬移林微')
-  assert.equal(acrossAfternoonSlot.state.时空.是否同处一室, true)
-  assert.equal(acrossAfternoonSlot.state.日程.林微当前去向, '在开放厨房活动')
+  assert.equal(acrossAfternoonSlot.state.时空.林微在场状态, '同处一室')
 
-  // 3) 仅当后台 LLM 明确更新 /时空/林微位置 时，位置、同处一室与去向才随之变化
+  // 3) 仅当后台 LLM 明确更新 /时空/林微位置 时，位置与在场状态才随之变化
   const llmMoved = runControllerTurn({
     baseline: acrossMorningSlot.state,
     llmOperations: [
@@ -473,41 +464,16 @@ test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊�
     ],
   })
   assert.equal(llmMoved.state.时空.林微位置, '客厅画架')
-  assert.equal(llmMoved.state.时空.是否同处一室, false)
-  assert.equal(llmMoved.state.日程.林微在场状态, '各自独处')
-  assert.equal(llmMoved.state.日程.林微当前去向, '在客厅画架旁赶插画商稿')
-
-  // 4) 向后兼容：旧存档/LLM 若仍写入 陪伴延后说明，同处时保留，分开后自动清空且不瞬移林微位置
-  const stayed = runControllerTurn({
-    baseline: makeBaseline({
-      时空: { 当前时间: '13:25', 主角位置: '客厅沙发', 林微位置: '客厅沙发' },
-      日程: { 陪伴延后说明: '无' },
-    }),
-    llmOperations: [
-      { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 },
-      { op: 'replace', path: '/stat_data/日程/陪伴延后说明', value: '先留在客厅陪陈言喝完茶' },
-    ],
-  })
-  assert.equal(stayed.state.时空.林微位置, '客厅沙发')
-  assert.equal(stayed.state.日程.陪伴延后说明, '先留在客厅陪陈言喝完茶')
-  assert.equal(stayed.state.日程.林微当前去向, '在客厅沙发陪伴陈言（先留在客厅陪陈言喝完茶）')
-
-  const separated = runControllerTurn({
-    baseline: stayed.state,
-    llmOperations: [{ op: 'replace', path: '/stat_data/时空/主角位置', value: '我的卧室' }],
-  })
-  assert.equal(separated.state.日程.陪伴延后说明, '无', '两人分开后自动清空陪伴延后说明')
-  assert.equal(separated.state.时空.林微位置, '客厅沙发', '清空陪伴延后说明后程序仍不得擅自瞬移林微位置')
-  assert.equal(separated.state.日程.林微当前去向, '在客厅沙发活动')
+  assert.equal(llmMoved.state.时空.林微在场状态, '各自独处')
 })
 
-test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 6 条只读 [mvu_code]', () => {
+test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、1 条极简插值条目与 6 条只读 [mvu_code]', () => {
   const card = buildMvuCard()
   const entries = card.data.character_book.entries
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(entries.length, 24)
+  assert.equal(entries.length, 23)
   assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
 
   assert.equal(updateList.length, 6)
@@ -519,7 +485,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
       { comment: '03a_[mvu_update] 阶段1软任务·破冰谈心', enabled: false },
       { comment: '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼', enabled: false },
       { comment: '03c_[mvu_update] 阶段3软任务·正式告白回应', enabled: false },
-      { comment: '04_[mvu_update] 记忆与衣着约定', enabled: true },
+      { comment: '04_[mvu_update] 记忆与衣着', enabled: true },
     ],
   )
   for (const entry of updateList) {
@@ -531,9 +497,9 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  assert.equal(dynamicWorldbookEntries.length, 11)
+  assert.equal(dynamicWorldbookEntries.length, 10)
   const dynamicInCard = entries.filter(e => dynamicWorldbookEntries.some(d => d.comment === e.comment))
-  assert.equal(dynamicInCard.length, 11)
+  assert.equal(dynamicInCard.length, 10)
   for (const entry of dynamicInCard) {
     assert.equal(entry.enabled, false, `${entry.comment} 默认应为 enabled: false，由 gate 动态控制`)
   }
@@ -555,18 +521,21 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     assert.equal(entry.content.includes('<%'), false, `${comment} 应为纯中文零 EJS`)
   }
 
-  for (const comment of ['[时空] 当前时空与在场', '[日程] 今日日程与去向']) {
-    const entry = dynamicInCard.find(e => e.comment === comment)
-    assert.ok(entry, `${comment} 应存在`)
-    assert.equal(entry.content.includes('应当注入'), false, `${comment} 不应包含外层 if 门控判断`)
-  }
+  const timeSpaceEntry = dynamicInCard.find(e => e.comment === '[时空] 当前时空与在场')
+  assert.ok(timeSpaceEntry, '[时空] 当前时空与在场 应存在')
+  assert.equal(timeSpaceEntry.content.includes('应当注入'), false, '[时空] 当前时空与在场 不应包含外层 if 门控判断')
+  assert.equal(
+    dynamicInCard.some(e => e.comment === '[日程] 今日日程与去向'),
+    false,
+    '过时的 [日程] 今日日程与去向 世界书条目应已彻底移除',
+  )
 
   assert.equal(codeList.length, 6)
   assert.deepEqual(
     codeList.map(e => e.comment),
     [
       '01_[mvu_code] 声明式派生变量依赖图 (DAG)',
-      '02_[mvu_code] 时空推进与每日作息',
+      '02_[mvu_code] 时空推进与跨日穿搭',
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
       '05_[mvu_code] 随身手机模块',
@@ -595,11 +564,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (4)
+  // Ensure classification declaration separates non-derived codeOnly (6) + derived DAG (11) + coManaged (3)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
-  assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 16)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
+  assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 11)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 3)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与心境')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
@@ -644,44 +613,38 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   )
 })
 
-test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗忘、跨时段/日程切换/地点变化/阶段晋升放行', () => {
-  // 1) Normal short turn (default +2 min, same slot, same location) -> all 3 gates silent, gap increments
+test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗忘、跨时段/地点变化/阶段晋升放行', () => {
+  // 1) Normal short turn (default +2 min, same slot, same location) -> gates silent, gap increments
   let cur = makeBaseline({ 时空: { 累计天数: 1, 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' } })
   for (let i = 1; i <= 5; i++) {
     const res = runControllerTurn({ baseline: cur, llmOperations: [], turn: i })
     assert.equal(res.state.系统门控.应当注入时空, false, `quiet turn ${i} should silence time-space`)
-    assert.equal(res.state.系统门控.应当注入日程, false, `quiet turn ${i} should silence schedule`)
     assert.equal(res.state.系统门控.应当注入地点, false, `quiet turn ${i} should silence locations`)
     assert.equal(res.state.系统门控.距上次时空注入轮数, i)
-    assert.equal(res.state.系统门控.时空注入计数, 1)
     cur = res.state
   }
 
   // 2) Next turn (prevGap === 5) triggers anti-forgetting time-space injection and resets gap
   const antiForget = runControllerTurn({ baseline: cur, llmOperations: [], turn: 6 })
   assert.equal(antiForget.state.系统门控.应当注入时空, true)
-  assert.equal(antiForget.state.系统门控.时空注入计数, 2)
   assert.equal(antiForget.state.系统门控.距上次时空注入轮数, 0)
-  assert.equal(antiForget.state.系统门控.应当注入日程, false)
   assert.equal(antiForget.state.系统门控.应当注入地点, false)
 
-  // 3) Schedule slot switch (13:25 -> 13:35) triggers schedule gate without teleporting location;
-  //    explicit LLM move then triggers location + time-space gates
+  // 3) Explicit LLM move triggers location + time-space gates (while staying put keeps them silent)
   const beforeSwitch = makeBaseline({
     时空: { 当前时间: '13:25', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
-    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入地点: false },
   })
-  const switched = runControllerTurn({
+  const stayedPut = runControllerTurn({
     baseline: beforeSwitch,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
   })
-  assert.equal(switched.state.时空.林微位置, '客厅画架')
-  assert.equal(switched.state.系统门控.应当注入日程, true)
-  assert.equal(switched.state.系统门控.应当注入地点, false)
-  assert.equal(switched.state.系统门控.应当注入时空, false)
+  assert.equal(stayedPut.state.时空.林微位置, '客厅画架')
+  assert.equal(stayedPut.state.系统门控.应当注入地点, false)
+  assert.equal(stayedPut.state.系统门控.应当注入时空, false)
 
   const movedByLlm = runControllerTurn({
-    baseline: switched.state,
+    baseline: stayedPut.state,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/林微位置', value: '街角咖啡馆' }],
   })
   assert.equal(movedByLlm.state.系统门控.应当注入地点, true)
@@ -697,7 +660,7 @@ test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗�
       阶段好感上限: 25,
       当前阶段任务: { 好感达标: true, 破冰谈心: false, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
-    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 1, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 应当注入时空: false, 距上次时空注入轮数: 1, 应当注入地点: false },
   })
   const promoted = runControllerTurn({
     baseline: readyPromote,
@@ -713,7 +676,7 @@ test('兼容旧局兜底：缺少 系统门控 顶层键时控制器安全跳过
     关系: { 好感度: 15, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
   })
   delete legacyBaseline.系统门控
-  assert.deepEqual(Object.keys(legacyBaseline), ['时空', '日程', '生理周期', '关系', '记忆与扩展'])
+  assert.deepEqual(Object.keys(legacyBaseline), ['时空', '生理周期', '关系', '记忆与扩展'])
 
   const res = runControllerTurn({
     baseline: legacyBaseline,
@@ -754,7 +717,7 @@ test('resolveLinweiWorldbookGate：前后台精准开关控制（阶段 1-4 / �
     const statData = makeBaseline({
       关系: { 阶段索引: stageIdx },
       生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
-      系统门控: { 时空注入计数: 1, 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入日程: true, 应当注入地点: true },
+      系统门控: { 应当注入时空: true, 距上次时空注入轮数: 0, 应当注入地点: true },
     })
     const fg = resolveLinweiWorldbookGate({ stage: 'foreground', statData })
     assert.equal(fg['[阶段1] 陌生合租边界'], stageIdx === 1)
@@ -764,7 +727,6 @@ test('resolveLinweiWorldbookGate：前后台精准开关控制（阶段 1-4 / �
     assert.equal(fg['[生理] 生理期体感'], false)
     assert.equal(fg['[生理] 经前敏感体感'], false)
     assert.equal(fg['[时空] 当前时空与在场'], true)
-    assert.equal(fg['[日程] 今日日程与去向'], true)
     assert.equal(fg['[地点] 公寓与基础城市场景'], true)
     assert.equal(fg['[地点] 街角咖啡馆'], stageIdx >= 2)
     assert.equal(fg['[地点] 晚风游乐场'], stageIdx >= 3)
@@ -792,26 +754,24 @@ test('resolveLinweiWorldbookGate：前后台精准开关控制（阶段 1-4 / �
   assert.equal(fgStable['[生理] 生理期体感'], false)
   assert.equal(fgStable['[生理] 经前敏感体感'], false)
 
-  // 3) Foreground: gate flags false -> time-space, schedule, and all 3 locations off even at stage 4
+  // 3) Foreground: gate flags false -> time-space and all 3 locations off even at stage 4
   const fgMuted = resolveLinweiWorldbookGate({
     stage: 'foreground',
     statData: makeBaseline({
       关系: { 阶段索引: 4 },
-      系统门控: { 时空注入计数: 3, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+      系统门控: { 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入地点: false },
     }),
   })
   assert.equal(fgMuted['[时空] 当前时空与在场'], false)
-  assert.equal(fgMuted['[日程] 今日日程与去向'], false)
   assert.equal(fgMuted['[地点] 公寓与基础城市场景'], false)
   assert.equal(fgMuted['[地点] 街角咖啡馆'], false)
   assert.equal(fgMuted['[地点] 晚风游乐场'], false)
 
-  // 4) Foreground: legacy chat without 系统门控 falls back to injecting time/schedule/locations
+  // 4) Foreground: legacy chat without 系统门控 falls back to injecting time/locations
   const legacyStat = makeBaseline({ 关系: { 阶段索引: 2 } })
   delete legacyStat.系统门控
   const fgLegacy = resolveLinweiWorldbookGate({ stage: 'foreground', statData: legacyStat })
   assert.equal(fgLegacy['[时空] 当前时空与在场'], true)
-  assert.equal(fgLegacy['[日程] 今日日程与去向'], true)
   assert.equal(fgLegacy['[地点] 公寓与基础城市场景'], true)
   assert.equal(fgLegacy['[地点] 街角咖啡馆'], true)
   assert.equal(fgLegacy['[地点] 晚风游乐场'], false)
@@ -923,11 +883,9 @@ test('resolveLinweiWorldbookGate：前后台精准开关控制（阶段 1-4 / �
   })
 })
 
-test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runtime）：渲染零报错且插值准确', async t => {
+test('1 条极简插值世界书条目（dsh-tavern 真实 server-template-runtime）：渲染零报错且插值准确（含旧存档兜底）', async t => {
   const timeSpaceEntry = dynamicWorldbookEntries.find(e => e.comment === '[时空] 当前时空与在场')
-  const scheduleEntry = dynamicWorldbookEntries.find(e => e.comment === '[日程] 今日日程与去向')
   assert.ok(timeSpaceEntry, '[时空] 当前时空与在场 should exist')
-  assert.ok(scheduleEntry, '[日程] 今日日程与去向 should exist')
 
   const runtimeCandidates = [
     '/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/server-template-runtime.js',
@@ -976,32 +934,21 @@ test('2 条极简插值世界书条目（dsh-tavern 真实 server-template-runti
     return res.text
   }
 
-  // 1) 同处一室 + 无延后陪伴
+  // 1) 同处一室
   const togetherState = makeBaseline({
-    时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架', 是否同处一室: true },
-    日程: { 林微当前去向: '在客厅画架旁赶插画商稿', 林微在场状态: '同处一室', 陪伴延后说明: '无' },
+    时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:00', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架', 林微在场状态: '同处一室' },
   })
   const ts1 = await renderWithRealRuntime(timeSpaceEntry.content, togetherState)
   assert.match(ts1, /第 1 天 · 周一 12:00（午后）/)
   assert.match(ts1, /陈言在「客厅画架」，林微在「客厅画架」（同处一室）/)
 
-  const sch1 = await renderWithRealRuntime(scheduleEntry.content, togetherState)
-  assert.match(sch1, /【今日日程与去向】林微当前：在客厅画架旁赶插画商稿/)
-  assert.doesNotMatch(sch1, /延后陪伴/)
-  assert.match(sch1, /今日作息：/)
-
-  // 2) 各自独处 + 有延后陪伴说明
+  // 2) 各自独处
   const separateState = makeBaseline({
-    时空: { 累计天数: 3, 星期: '周三', 当前时间: '15:10', 时段: '午后', 主角位置: '客厅沙发', 林微位置: '街角咖啡馆', 是否同处一室: false },
-    日程: { 林微当前去向: '在客厅沙发陪伴陈言（推迟去咖啡馆，先喝完热茶）', 林微在场状态: '各自独处', 陪伴延后说明: '推迟去咖啡馆，先喝完热茶' },
+    时空: { 累计天数: 3, 星期: '周三', 当前时间: '15:10', 时段: '午后', 主角位置: '客厅沙发', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
   })
   const ts2 = await renderWithRealRuntime(timeSpaceEntry.content, separateState)
   assert.match(ts2, /第 3 天 · 周三 15:10（午后）/)
   assert.match(ts2, /陈言在「客厅沙发」，林微在「街角咖啡馆」（各自独处）/)
-
-  const sch2 = await renderWithRealRuntime(scheduleEntry.content, separateState)
-  assert.match(sch2, /（延后陪伴：推迟去咖啡馆，先喝完热茶）/)
-  assert.match(sch2, /今日作息：/)
 })
 
 test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展示视图彻底隐藏，正常变量变更不受影响', async () => {
@@ -1068,7 +1015,8 @@ test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展
   // 3) Display stat_data omits 整个 系统门控 子树
   const displayStat = maskMvuStatDataForDisplay(makeBaseline(), visibility)
   assert.equal('系统门控' in displayStat, false, '展示视图应完全省略 系统门控 子树')
-  assert.ok(displayStat.时空 && displayStat.日程 && displayStat.生理周期 && displayStat.关系 && displayStat.记忆与扩展)
+  assert.ok(displayStat.时空 && displayStat.生理周期 && displayStat.关系 && displayStat.记忆与扩展)
+  assert.equal('日程' in displayStat, false, '空壳 /日程 分组应已移除')
 })
 
 function makeMockSettlementRuntime(appliedLog = []) {
@@ -1131,7 +1079,7 @@ function makeEngineController() {
 test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
   const ctrl = createLinweiMvuController()
   assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(
       LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),
@@ -1142,27 +1090,20 @@ test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格�
 
   const engineCtrl = makeEngineController()
   const graph = buildMvuDependencyGraph([engineCtrl], { classification: engineCtrl.classification })
-  assert.equal(graph.order.length, 16)
+  assert.equal(graph.order.length, 11)
   assert.equal(graph.controllers.length, 1)
-  assert.equal(graph.controllers[0].derivedCount, 16)
+  assert.equal(graph.controllers[0].derivedCount, 11)
   assert.equal(graph.controllers[0].hasDerive, false)
 
   // Verify topological invariants across all multi-hop chains
   const idx = p => graph.order.indexOf(p)
   assert.ok(idx('/生理周期/周期天数') < idx('/生理周期/周期阶段'))
-  assert.ok(idx('/生理周期/周期阶段') < idx('/生理周期/体感状态'))
-  assert.ok(idx('/生理周期/周期天数') < idx('/生理周期/体感状态'))
-  assert.ok(idx('/日程/林微在场状态') < idx('/时空/是否同处一室'))
-  assert.ok(idx('/日程/林微在场状态') < idx('/日程/林微当前去向'))
-  assert.ok(idx('/生理周期/周期阶段') < idx('/日程/林微当前去向'))
   assert.ok(idx('/关系/阶段好感上限') < idx('/关系/当前阶段任务/好感达标'))
   assert.ok(idx('/时空/时段') < idx('/系统门控/应当注入时空'))
-  assert.ok(idx('/日程/林微在场状态') < idx('/系统门控/应当注入时空'))
-  assert.ok(idx('/系统门控/应当注入时空') < idx('/系统门控/时空注入计数'))
+  assert.ok(idx('/时空/林微在场状态') < idx('/系统门控/应当注入时空'))
   assert.ok(idx('/系统门控/应当注入时空') < idx('/系统门控/距上次时空注入轮数'))
-  assert.ok(idx('/生理周期/周期天数') < idx('/系统门控/应当注入日程'))
 
-  // Verify auto-classification puts all 16 derived paths into codeOnly without clobbering coManaged
+  // Verify auto-classification puts all 11 derived paths into codeOnly without clobbering coManaged
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(isCodeOwnedPath(engineCtrl.classification, p), true, `${p} 自动归类为 codeOnly`)
   }
@@ -1179,10 +1120,10 @@ test('真实引擎 mvu-background-settlement.js：正常游玩 tick + derived DA
   })
 
   const base = makeBaseline({
-    时空: { 累计天数: 2, 星期: '周二', 当前时间: '23:50', 时段: '夜晚', 主角位置: '客厅沙发', 林微位置: '林微卧室' },
-    生理周期: { 周期天数: 28, 周期阶段: '经前敏感', 体感状态: '情绪略微脆弱，更需要温柔倾听' },
+    时空: { 累计天数: 2, 星期: '周二', 当前时间: '23:50', 时段: '夜晚', 主角位置: '客厅沙发', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
+    生理周期: { 周期天数: 28, 周期阶段: '经前敏感' },
     关系: { 好感度: 20, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
-    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入地点: false },
   })
 
   const res = await mod.resumeVariables({
@@ -1212,15 +1153,12 @@ test('真实引擎 mvu-background-settlement.js：正常游玩 tick + derived DA
   assert.equal(res.variables.stat_data.时空.时段, '深夜')
   assert.equal(res.variables.stat_data.生理周期.周期天数, 1)
   assert.equal(res.variables.stat_data.生理周期.周期阶段, '生理期')
-  assert.match(res.variables.stat_data.生理周期.体感状态, /怕冷/)
   assert.equal(res.variables.stat_data.关系.好感度, 25, '经前敏感贴心关怀 ×2 后按阶段1上限25动态封顶')
   assert.equal(res.variables.stat_data.关系.当前阶段任务.好感达标, true)
   assert.equal(res.variables.stat_data.系统门控.应当注入时空, true)
-  assert.equal(res.variables.stat_data.系统门控.时空注入计数, 2)
   assert.equal(res.variables.stat_data.系统门控.距上次时空注入轮数, 0)
-  assert.equal(res.variables.stat_data.系统门控.应当注入日程, true)
   assert.ok(res.receipt.derivedGraphEval, 'receipt 应包含 derivedGraphEval 摘要')
-  assert.equal(res.receipt.derivedGraphEval.order.length, 16)
+  assert.equal(res.receipt.derivedGraphEval.order.length, 11)
   assert.deepEqual(res.receipt.derivedGraphEval.skippedGuardPaths, [])
 })
 
@@ -1232,7 +1170,7 @@ test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、�
   })
 
   const base = makeBaseline({
-    系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
+    系统门控: { 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入地点: false },
   })
 
   const res = await mod.resumeVariables({
@@ -1262,16 +1200,13 @@ test('真实引擎 /force 跳过 tick 仅改累计天数=4、阶段索引=3、�
   assert.equal(s.时空.星期, '周四')
   assert.equal(s.生理周期.周期天数, 2, '第1天=27 -> 第4天应由 DAG 自动联动为周期第2天')
   assert.equal(s.生理周期.周期阶段, '生理期')
-  assert.match(s.生理周期.体感状态, /怕冷/)
   assert.equal(s.关系.关系阶段, '心照不宣')
   assert.equal(s.关系.阶段好感上限, 80)
   assert.equal(s.关系.当前阶段任务.好感达标, false)
   assert.equal(s.系统门控.应当注入时空, true)
-  assert.equal(s.系统门控.时空注入计数, 2)
   assert.equal(s.系统门控.距上次时空注入轮数, 0)
-  assert.equal(s.系统门控.应当注入日程, true)
   assert.equal(s.系统门控.应当注入地点, true)
-  assert.equal(res.receipt.derivedGraphEval.order.length, 16)
+  assert.equal(res.receipt.derivedGraphEval.order.length, 11)
   assert.deepEqual(res.receipt.derivedGraphEval.skippedGuardPaths, [])
 
   const fgGate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: s })
@@ -1341,12 +1276,11 @@ test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 de
   assert.equal(mixedForce.variables.stat_data.时空.星期, '周四')
   assert.equal(mixedForce.variables.stat_data.生理周期.周期天数, 2, 'DAG 为唯一权威来源：直改周期天数=15 被剥离，由累计天数=4 推导出 2')
   assert.equal(mixedForce.variables.stat_data.生理周期.周期阶段, '生理期')
-  assert.match(mixedForce.variables.stat_data.生理周期.体感状态, /怕冷/)
   const gate2 = resolveLinweiWorldbookGate({ stage: 'foreground', statData: mixedForce.variables.stat_data })
   assert.equal(gate2['[生理] 生理期体感'], true)
   assert.equal(gate2['[生理] 经前敏感体感'], false)
 
-  // Case 3: Legacy chat without 系统门控 under /force skips all 5 /系统门控/* nodes cleanly via when() guard
+  // Case 3: Legacy chat without 系统门控 under /force skips all 3 /系统门控/* nodes cleanly via when() guard
   const legacyBase = makeBaseline()
   delete legacyBase.系统门控
   const legacyForce = await mod.resumeVariables({
@@ -1369,12 +1303,10 @@ test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 de
   assert.equal(legacyForce.variables.stat_data.生理周期.周期天数, 2)
   assert.equal(legacyForce.variables.stat_data.生理周期.周期阶段, '生理期')
   assert.equal('系统门控' in legacyForce.variables.stat_data, false)
-  assert.equal(legacyForce.receipt.derivedGraphEval.skippedGuardPaths.length, 5)
+  assert.equal(legacyForce.receipt.derivedGraphEval.skippedGuardPaths.length, 3)
   for (const p of [
     '/系统门控/应当注入时空',
-    '/系统门控/时空注入计数',
     '/系统门控/距上次时空注入轮数',
-    '/系统门控/应当注入日程',
     '/系统门控/应当注入地点',
   ]) {
     assert.ok(legacyForce.receipt.derivedGraphEval.skippedGuardPaths.includes(p))
@@ -1461,22 +1393,18 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     messages: [{ role: 'assistant', turn: 1, swipeId: 0, variables: [{ stat_data: statData }] }],
   }
 
-  const expectedEightLifestylePaths = [
+  const expectedLifestylePaths = [
     '/时空/主角位置',
     '/时空/林微位置',
-    '/日程/陪伴延后说明',
     '/关系/好感度',
     '/关系/林微心境',
     '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展/当前衣着简述',
-    '/记忆与扩展/预留扩展/待办约定',
   ]
   const expectedDirPaths = [
     '/时空',
     '/时空/主角位置',
     '/时空/林微位置',
-    '/日程',
-    '/日程/陪伴延后说明',
     '/关系',
     '/关系/好感度',
     '/关系/林微心境',
@@ -1484,7 +1412,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展',
     '/记忆与扩展/预留扩展/当前衣着简述',
-    '/记忆与扩展/预留扩展/待办约定',
   ]
 
   const freshSession = makeSession('s-linwei-fg-fresh')
@@ -1527,18 +1454,18 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     )
   }
 
-  // 3) tavern_read_variables：8 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
+  // 3) tavern_read_variables：6 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
   const rootList = readVariables(chat, { action: 'list' }, { foregroundPolicy: policy })
-  assert.deepEqual(rootList.entries.map(e => e.path), ['/时空', '/日程', '/关系', '/记忆与扩展'])
+  assert.deepEqual(rootList.entries.map(e => e.path), ['/时空', '/关系', '/记忆与扩展'])
   assert.equal(isSubtreeHiddenFromForeground(policy, '/生理周期', statData.生理周期, statData), true, '全派生子树 /生理周期 应自动整棵隐藏')
   assert.equal(isSubtreeHiddenFromForeground(policy, '/系统门控', statData.系统门控, statData), true, '/系统门控 应整棵隐藏')
 
-  for (const visiblePath of expectedEightLifestylePaths) {
+  for (const visiblePath of expectedLifestylePaths) {
     const res = readVariables(chat, { action: 'read', path: visiblePath }, { foregroundPolicy: policy })
     assert.equal(res.found, true, `tavern_read_variables 应可正常查阅生活资料 ${visiblePath}`)
   }
 
-  for (const query of ['生理', '门控', '累计天数', '当前时间', '作息概要', '经过分钟', '关系阶段', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
+  for (const query of ['生理', '门控', '累计天数', '当前时间', '经过分钟', '关系阶段', '阶段索引', '好感上限', '阶段任务', '破冰', '安抚', '告白']) {
     const res = readVariables(chat, { action: 'search', query }, { foregroundPolicy: policy })
     assert.deepEqual(res.entries, [], `search("${query}") 不应命中任何隐藏、codeOnly 或 derived 路径`)
   }
@@ -1546,7 +1473,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/生理周期',
     '/生理周期/周期天数',
     '/生理周期/周期阶段',
-    '/生理周期/体感状态',
     '/系统门控',
     '/系统门控/应当注入时空',
     '/系统门控/今日好感已涨',
@@ -1556,10 +1482,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/时空/本轮经过分钟',
     '/时空/星期',
     '/时空/时段',
-    '/时空/是否同处一室',
-    '/日程/今日作息概要',
-    '/日程/林微当前去向',
-    '/日程/林微在场状态',
+    '/时空/林微在场状态',
     '/关系/关系阶段',
     '/关系/阶段索引',
     '/关系/阶段好感上限',
@@ -1581,10 +1504,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     ['/时空/主角位置', '/时空/林微位置'],
   )
   assert.deepEqual(
-    readVariables(chat, { action: 'read', path: '/日程' }, { foregroundPolicy: policy }).entries.map(e => e.path),
-    ['/日程/陪伴延后说明'],
-  )
-  assert.deepEqual(
     readVariables(chat, { action: 'read', path: '/关系' }, { foregroundPolicy: policy }).entries.map(e => e.path),
     ['/关系/好感度', '/关系/林微心境'],
   )
@@ -1593,8 +1512,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   const beforeStat = makeBaseline()
   const afterMixed = makeBaseline({
     时空: { 当前时间: '12:15', 本轮经过分钟: 15, 主角位置: '客厅沙发', 林微位置: '客厅沙发' },
-    日程: { 陪伴延后说明: '推迟去咖啡馆，先喝完热茶' },
-    生理周期: { 周期天数: 28, 周期阶段: '经前敏感', 体感状态: '情绪略微脆弱，更需要温柔倾听' },
+    生理周期: { 周期天数: 28, 周期阶段: '经前敏感' },
     关系: {
       好感度: 17,
       林微心境: '放松温和',
@@ -1742,8 +1660,9 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
   assert.equal(parsedInit.时空.时段, '午后')
   assert.equal(parsedInit.时空.主角位置, '公司')
   assert.equal(parsedInit.时空.林微位置, '街角咖啡馆')
-  assert.equal(parsedInit.时空.是否同处一室, false)
-  assert.equal(parsedInit.日程.林微在场状态, '各自独处')
+  assert.equal(parsedInit.时空.林微在场状态, '各自独处')
+  assert.equal('是否同处一室' in parsedInit.时空, false)
+  assert.equal('日程' in parsedInit, false)
   assert.equal(parsedInit.关系.好感度, 22)
   assert.equal(parsedInit.关系.阶段索引, 1)
   assert.equal(parsedInit.关系.关系阶段, '陌生合租')
@@ -1760,8 +1679,7 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
   assert.equal(turn1.state.时空.当前时间, '14:32')
   assert.equal(turn1.state.时空.主角位置, '公司')
   assert.equal(turn1.state.时空.林微位置, '街角咖啡馆', '首轮回微信不应将林微从街角咖啡馆瞬移走')
-  assert.equal(turn1.state.时空.是否同处一室, false)
-  assert.equal(turn1.state.日程.林微在场状态, '各自独处')
+  assert.equal(turn1.state.时空.林微在场状态, '各自独处')
 
   // detectLinweiOpeningPreset 精准区分第 1 号与第 2 号开场白
   assert.equal(detectLinweiOpeningPreset({ text: card.data.first_mes }), OPENING_PRESET_DEFAULT)
@@ -1802,12 +1720,12 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   assert.equal(parsedInit.时空.时段, '午后')
   assert.equal(parsedInit.时空.主角位置, '客厅画架')
   assert.equal(parsedInit.时空.林微位置, '客厅画架')
-  assert.equal(parsedInit.时空.是否同处一室, true)
-  assert.equal(parsedInit.日程.林微在场状态, '同处一室')
+  assert.equal(parsedInit.时空.林微在场状态, '同处一室')
+  assert.equal('是否同处一室' in parsedInit.时空, false)
+  assert.equal('日程' in parsedInit, false)
   assert.equal(parsedInit.生理周期.周期天数, 10, '第 3 号开场白应为非经期第 10 天（卵泡期）')
   assert.equal(parsedInit.生理周期.周期阶段, '卵泡期')
-  assert.equal(parsedInit.生理周期.体感状态, '平稳')
-  assert.match(parsedInit.日程.今日作息概要, /街角咖啡馆/, '第 3 号开场白今日作息应与周五 14:00 咖啡馆写生自洽')
+  assert.equal('体感状态' in parsedInit.生理周期, false)
   assert.equal(parsedInit.关系.好感度, 28)
   assert.equal(parsedInit.关系.阶段索引, 2)
   assert.equal(parsedInit.关系.关系阶段, '渐渐熟络')
@@ -2261,7 +2179,7 @@ test('关键记忆数组规范化回归：自动兼容 add/-、insert、单字�
   )
 
   // 5) 提示词规范校验：04_[mvu_update] 明确给出 replace 扁平字符串数组示例
-  const memRuleEntry = mvuUpdateEntries.find(e => e.comment === '04_[mvu_update] 记忆与衣着约定')
+  const memRuleEntry = mvuUpdateEntries.find(e => e.comment === '04_[mvu_update] 记忆与衣着')
   assert.ok(memRuleEntry)
   assert.match(memRuleEntry.content, /replace/)
   assert.match(memRuleEntry.content, /扁平字符串数组/)
@@ -2277,4 +2195,55 @@ test('角色描述与全局场景回归：固定男主「陈言」、不含 {{us
   assert.doesNotMatch(desc, /代替\s*\{\{user\}\}/, '禁止出现代替{{user}}，避免替换为默认「你」后语义冲突')
   assert.doesNotMatch(JSON.stringify(card), /\{\{user\}\}/, '卡片产物中不应残留易与「你」冲突的 {{user}} 模板')
   assert.equal(card.data.scenario, '', '卡片级 scenario 应清空，避免覆盖开场 2/3 的多日时空设定')
+})
+
+test('全量变量精简审计回归：8 个冗余/过时变量与空壳 /日程 分组彻底移除，且旧存档向后兼容不报错', () => {
+  for (const vars of [initialVariables, afternoonPhoneInitialVariables, fridayScheduleInitialVariables]) {
+    assert.equal('日程' in vars, false, '空壳 /日程 分组应已移除')
+    assert.equal('是否同处一室' in vars.时空, false, '/时空/是否同处一室 应已移除')
+    assert.ok('林微在场状态' in vars.时空, '/时空/林微在场状态 应保留')
+    assert.equal('体感状态' in vars.生理周期, false, '/生理周期/体感状态 应已移除')
+    assert.equal('待办约定' in vars.记忆与扩展.预留扩展, false, '/记忆与扩展/预留扩展/待办约定 应已移除')
+    assert.equal('时空注入计数' in vars.系统门控, false, '/系统门控/时空注入计数 应已移除')
+    assert.equal('应当注入日程' in vars.系统门控, false, '/系统门控/应当注入日程 应已移除')
+  }
+
+  // 旧存档兼容：包含已被删的旧字段时，运行 tick + derived DAG + worldbookGate 均不报错
+  const legacySave = {
+    ...makeBaseline(),
+    时空: {
+      ...makeBaseline().时空,
+      是否同处一室: true,
+    },
+    日程: {
+      今日作息概要: '09:30-13:30 客厅画架赶插画商稿',
+      林微当前去向: '在客厅画架旁赶插画商稿',
+      林微在场状态: '同处一室',
+      陪伴延后说明: '旧存档遗留说明',
+    },
+    生理周期: {
+      ...makeBaseline().生理周期,
+      体感状态: '情绪略微脆弱，更需要温柔倾听',
+    },
+    记忆与扩展: {
+      关键记忆: ['初见合租'],
+      预留扩展: {
+        当前衣着简述: '奶白针织开衫',
+        待办约定: '旧版待办',
+      },
+    },
+    系统门控: {
+      ...makeBaseline().系统门控,
+      时空注入计数: 3,
+      应当注入日程: false,
+    },
+  }
+  const res = runControllerTurn({
+    baseline: legacySave,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 15 }],
+  })
+  assert.equal(res.state.时空.当前时间, '12:15')
+  assert.equal(res.state.时空.林微在场状态, '同处一室')
+  const gate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: res.state })
+  assert.equal(typeof gate['[时空] 当前时空与在场'], 'boolean')
 })

@@ -51,7 +51,7 @@ export const initialVariables = {
     时段: '午后',
     主角位置: '客厅画架',
     林微位置: '客厅画架',
-    是否同处一室: true,
+    林微在场状态: '同处一室',
     $meta: {
       limits: {
         累计天数: { min: 1, integer: true },
@@ -60,7 +60,7 @@ export const initialVariables = {
         时段: { values: ['深夜', '上午', '午后', '傍晚', '夜晚'] },
         主角位置: { values: SCENE_VALUES },
         林微位置: { values: SCENE_VALUES },
-        是否同处一室: { values: [true, false] },
+        林微在场状态: { values: ['同处一室', '各自独处', '洗浴中', '已入睡'] },
       },
       classification: {
         累计天数: { llm: false, code: true, kind: 'stateful' },
@@ -70,32 +70,13 @@ export const initialVariables = {
         时段: { llm: false, code: true, kind: 'derived' },
         主角位置: { llm: true, code: false },
         林微位置: { llm: true, code: false },
-        是否同处一室: { llm: false, code: true, kind: 'derived' },
-      },
-    },
-  },
-  日程: {
-    今日作息概要:
-      '07:00-09:30 开放厨房煮早茶吃早餐；09:30-13:30 客厅画架赶插画商稿；13:30-17:30 街角咖啡馆靠窗写生；17:30-20:00 开放厨房准备晚饭；20:00-21:45 客厅沙发放松聊天；21:45-22:20 浴室洗热水澡；22:20后 林微卧室休息',
-    林微当前去向: '在客厅画架旁赶插画商稿',
-    林微在场状态: '同处一室',
-    陪伴延后说明: '无',
-    $meta: {
-      limits: {
-        林微在场状态: { values: ['同处一室', '各自独处', '洗浴中', '已入睡'] },
-      },
-      classification: {
-        今日作息概要: { llm: false, code: true, kind: 'stateful' },
-        林微当前去向: { llm: false, code: true, kind: 'derived' },
         林微在场状态: { llm: false, code: true, kind: 'derived' },
-        陪伴延后说明: { llm: true, code: true, hint: '剧情决定延后陪伴时写入，到期或分开后由程序清空' },
       },
     },
   },
   生理周期: {
     周期天数: 27,
     周期阶段: '经前敏感',
-    体感状态: '情绪略微脆弱，更需要温柔倾听',
     $meta: {
       limits: {
         周期天数: { min: 1, max: 28, integer: true },
@@ -104,7 +85,6 @@ export const initialVariables = {
       classification: {
         周期天数: { llm: false, code: true, kind: 'derived' },
         周期阶段: { llm: false, code: true, kind: 'derived' },
-        体感状态: { llm: false, code: true, kind: 'derived' },
       },
     },
   },
@@ -156,11 +136,9 @@ export const initialVariables = {
     关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息'],
     预留扩展: {
       当前衣着简述: '奶白针织开衫 · 纯白短袖T恤 · 白色中筒棉袜',
-      待办约定: '无',
       $meta: {
         classification: {
           当前衣着简述: { llm: true, code: true, hint: '跨日自动换装，仅剧情主动换衣时覆写' },
-          待办约定: { llm: true, code: false },
         },
       },
     },
@@ -171,28 +149,22 @@ export const initialVariables = {
     },
   },
   系统门控: {
-    时空注入计数: 1,
     应当注入时空: true,
     距上次时空注入轮数: 0,
-    应当注入日程: true,
     应当注入地点: true,
     今日好感已涨: 0,
     今日好感统计日: 1,
     $meta: {
       limits: {
-        时空注入计数: { min: 0, integer: true },
         应当注入时空: { values: [true, false] },
         距上次时空注入轮数: { min: 0, integer: true },
-        应当注入日程: { values: [true, false] },
         应当注入地点: { values: [true, false] },
         今日好感已涨: { min: 0, integer: true },
         今日好感统计日: { min: 1, integer: true },
       },
       classification: {
-        时空注入计数: { llm: false, code: true, kind: 'derived' },
         应当注入时空: { llm: false, code: true, kind: 'derived' },
         距上次时空注入轮数: { llm: false, code: true, kind: 'derived' },
-        应当注入日程: { llm: false, code: true, kind: 'derived' },
         应当注入地点: { llm: false, code: true, kind: 'derived' },
         今日好感已涨: { llm: false, code: true, kind: 'stateful' },
         今日好感统计日: { llm: false, code: true, kind: 'stateful' },
@@ -219,7 +191,6 @@ export const mvuUpdateEntries = [
       '   - 剧情快进/时间跳跃：当玩家或正文明确快进时间（例如「一抬头已经晚上九点半了」「一觉醒来已经是第二天早上九点」）时，不要误判当前时钟陈旧而只填 5 分钟，必须按目标时间与当前 /时空/当前时间 的真实分钟差填写 /时空/本轮经过分钟（单轮上限 720 分钟，跨天会自动进位）。',
       '2. /时空/主角位置：仅当陈言在正文中明确移动到新地点时更新，须取限定场景名之一。',
       '3. /时空/林微位置：仅当林微在正文中明确移动到新地点时更新，须取限定场景名之一；程序不会自动瞬移林微位置，请严格以正文剧情为准。',
-      '4. /日程/陪伴延后说明：可选。仅当林微明确为了陪陈言而推迟原定作息时写入简短说明（如"推迟去咖啡馆，先在客厅喝茶"）；跨日、洗浴/入睡时段或分开后由程序自动清空，无需手动维护。',
     ].join('\n'),
   },
   {
@@ -269,14 +240,13 @@ export const mvuUpdateEntries = [
   },
   {
     id: 6,
-    comment: '04_[mvu_update] 记忆与衣着约定',
+    comment: '04_[mvu_update] 记忆与衣着',
     enabled: true,
     insertion_order: 106,
     content: [
       '1. /记忆与扩展/关键记忆：仅在出现值得长期记住的重要节点（破冰、约会、生理期照顾、重要约定、告白等）时追加 1 条简短记录，最多保留最近 10 条。',
       '   - 写法示例：对 /记忆与扩展/关键记忆 使用 replace 传入扁平字符串数组（如 ["旧记忆1", "第5天约好周六去市立美术馆"]），勿用 add / -、insert 或嵌套数组。',
       '2. /记忆与扩展/预留扩展/当前衣着简述：跨日会自动换装；仅当正文明确发生换衣、穿外套或更换家居服时才更新。',
-      '3. /记忆与扩展/预留扩展/待办约定：仅作简短备忘；带具体时间点的约定优先使用后台 schedule_appointment 工具管理（由程序自动到点提醒）。',
     ].join('\n'),
   },
 ]
@@ -356,18 +326,18 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】声明全部 16 个纯派生变量的拓扑依赖图（LINWEI_MVU_DERIVED）：涵盖时空星期/时段/在场/同处一室、28 天生理周期链、林微当前去向、关系阶段/好感上限/好感达标，以及带 when 守卫的 /系统门控/* 多维注入门控。',
+        '【只读 · 0 Token · 源码自动生成】声明全部 11 个纯派生变量的拓扑依赖图（LINWEI_MVU_DERIVED）：涵盖时空星期/时段/林微在场状态、28 天生理周期链、关系阶段/好感上限/好感达标，以及带 when 守卫的 /系统门控/* 注入门控。',
       extraMarkdown: formatDerivedDagOverview(LINWEI_MVU_DERIVED),
       fns: [],
     },
     {
       id: 12,
-      comment: '02_[mvu_code] 时空推进与每日作息',
+      comment: '02_[mvu_code] 时空推进与跨日穿搭',
       insertion_order: 202,
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性作息/穿搭生成、生理期过滤外出、以及陪伴延后说明维护（程序绝不按作息表自动瞬移林微位置）。',
+        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性穿搭生成（生理期自动切换保暖居家服）及每日好感计数器重置（程序绝不按作息表自动瞬移林微位置）。',
       fns: [advanceTimeAndDay, advanceCycleAndDailyState],
     },
     {
@@ -441,9 +411,9 @@ export function buildMvuCodeEntries() {
   }))
 }
 
-// 11 条由 registerWorldbookGate 动态开关的前台世界书条目（默认 enabled: false）：
+// 10 条由 registerWorldbookGate 动态开关的前台世界书条目（默认 enabled: false）：
 // - 9 条纯中文独立条目（零 EJS 条件分支）：4 阶段边界 + 2 生理体感 + 3 解锁地点
-// - 2 条极简数值插值条目（去掉外层 if，由 gate 直接控制开关）：时空与在场 + 今日日程与去向
+// - 1 条极简数值插值条目（去掉外层 if，由 gate 直接控制开关）：时空与在场
 export const dynamicWorldbookEntries = [
   {
     id: 21,
@@ -519,18 +489,7 @@ export const dynamicWorldbookEntries = [
     insertion_order: 91,
     content: [
       '【当前时空与在场】第 <%= getvar("stat_data.时空.累计天数", { defaults: 1 }) %> 天 · <%= getvar("stat_data.时空.星期", { defaults: "周一" }) %> <%= getvar("stat_data.时空.当前时间", { defaults: "12:00" }) %>（<%= getvar("stat_data.时空.时段", { defaults: "午后" }) %>）',
-      '- 位置：陈言在「<%= getvar("stat_data.时空.主角位置", { defaults: "客厅画架" }) %>」，林微在「<%= getvar("stat_data.时空.林微位置", { defaults: "客厅画架" }) %>」（<%= getvar("stat_data.时空.是否同处一室", { defaults: true }) ? "同处一室" : getvar("stat_data.日程.林微在场状态", { defaults: "各自独处" }) %>）',
-    ].join('\n'),
-  },
-  {
-    id: 31,
-    comment: '[日程] 今日日程与去向',
-    enabled: false,
-    insertion_order: 92,
-    content: [
-      '<% const delay = String(getvar("stat_data.日程.陪伴延后说明", { defaults: "无" })); -%>',
-      '【今日日程与去向】林微当前：<%= getvar("stat_data.日程.林微当前去向", { defaults: "" }) %><%= delay && delay !== "无" ? "（延后陪伴：" + delay + "）" : "" %>',
-      '- 今日作息：<%= getvar("stat_data.日程.今日作息概要", { defaults: "" }) %>',
+      '- 位置：陈言在「<%= getvar("stat_data.时空.主角位置", { defaults: "客厅画架" }) %>」，林微在「<%= getvar("stat_data.时空.林微位置", { defaults: "客厅画架" }) %>」（<%= getvar("stat_data.时空.林微在场状态", { defaults: getvar("stat_data.日程.林微在场状态", { defaults: "同处一室" }) }) %>）',
     ].join('\n'),
   },
 ]

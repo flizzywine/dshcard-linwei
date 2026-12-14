@@ -39,14 +39,10 @@ const AFTERNOON_PHONE_FALLBACK_STAT_DATA = Object.freeze({
     当前时间: '14:30',
     主角位置: '公司',
     林微位置: '街角咖啡馆',
-    是否同处一室: false,
-  },
-  日程: {
     林微在场状态: '各自独处',
   },
   系统门控: {
     应当注入时空: true,
-    应当注入日程: true,
   },
 })
 
@@ -57,14 +53,10 @@ const FRIDAY_SCHEDULE_FALLBACK_STAT_DATA = Object.freeze({
     当前时间: '11:35',
     主角位置: '客厅画架',
     林微位置: '客厅画架',
-    是否同处一室: true,
-  },
-  日程: {
     林微在场状态: '同处一室',
   },
   系统门控: {
     应当注入时空: true,
-    应当注入日程: true,
   },
 })
 
@@ -269,11 +261,11 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
   const { day, weekday, clock, gameTime } = timeInfo
   const heroLocation = String(root?.时空?.主角位置 || '客厅画架')
   const linweiLocation = String(root?.时空?.林微位置 || '客厅画架')
-  const rawPresence = String(root?.日程?.林微在场状态 || '').trim()
+  const rawPresence = String(root?.时空?.林微在场状态 || root?.日程?.林微在场状态 || '').trim()
   const presence = rawPresence || resolvePresenceStatus(clock, heroLocation, linweiLocation)
   const unavailableReason = UNAVAILABLE_PRESENCES.has(presence) ? presence : ''
-  const isApart = root?.时空?.是否同处一室 === false || presence === '各自独处'
-  const isLifeNode = Boolean(root?.系统门控?.应当注入日程 === true || root?.系统门控?.应当注入时空 === true)
+  const isApart = presence === '各自独处' || root?.时空?.是否同处一室 === false
+  const isLifeNode = Boolean(root?.系统门控?.应当注入时空 === true || root?.系统门控?.应当注入日程 === true)
 
   return {
     day,

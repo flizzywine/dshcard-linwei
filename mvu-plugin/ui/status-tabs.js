@@ -1,15 +1,12 @@
 // 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 记忆穿搭）
 
 function renderOverviewTab({
-  ts,
-  sch,
   ext,
   day,
   clock,
   heroLoc,
   linweiLoc,
   presence,
-  delayNote,
   tasks,
   doneCount,
   pendingAppointments,
@@ -19,17 +16,15 @@ function renderOverviewTab({
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
-        h('span', null, '空间与动态'),
-        h('span', { className: 'lw-card-sub' }, ts.是否同处一室 === false ? `${presence} · 非同室` : '同处一室 · 可当面互动')),
+        h('span', null, '空间与在场'),
+        h('span', { className: 'lw-card-sub' }, presence === '同处一室' ? '同处一室 · 可当面互动' : `${presence} · 非同室`)),
       h('div', { className: 'lw-ov-loc' },
         h('div', { className: 'lw-loc-box' },
           h('span', { className: 'lw-loc-who' }, '陈言（你）'),
           h('span', { className: 'lw-loc-name' }, heroLoc)),
         h('div', { className: 'lw-loc-box' },
           h('span', { className: 'lw-loc-who' }, '林微'),
-          h('span', { className: 'lw-loc-name' }, linweiLoc))),
-      h('div', { className: 'lw-loc-act' }, `林微动态：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
-      delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+          h('span', { className: 'lw-loc-name' }, linweiLoc)))),
 
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -51,7 +46,18 @@ function renderOverviewTab({
       apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
 }
 
-function renderSpaceTab({ sch, heroLoc, linweiLoc, presence, delayNote, schedRows, activeLabel }) {
+function renderSpaceTab({
+  day,
+  clock,
+  heroLoc,
+  linweiLoc,
+  presence,
+  pendingAppointments,
+  completedAppointments,
+  schedRows,
+  activeLabel,
+}) {
+  const hasUnifiedSchedule = pendingAppointments.length > 0 || completedAppointments.length > 0
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -60,18 +66,25 @@ function renderSpaceTab({ sch, heroLoc, linweiLoc, presence, delayNote, schedRow
       h('div', { className: 'lw-zone-label' }, '公寓室内'),
       h(RoomGrid, { rooms: HOME_ROOMS, heroLoc, linweiLoc }),
       h('div', { className: 'lw-zone-label' }, '城市室外'),
-      h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc }),
-      h('div', { className: 'lw-loc-act' }, `当前去向：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
-      delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+      h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc })),
 
-    h('div', { className: 'lw-card' },
-      h('div', { className: 'lw-card-hd' },
-        h('span', null, '今日作息时间轴'),
-        h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
-      h('div', { className: 'lw-sched-list' },
-        schedRows.length === 0
-          ? h('div', { className: 'lw-sched-row' }, '暂无作息记录')
-          : schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
+    hasUnifiedSchedule || schedRows.length === 0
+      ? h('div', { className: 'lw-card' },
+          h('div', { className: 'lw-card-hd' },
+            h('span', null, '📅 日程与约定时间轴'),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+          h(AppointmentList, {
+            list: pendingAppointments,
+            completedList: completedAppointments,
+            nowDay: Number(day) || 1,
+            nowClock: clock,
+          }))
+      : h('div', { className: 'lw-card' },
+          h('div', { className: 'lw-card-hd' },
+            h('span', null, '今日作息时间轴'),
+            h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
+          h('div', { className: 'lw-sched-list' },
+            schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
               h('span', { className: 'lw-sched-time' }, r.timeText),
               h('span', null, r.desc))))))
 }

@@ -105,8 +105,7 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
   // 洗浴中 / 已入睡护栏：默认拦截工具调用，不产生脏数据
   const bathCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '21:55', 主角位置: '客厅沙发', 林微位置: '浴室' },
-      日程: { 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 当前时间: '21:55', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
     }),
   })
   const blockedWechat = applyLinweiWechatTool(commented.state, { text: '洗澡时偷回' }, bathCtx)
@@ -116,8 +115,7 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
 
   const sleepCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室' },
-      日程: { 林微在场状态: '已入睡' },
+      时空: { 累计天数: 2, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
     }),
   })
   const blockedMoment = applyLinweiMomentTool(commented.state, { action: 'post', text: '梦游发圈' }, sleepCtx)
@@ -130,8 +128,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   const init = createInitialPhoneState()
   const bathCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室' },
-      日程: { 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
     }),
   })
 
@@ -556,37 +553,32 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
 
   const quietTogetherCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '12:10', 主角位置: '客厅画架', 林微位置: '客厅画架', 是否同处一室: true },
-      日程: { 林微在场状态: '同处一室' },
-      系统门控: { 应当注入时空: false, 应当注入日程: false },
+      时空: { 累计天数: 1, 当前时间: '12:10', 主角位置: '客厅画架', 林微位置: '客厅画架', 林微在场状态: '同处一室' },
+      系统门控: { 应当注入时空: false },
     }),
   })
   const apartCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '15:00', 主角位置: '公司', 林微位置: '街角咖啡馆', 是否同处一室: false },
-      日程: { 林微在场状态: '各自独处' },
-      系统门控: { 应当注入时空: false, 应当注入日程: false },
+      时空: { 累计天数: 1, 当前时间: '15:00', 主角位置: '公司', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
+      系统门控: { 应当注入时空: false },
     }),
   })
   const lifeNodeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '08:00', 主角位置: '开放厨房', 林微位置: '开放厨房', 是否同处一室: true },
-      日程: { 林微在场状态: '同处一室' },
-      系统门控: { 应当注入时空: false, 应当注入日程: true },
+      时空: { 累计天数: 2, 当前时间: '08:00', 主角位置: '开放厨房', 林微位置: '开放厨房', 林微在场状态: '同处一室' },
+      系统门控: { 应当注入时空: true },
     }),
   })
   const bathCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 是否同处一室: false },
-      日程: { 林微在场状态: '洗浴中' },
-      系统门控: { 应当注入时空: true, 应当注入日程: true },
+      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
+      系统门控: { 应当注入时空: true },
     }),
   })
   const sleepCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 是否同处一室: false },
-      日程: { 林微在场状态: '已入睡' },
-      系统门控: { 应当注入时空: true, 应当注入日程: true },
+      时空: { 累计天数: 1, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
+      系统门控: { 应当注入时空: true },
     }),
   })
 
@@ -2553,14 +2545,12 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
 test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同轮已读联动、洗浴未读保持、内嵌锚点流式+结算与重生成/回退对齐、client.js 绿色卡片渲染）', async () => {
   const awakeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '公司', 林微位置: '开放厨房' },
-      日程: { 林微在场状态: '各自独处' },
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '公司', 林微位置: '开放厨房', 林微在场状态: '各自独处' },
     }),
   })
   const bathCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 星期: '周二', 当前时间: '22:10', 主角位置: '客厅沙发', 林微位置: '浴室' },
-      日程: { 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '22:10', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
     }),
   })
 

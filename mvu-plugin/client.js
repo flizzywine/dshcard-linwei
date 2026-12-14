@@ -1394,6 +1394,13 @@ window.__ModuleLoader__.load({
       return { rows, activeLabel }
     }
 
+    function getCycleSensationText(cyclePhase, legacySensation) {
+      if (legacySensation && legacySensation !== '—') return String(legacySensation)
+      if (cyclePhase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
+      if (cyclePhase === '经前敏感') return '情绪略微脆弱，更需要温柔倾听'
+      return '平稳'
+    }
+
     function presenceMeta(context) {
       const reason = context?.unavailableReason || ''
       if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
@@ -1602,15 +1609,12 @@ window.__ModuleLoader__.load({
     // 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 记忆穿搭）
 
     function renderOverviewTab({
-      ts,
-      sch,
       ext,
       day,
       clock,
       heroLoc,
       linweiLoc,
       presence,
-      delayNote,
       tasks,
       doneCount,
       pendingAppointments,
@@ -1620,17 +1624,15 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '空间与动态'),
-            h('span', { className: 'lw-card-sub' }, ts.是否同处一室 === false ? `${presence} · 非同室` : '同处一室 · 可当面互动')),
+            h('span', null, '空间与在场'),
+            h('span', { className: 'lw-card-sub' }, presence === '同处一室' ? '同处一室 · 可当面互动' : `${presence} · 非同室`)),
           h('div', { className: 'lw-ov-loc' },
             h('div', { className: 'lw-loc-box' },
               h('span', { className: 'lw-loc-who' }, '陈言（你）'),
               h('span', { className: 'lw-loc-name' }, heroLoc)),
             h('div', { className: 'lw-loc-box' },
               h('span', { className: 'lw-loc-who' }, '林微'),
-              h('span', { className: 'lw-loc-name' }, linweiLoc))),
-          h('div', { className: 'lw-loc-act' }, `林微动态：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
-          delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+              h('span', { className: 'lw-loc-name' }, linweiLoc)))),
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1652,7 +1654,18 @@ window.__ModuleLoader__.load({
           apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
     }
 
-    function renderSpaceTab({ sch, heroLoc, linweiLoc, presence, delayNote, schedRows, activeLabel }) {
+    function renderSpaceTab({
+      day,
+      clock,
+      heroLoc,
+      linweiLoc,
+      presence,
+      pendingAppointments,
+      completedAppointments,
+      schedRows,
+      activeLabel,
+    }) {
+      const hasUnifiedSchedule = pendingAppointments.length > 0 || completedAppointments.length > 0
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1661,18 +1674,25 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-zone-label' }, '公寓室内'),
           h(RoomGrid, { rooms: HOME_ROOMS, heroLoc, linweiLoc }),
           h('div', { className: 'lw-zone-label' }, '城市室外'),
-          h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc }),
-          h('div', { className: 'lw-loc-act' }, `当前去向：${str(sch.林微当前去向, '在客厅画架旁赶插画商稿')}`),
-          delayNote ? h('div', { className: 'lw-delay-banner' }, `陪伴延后：${delayNote}`) : null),
+          h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc })),
 
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '今日作息时间轴'),
-            h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
-          h('div', { className: 'lw-sched-list' },
-            schedRows.length === 0
-              ? h('div', { className: 'lw-sched-row' }, '暂无作息记录')
-              : schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
+        hasUnifiedSchedule || schedRows.length === 0
+          ? h('div', { className: 'lw-card' },
+              h('div', { className: 'lw-card-hd' },
+                h('span', null, '📅 日程与约定时间轴'),
+                h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+              h(AppointmentList, {
+                list: pendingAppointments,
+                completedList: completedAppointments,
+                nowDay: Number(day) || 1,
+                nowClock: clock,
+              }))
+          : h('div', { className: 'lw-card' },
+              h('div', { className: 'lw-card-hd' },
+                h('span', null, '今日作息时间轴'),
+                h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
+              h('div', { className: 'lw-sched-list' },
+                schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
                   h('span', { className: 'lw-sched-time' }, r.timeText),
                   h('span', null, r.desc))))))
     }
@@ -2726,7 +2746,7 @@ window.__ModuleLoader__.load({
       const slot = str(ts.时段, '午后')
       const heroLoc = str(ts.主角位置, '客厅画架')
       const linweiLoc = str(ts.林微位置, '客厅画架')
-      const presence = str(sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
+      const presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
       const stageIdx = Number(rel.阶段索引) || 1
       const stageName = str(rel.关系阶段, '陌生合租')
       const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
@@ -2734,8 +2754,7 @@ window.__ModuleLoader__.load({
       const mood = str(rel.林微心境, '礼貌克制')
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
-      const sensation = str(cyc.体感状态, '情绪略微脆弱，更需要温柔倾听')
-      const delayNote = sch.陪伴延后说明 && sch.陪伴延后说明 !== '无' ? String(sch.陪伴延后说明) : ''
+      const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
       const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
       const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
@@ -2813,15 +2832,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-body' },
             tab === 'overview'
               ? renderOverviewTab({
-                  ts,
-                  sch,
                   ext,
                   day,
                   clock,
                   heroLoc,
                   linweiLoc,
                   presence,
-                  delayNote,
                   tasks,
                   doneCount,
                   pendingAppointments,
@@ -2829,7 +2845,17 @@ window.__ModuleLoader__.load({
                   apptText,
                 })
               : tab === 'space'
-                ? renderSpaceTab({ sch, heroLoc, linweiLoc, presence, delayNote, schedRows, activeLabel })
+                ? renderSpaceTab({
+                    day,
+                    clock,
+                    heroLoc,
+                    linweiLoc,
+                    presence,
+                    pendingAppointments,
+                    completedAppointments,
+                    schedRows,
+                    activeLabel,
+                  })
                 : tab === 'relation'
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'

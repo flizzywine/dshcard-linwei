@@ -21,37 +21,6 @@ export const SINGLE_TURN_AFFECTION_MAX = 3
 export const DAILY_AFFECTION_GAIN_CAP = 5
 export const CARE_KEYWORDS_RE = /热茶|热水|热饮|红糖|姜茶|暖水袋|暖宝宝|揉肚子|照顾|关心|安抚|陪伴|体贴|盖被|煮粥|煮汤|温水|抱抱/
 
-export const NORMAL_DAILY_SCHEDULES = Object.freeze([
-  {
-    summary:
-      '07:00-09:30 开放厨房煮早茶吃早餐；09:30-13:30 客厅画架赶插画商稿；13:30-17:30 街角咖啡馆靠窗写生；17:30-20:00 开放厨房准备晚饭；20:00-21:45 客厅沙发放松聊天；21:45-22:20 浴室洗热水澡；22:20后 林微卧室休息',
-    afternoon: { location: '街角咖啡馆', activity: '在街角咖啡馆靠窗写生' },
-  },
-  {
-    summary:
-      '07:00-09:30 开放厨房烤吐司冲热茶；09:30-13:30 客厅画架整理封面线稿；13:30-17:30 街角咖啡馆喝手冲找灵感；17:30-20:00 开放厨房煲汤做晚饭；20:00-21:45 客厅沙发翻画册聊天；21:45-22:20 浴室洗热水澡；22:20后 林微卧室休息',
-    afternoon: { location: '街角咖啡馆', activity: '在街角咖啡馆喝手冲找灵感' },
-  },
-  {
-    summary:
-      '07:00-09:30 开放厨房煮小米粥；09:30-13:30 客厅画架给角色上色；13:30-17:30 街区商店采买画材与日用品；17:30-20:00 开放厨房做家常菜；20:00-21:45 客厅沙发听轻音乐放松；21:45-22:20 浴室洗热水澡；22:20后 林微卧室休息',
-    afternoon: { location: '街区商店', activity: '在街区商店采买画材与日用品' },
-  },
-])
-
-export const PERIOD_DAILY_SCHEDULES = Object.freeze([
-  {
-    summary:
-      '07:00-09:30 开放厨房冲红糖姜茶；09:30-13:30 客厅沙发盖薄毯慢节奏修稿；13:30-17:30 林微卧室捂暖水袋小憩；17:30-20:00 开放厨房煮温热清淡晚饭；20:00-21:45 客厅沙发窝着喝热饮；21:45-22:20 浴室冲温水澡；22:20后 林微卧室早早休息',
-    afternoon: { location: '林微卧室', activity: '因生理期留在卧室捂暖水袋休息' },
-  },
-  {
-    summary:
-      '07:00-09:30 开放厨房热牛奶吃早餐；09:30-13:30 客厅沙发靠抱枕回客户消息；13:30-17:30 客厅沙发裹针织毯安静看画册；17:30-20:00 开放厨房简单煮面；20:00-21:45 客厅沙发泡温茶放松；21:45-22:20 浴室冲温水澡；22:20后 林微卧室早早休息',
-    afternoon: { location: '客厅沙发', activity: '因生理期留在客厅沙发裹毯休息' },
-  },
-])
-
 export const NORMAL_OUTFITS = Object.freeze([
   '奶白针织开衫 · 纯白短袖T恤 · 白色中筒棉袜',
   '浅杏色亚麻衬衫 · 米色棉质长裙 · 浅灰居家短袜',
@@ -74,7 +43,6 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   codeOnly: [
     '/时空/累计天数',
     '/时空/当前时间',
-    '/日程/今日作息概要',
     '/关系/阶段索引',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
     '/系统门控/今日好感已涨',
@@ -83,7 +51,6 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   coManaged: [
     '/时空/本轮经过分钟',
     '/关系/好感度',
-    '/日程/陪伴延后说明',
     '/记忆与扩展/预留扩展/当前衣着简述',
   ],
 })
@@ -194,13 +161,6 @@ export function resolveCyclePhase(cycleDay) {
   return '黄体期'
 }
 
-export function resolveCycleSensation(cycleDay, cyclePhase) {
-  const phase = String(cyclePhase || resolveCyclePhase(cycleDay))
-  if (phase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
-  if (phase === '经前敏感') return '情绪略微脆弱，更需要温柔倾听'
-  return '平稳'
-}
-
 export function resolveTimeSlot(clockText) {
   const minutes = parseClockMinutes(clockText)
   if (minutes < 6 * 60) return '深夜'
@@ -215,47 +175,6 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
   if (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) return '洗浴中'
   if (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60)) return '已入睡'
   return heroLoc && heroLoc === linweiLoc ? '同处一室' : '各自独处'
-}
-
-export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
-  const minutes = parseClockMinutes(clockText)
-  const summary = String(scheduleSummary || '')
-  if (minutes >= 22 * 60 + 20 || minutes < 7 * 60) {
-    return { location: '林微卧室', activity: '已在卧室休息入睡' }
-  }
-  if (minutes >= 21 * 60 + 45) {
-    return { location: '浴室', activity: '正在浴室洗热水澡' }
-  }
-  if (minutes >= 20 * 60) {
-    return { location: '客厅沙发', activity: isPeriod ? '在客厅沙发窝着喝热饮' : '在客厅沙发放松聊天' }
-  }
-  if (minutes >= 17 * 60 + 30) {
-    return { location: '开放厨房', activity: '在开放厨房准备晚饭' }
-  }
-  if (minutes >= 13 * 60 + 30) {
-    if (summary.includes('捂暖水袋小憩')) {
-      return { location: '林微卧室', activity: '因生理期在卧室捂暖水袋小憩' }
-    }
-    if (summary.includes('裹针织毯')) {
-      return { location: '客厅沙发', activity: '因生理期在客厅沙发裹毯休息' }
-    }
-    if (summary.includes('街区商店')) {
-      return { location: '街区商店', activity: '在街区商店采买画材与日用品' }
-    }
-    if (summary.includes('街角咖啡馆')) {
-      return { location: '街角咖啡馆', activity: '在街角咖啡馆靠窗写生' }
-    }
-    if (isPeriod) {
-      return { location: '林微卧室', activity: '因生理期在卧室捂暖水袋小憩' }
-    }
-    return { location: '街角咖啡馆', activity: '在街角咖啡馆靠窗写生' }
-  }
-  if (minutes >= 9 * 60 + 30) {
-    return isPeriod
-      ? { location: '客厅沙发', activity: '在客厅沙发盖薄毯慢节奏处理画稿' }
-      : { location: '客厅画架', activity: '在客厅画架旁赶插画商稿' }
-  }
-  return { location: '开放厨房', activity: isPeriod ? '在开放厨房冲红糖姜茶' : '在开放厨房准备早餐' }
 }
 
 /**
@@ -278,17 +197,15 @@ export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperatio
 }
 
 /**
- * [每日作息、穿搭与陪伴延后推进]
- * 跨日时用 seededRandom('daily-schedule') / ('daily-outfit') 确定性生成次日作息与穿搭；
- * 生理期（第 1~5 天）自动过滤外出写生改为室内休息，并切换保暖居家穿搭；
- * 仅在跨日/分开/就寝/洗浴时自动清理旧版陪伴延后说明（保持向后兼容），绝不按作息表自动瞬移 /时空/林微位置。
+ * [跨日穿搭与每日状态重置]
+ * 跨日时用 seededRandom('daily-outfit') 确定性生成次日穿搭（生理期第 1~5 天切换保暖居家穿搭），
+ * 并重置每日好感增长计数器；程序绝不按作息表自动瞬移 /时空/林微位置。
  */
 export function advanceCycleAndDailyState({
   baseline,
   state,
   daysAdded,
   nextDay,
-  nextTime,
   llmOperations,
   toolOperations,
   seededRandom,
@@ -308,14 +225,7 @@ export function advanceCycleAndDailyState({
       : baseCycleDay
   const isPeriod = nextCycleDay <= 5
 
-  let scheduleSummary = String(state?.日程?.今日作息概要 || NORMAL_DAILY_SCHEDULES[0].summary)
-
   if (daysAdded > 0) {
-    const schedulePool = isPeriod ? PERIOD_DAILY_SCHEDULES : NORMAL_DAILY_SCHEDULES
-    const pickedSchedule = seededRandom('daily-schedule').pick(schedulePool)
-    scheduleSummary = pickedSchedule.summary
-    set['/日程/今日作息概要'] = scheduleSummary
-
     const outfitTouched =
       hasOperationOn(llmOperations, '/记忆与扩展/预留扩展/当前衣着简述') ||
       hasOperationOn(toolOperations, '/记忆与扩展/预留扩展/当前衣着简述')
@@ -329,29 +239,13 @@ export function advanceCycleAndDailyState({
       set['/系统门控/今日好感统计日'] = resolvedNextDay
     }
 
-    const cycleTag = isPeriod ? '（生理期，下午改为室内休息）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
+    const cycleTag = isPeriod ? '（生理期，偏好室内休息与保暖居家服）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
     signals.push(`跨日进入第 ${resolvedNextDay} 天${cycleTag}`)
   }
 
-  // 陪伴延后说明清理（向后兼容旧存档；/时空/林微位置 仅由剧情或 /force 变更，程序绝不自动瞬移）
-  const minutes = parseClockMinutes(nextTime)
-  const delayTouched = hasOperationOn(llmOperations, '/日程/陪伴延后说明')
-  let delayNote = String(state?.日程?.陪伴延后说明 || '无').trim() || '无'
+  const nextLinweiLoc = String(state?.时空?.林微位置 || '')
 
-  const heroLoc = String(state?.时空?.主角位置 || '')
-  const currentLinweiLoc = String(state?.时空?.林微位置 || '')
-  const isBedOrBath = minutes >= 21 * 60 + 45 || minutes < 7 * 60
-
-  if (!delayTouched && delayNote !== '无') {
-    if (daysAdded > 0 || isBedOrBath || (heroLoc && currentLinweiLoc && heroLoc !== currentLinweiLoc)) {
-      delayNote = '无'
-      set['/日程/陪伴延后说明'] = '无'
-    }
-  }
-
-  const nextLinweiLoc = currentLinweiLoc
-
-  return { set, signals, nextCycleDay, nextLinweiLoc, delayNote, scheduleSummary }
+  return { set, signals, nextCycleDay, nextLinweiLoc }
 }
 
 /**
@@ -510,7 +404,7 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay
 
 /**
  * [声明式派生变量依赖图（MVU Derived DAG）]
- * 全部 16 个纯派生变量由 DSH Tavern 引擎按拓扑顺序自动级联求值：
+ * 全部 11 个纯派生变量由 DSH Tavern 引擎按拓扑顺序自动级联求值：
  * - 自动归类为 codeOnly（默认对前后台双向隐身，除非单节点显式声明 foregroundVisible: true）；
  * - 作为唯一权威来源，/force 仅解锁基础变量，派生路径始终由 DAG 唯一推导，禁止直改；
  * - /系统门控/* 全部挂载 when: ({ has }) => has('/系统门控') 守卫，兼容旧局缺少容器时安全跳过。
@@ -526,7 +420,7 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
     description: '由当前时间映射为深夜 / 上午 / 午后 / 傍晚 / 夜晚',
     compute: ({ get }) => resolveTimeSlot(get('/时空/当前时间')),
   },
-  '/日程/林微在场状态': {
+  '/时空/林微在场状态': {
     deps: ['/时空/当前时间', '/时空/主角位置', '/时空/林微位置'],
     description: '结合当前时间与双方位置判断同处一室、各自独处、洗浴中或已入睡',
     compute: ({ get }) =>
@@ -535,15 +429,6 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
         String(get('/时空/主角位置') || ''),
         String(get('/时空/林微位置') || ''),
       ),
-  },
-  '/时空/是否同处一室': {
-    deps: ['/时空/主角位置', '/时空/林微位置', '/日程/林微在场状态'],
-    description: '判断陈言与林微是否在同一地点且处于同处一室状态',
-    compute: ({ get }) => {
-      const heroLoc = String(get('/时空/主角位置') || '')
-      const linweiLoc = String(get('/时空/林微位置') || '')
-      return Boolean(heroLoc && heroLoc === linweiLoc && get('/日程/林微在场状态') === '同处一室')
-    },
   },
   '/生理周期/周期天数': {
     deps: ['/时空/累计天数'],
@@ -564,35 +449,6 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
     deps: ['/生理周期/周期天数'],
     description: '由周期天数映射 5 阶段：生理期(1-5)/卵泡期(6-13)/排卵期(14-16)/黄体期(17-24)/经前敏感(25-28)',
     compute: ({ get }) => resolveCyclePhase(get('/生理周期/周期天数')),
-  },
-  '/生理周期/体感状态': {
-    deps: ['/生理周期/周期天数', '/生理周期/周期阶段'],
-    description: '由周期天数与周期阶段映射生理期/经前敏感体感与情绪提示',
-    compute: ({ get }) => resolveCycleSensation(get('/生理周期/周期天数'), get('/生理周期/周期阶段')),
-  },
-  '/日程/林微当前去向': {
-    deps: [
-      '/时空/当前时间',
-      '/时空/林微位置',
-      '/日程/今日作息概要',
-      '/日程/陪伴延后说明',
-      '/日程/林微在场状态',
-      '/生理周期/周期阶段',
-    ],
-    description: '基于当前真实 /时空/林微位置，结合时刻、作息表、在场状态、陪伴延后与生理期状态派生林微当前去向文案',
-    compute: ({ get }) => {
-      const clockText = String(get('/时空/当前时间') || '12:00')
-      const linweiLoc = String(get('/时空/林微位置') || '')
-      const delayNote = String(get('/日程/陪伴延后说明') || '无').trim()
-      const presenceStatus = String(get('/日程/林微在场状态') || '')
-      const isPeriod = String(get('/生理周期/周期阶段') || '') === '生理期'
-      const slot = resolveScheduleSlot(clockText, get('/日程/今日作息概要'), isPeriod)
-      if (presenceStatus === '洗浴中') return '正在浴室洗热水澡'
-      if (presenceStatus === '已入睡') return '已在卧室休息入睡'
-      if (delayNote && delayNote !== '无') return `在${linweiLoc}陪伴陈言（${delayNote}）`
-      if (linweiLoc && linweiLoc !== slot.location) return `在${linweiLoc}活动`
-      return slot.activity
-    },
   },
   '/关系/关系阶段': {
     deps: ['/关系/阶段索引'],
@@ -616,7 +472,7 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
     compute: ({ get }) => Math.round(Number(get('/关系/好感度')) || 0) >= Number(get('/关系/阶段好感上限') || 25),
   },
   '/系统门控/应当注入时空': {
-    deps: ['/时空/累计天数', '/时空/当前时间', '/时空/时段', '/时空/主角位置', '/时空/林微位置', '/日程/林微在场状态'],
+    deps: ['/时空/累计天数', '/时空/当前时间', '/时空/时段', '/时空/主角位置', '/时空/林微位置', '/时空/林微在场状态'],
     when: ({ has }) => has('/系统门控'),
     description: '跨日、跨时段、本轮经过≥30分钟、位置/在场变化或距上次注入≥5轮时放行时空条目注入',
     compute: ({ get, getPrevious }) => {
@@ -636,9 +492,11 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
       const nextLinweiLoc = String(get('/时空/林微位置') || '')
       const locationChanged = prevHeroLoc !== nextHeroLoc || prevLinweiLoc !== nextLinweiLoc
       const prevPresence = String(
-        getPrevious('/日程/林微在场状态') || resolvePresenceStatus(prevTime, prevHeroLoc, prevLinweiLoc),
+        getPrevious('/时空/林微在场状态') ||
+          getPrevious('/日程/林微在场状态') ||
+          resolvePresenceStatus(prevTime, prevHeroLoc, prevLinweiLoc),
       )
-      const nextPresence = String(get('/日程/林微在场状态') || '')
+      const nextPresence = String(get('/时空/林微在场状态') || '')
       const prevGap = Math.max(0, Math.floor(Number(getPrevious('/系统门控/距上次时空注入轮数')) || 0))
       return Boolean(
         nextDay !== prevDay ||
@@ -650,15 +508,6 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
       )
     },
   },
-  '/系统门控/时空注入计数': {
-    deps: ['/系统门控/应当注入时空'],
-    when: ({ has }) => has('/系统门控'),
-    description: '本轮放行时空注入时累计递增 1',
-    compute: ({ get, getPrevious }) => {
-      const prevCount = Math.max(0, Math.floor(Number(getPrevious('/系统门控/时空注入计数')) || 0))
-      return get('/系统门控/应当注入时空') ? prevCount + 1 : prevCount
-    },
-  },
   '/系统门控/距上次时空注入轮数': {
     deps: ['/系统门控/应当注入时空'],
     when: ({ has }) => has('/系统门控'),
@@ -666,35 +515,6 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
     compute: ({ get, getPrevious }) => {
       const prevGap = Math.max(0, Math.floor(Number(getPrevious('/系统门控/距上次时空注入轮数')) || 0))
       return get('/系统门控/应当注入时空') ? 0 : prevGap + 1
-    },
-  },
-  '/系统门控/应当注入日程': {
-    deps: ['/时空/累计天数', '/时空/当前时间', '/日程/今日作息概要', '/日程/陪伴延后说明', '/生理周期/周期天数'],
-    when: ({ has }) => has('/系统门控'),
-    description: '跨日、日程段切换或陪伴延后说明变化时放行日程条目注入',
-    compute: ({ get, getPrevious }) => {
-      const prevDay = Math.max(1, Math.floor(Number(getPrevious('/时空/累计天数')) || 1))
-      const nextDay = Math.max(1, Math.floor(Number(get('/时空/累计天数')) || 1))
-      const prevCycleDay = Math.max(1, Math.min(28, Math.floor(Number(getPrevious('/生理周期/周期天数')) || 1)))
-      const nextCycleDay = Math.max(1, Math.min(28, Math.floor(Number(get('/生理周期/周期天数')) || 1)))
-      const prevSchedSlot = resolveScheduleSlot(
-        getPrevious('/时空/当前时间'),
-        getPrevious('/日程/今日作息概要'),
-        prevCycleDay <= 5,
-      )
-      const nextSchedSlot = resolveScheduleSlot(
-        get('/时空/当前时间'),
-        get('/日程/今日作息概要'),
-        nextCycleDay <= 5,
-      )
-      const prevDelay = String(getPrevious('/日程/陪伴延后说明') || '无').trim() || '无'
-      const nextDelay = String(get('/日程/陪伴延后说明') || '无').trim() || '无'
-      return Boolean(
-        nextDay !== prevDay ||
-          prevSchedSlot.location !== nextSchedSlot.location ||
-          prevSchedSlot.activity !== nextSchedSlot.activity ||
-          prevDelay !== nextDelay,
-      )
     },
   },
   '/系统门控/应当注入地点': {
@@ -715,12 +535,12 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
 /**
  * [世界书动态开关门控]
  * 接入 ctx.tavern.registerWorldbookGate，按当前 statData 状态与执行阶段（foreground / settlement）
- * 精准控制各纯中文独立条目、软任务 [mvu_update] 与 2 条插值条目的 enabled 开关，未命中项 0 Token 不注入：
+ * 精准控制各纯中文独立条目、软任务 [mvu_update] 与时空插值条目的 enabled 开关，未命中项 0 Token 不注入：
  * 1) settlement（后台结算）：仅开启当前阶段且尚未完成的那 1 条软任务 [mvu_update]；完成后或阶段 4 全部关闭；
  * 2) foreground（前台对话）：
  *    - 阶段边界 4 选 1（仅开当前阶段索引对应的纯中文边界条目）；
  *    - 生理体感按 周期阶段 仅在 生理期 / 经前敏感 时开启对应 1 条，平稳期两条全关；
- *    - 时空、日程与可用地点按 /系统门控/* 控制开关（旧局缺少 系统门控 时默认放行），街角咖啡馆需阶段 >= 2、晚风游乐场需阶段 >= 3。
+ *    - 时空与可用地点按 /系统门控/* 控制开关（旧局缺少 系统门控 时默认放行），街角咖啡馆需阶段 >= 2、晚风游乐场需阶段 >= 3。
  */
 export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
   const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(statData?.关系?.阶段索引) || 1)))
@@ -738,7 +558,6 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
   const gate = statData?.系统门控
   const hasGate = Boolean(gate && typeof gate === 'object' && !Array.isArray(gate))
   const injectTimeSpace = hasGate ? Boolean(gate.应当注入时空) : true
-  const injectSchedule = hasGate ? Boolean(gate.应当注入日程) : true
   const injectLocations = hasGate ? Boolean(gate.应当注入地点) : true
 
   return {
@@ -749,7 +568,6 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
     '[生理] 生理期体感': cyclePhase === '生理期',
     '[生理] 经前敏感体感': cyclePhase === '经前敏感',
     '[时空] 当前时空与在场': injectTimeSpace,
-    '[日程] 今日日程与去向': injectSchedule,
     '[地点] 公寓与基础城市场景': injectLocations,
     '[地点] 街角咖啡馆': injectLocations && stageIdx >= 2,
     '[地点] 晚风游乐场': injectLocations && stageIdx >= 3,
@@ -799,7 +617,9 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
     String(root?.时空?.当前时间 || '') === '14:30' &&
     String(root?.时空?.主角位置 || '') === '公司' &&
     String(root?.时空?.林微位置 || '') === '街角咖啡馆' &&
-    root?.时空?.是否同处一室 === false
+    (root?.时空?.林微在场状态 === '各自独处' ||
+      root?.日程?.林微在场状态 === '各自独处' ||
+      root?.时空?.是否同处一室 === false)
   ) {
     return OPENING_PRESET_AFTERNOON_PHONE
   }
@@ -819,7 +639,7 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
 /**
  * [第 2 号备选开场白「午后手机开局」初始 MVU 变量构造器]
  * 以默认 initialVariables 为模板深拷贝，完整保留全部 $meta.limits / classification / visibility，
- * 并将时空、日程、生理周期、关系与门控干净对齐到「第 4 天 · 周四 14:30 · 分处两地（公司 vs 街角咖啡馆）」。
+ * 并将时空、生理周期、关系与门控干净对齐到「第 4 天 · 周四 14:30 · 分处两地（公司 vs 街角咖啡馆）」。
  */
 export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   const next = structuredClone(baseInitialVariables)
@@ -827,7 +647,6 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   const clock = '14:30'
   const cycleDay = computeCycleDay(day)
   const cyclePhase = resolveCyclePhase(cycleDay)
-  const cycleSensation = resolveCycleSensation(cycleDay, cyclePhase)
 
   next.时空.累计天数 = day
   next.时空.星期 = WEEKDAYS[(day - 1) % 7]
@@ -836,16 +655,10 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   next.时空.时段 = resolveTimeSlot(clock)
   next.时空.主角位置 = '公司'
   next.时空.林微位置 = '街角咖啡馆'
-  next.时空.是否同处一室 = false
-
-  next.日程.今日作息概要 = NORMAL_DAILY_SCHEDULES[0].summary
-  next.日程.林微当前去向 = '在街角咖啡馆靠窗写生'
-  next.日程.林微在场状态 = '各自独处'
-  next.日程.陪伴延后说明 = '无'
+  next.时空.林微在场状态 = '各自独处'
 
   next.生理周期.周期天数 = cycleDay
   next.生理周期.周期阶段 = cyclePhase
-  next.生理周期.体感状态 = cycleSensation
 
   next.关系.好感度 = 22
   next.关系.阶段索引 = 1
@@ -863,12 +676,9 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
     '日常熟络：合租前三天相处顺利，彼此加了微信常随手聊日常',
   ]
   next.记忆与扩展.预留扩展.当前衣着简述 = NORMAL_OUTFITS[1]
-  next.记忆与扩展.预留扩展.待办约定 = '无'
 
-  next.系统门控.时空注入计数 = 1
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
-  next.系统门控.应当注入日程 = true
   next.系统门控.应当注入地点 = true
   next.系统门控.今日好感已涨 = 0
   next.系统门控.今日好感统计日 = day
@@ -880,7 +690,7 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
  * [第 3 号备选开场白「周五 11:35 · 时空日程约定测试」初始 MVU 变量构造器]
  * 对齐第 5 天・周五 11:35，非经期卵泡期（第 10 天、精力充沛，与周五 14:00 咖啡馆写生完全自洽），
  * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁刚收尾上午画稿与工作，
- * 所有派生字段（星期/时段/生理周期/林微当前去向/在场状态/阶段上限等）均与 DAG 严格自洽。
+ * 所有派生字段（星期/时段/在场状态/生理周期/阶段上限等）均与 DAG 严格自洽。
  */
 export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   const next = structuredClone(baseInitialVariables)
@@ -888,28 +698,20 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   const clock = '11:35'
   const cycleDay = 10
   const cyclePhase = resolveCyclePhase(cycleDay)
-  const cycleSensation = resolveCycleSensation(cycleDay, cyclePhase)
   const isPeriod = cyclePhase === '生理期'
-  const scheduleSummary = isPeriod ? PERIOD_DAILY_SCHEDULES[0].summary : NORMAL_DAILY_SCHEDULES[0].summary
-  const slotInfo = resolveScheduleSlot(clock, scheduleSummary, isPeriod)
+  const startLocation = isPeriod ? '客厅沙发' : '客厅画架'
 
   next.时空.累计天数 = day
   next.时空.星期 = WEEKDAYS[(day - 1) % 7]
   next.时空.当前时间 = clock
   next.时空.本轮经过分钟 = 0
   next.时空.时段 = resolveTimeSlot(clock)
-  next.时空.主角位置 = slotInfo.location
-  next.时空.林微位置 = slotInfo.location
-  next.时空.是否同处一室 = next.时空.主角位置 === next.时空.林微位置
-
-  next.日程.今日作息概要 = scheduleSummary
-  next.日程.林微当前去向 = slotInfo.activity
-  next.日程.林微在场状态 = resolvePresenceStatus(clock, next.时空.主角位置, next.时空.林微位置)
-  next.日程.陪伴延后说明 = '无'
+  next.时空.主角位置 = startLocation
+  next.时空.林微位置 = startLocation
+  next.时空.林微在场状态 = resolvePresenceStatus(clock, next.时空.主角位置, next.时空.林微位置)
 
   next.生理周期.周期天数 = cycleDay
   next.生理周期.周期阶段 = cyclePhase
-  next.生理周期.体感状态 = cycleSensation
 
   next.关系.好感度 = 28
   next.关系.阶段索引 = 2
@@ -927,12 +729,9 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
     '渐渐熟络：合租第五天，彼此作息已经合拍，约好中午一起在客厅吃午饭、晚饭后去江边散步',
   ]
   next.记忆与扩展.预留扩展.当前衣着简述 = isPeriod ? PERIOD_OUTFITS[0] : NORMAL_OUTFITS[2]
-  next.记忆与扩展.预留扩展.待办约定 = '第5天 12:00 一起在客厅吃午饭；第5天 19:00 晚饭后去江边散步'
 
-  next.系统门控.时空注入计数 = 1
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
-  next.系统门控.应当注入日程 = true
   next.系统门控.应当注入地点 = true
   next.系统门控.今日好感已涨 = 0
   next.系统门控.今日好感统计日 = day

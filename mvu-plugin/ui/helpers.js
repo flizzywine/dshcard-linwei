@@ -106,6 +106,13 @@ function parseScheduleRows(summaryText, clockText) {
   return { rows, activeLabel }
 }
 
+function getCycleSensationText(cyclePhase, legacySensation) {
+  if (legacySensation && legacySensation !== '—') return String(legacySensation)
+  if (cyclePhase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
+  if (cyclePhase === '经前敏感') return '情绪略微脆弱，更需要温柔倾听'
+  return '平稳'
+}
+
 function presenceMeta(context) {
   const reason = context?.unavailableReason || ''
   if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }

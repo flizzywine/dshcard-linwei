@@ -651,7 +651,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     var slot = str(ts.时段, '午后');
     var heroLoc = str(ts.主角位置, '客厅画架');
     var linweiLoc = str(ts.林微位置, '客厅画架');
-    var presence = str(sch.林微在场状态, ts.是否同处一室 === true ? '同处一室' : '各自独处');
+    var presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === true ? '同处一室' : '各自独处');
     var stageIdx = Number(rel.阶段索引) || 1;
     var stageName = str(rel.关系阶段, '陌生合租');
     var aff = Math.max(0, Math.min(100, Number(rel.好感度) || 0));
@@ -684,10 +684,10 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     capMark.style.left = cap + '%';
 
     // Overview
-    document.getElementById('ov-together-note').textContent = ts.是否同处一室 === true ? '同处一室 · 可当面互动' : presence + ' · 非同室';
+    document.getElementById('ov-together-note').textContent = presence === '同处一室' ? '同处一室 · 可当面互动' : presence + ' · 非同室';
     document.getElementById('ov-hero-loc').textContent = heroLoc;
     document.getElementById('ov-linwei-loc').textContent = linweiLoc;
-    document.getElementById('ov-activity').textContent = '林微动态：' + str(sch.林微当前去向);
+    document.getElementById('ov-activity').textContent = sch.林微当前去向 ? '林微动态：' + String(sch.林微当前去向) : '林微位置：' + linweiLoc + '（' + presence + '）';
 
     var ovDelay = document.getElementById('ov-delay');
     var spDelay = document.getElementById('sp-delay');
@@ -737,14 +737,15 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     document.getElementById('sp-status').textContent = presence;
     renderRoomGrid(document.getElementById('sp-home-grid'), HOME_ROOMS, heroLoc, linweiLoc);
     renderRoomGrid(document.getElementById('sp-out-grid'), OUT_ROOMS, heroLoc, linweiLoc);
-    document.getElementById('sp-activity').textContent = '当前去向：' + str(sch.林微当前去向);
+    document.getElementById('sp-activity').textContent = sch.林微当前去向 ? '当前去向：' + String(sch.林微当前去向) : '林微位置：' + linweiLoc + '（' + presence + '）';
     var activeSlot = renderSchedule(document.getElementById('sp-sched-list'), sch.今日作息概要, clock);
     document.getElementById('sp-sched-now').textContent = '当前时段 ' + activeSlot;
 
     // Relation & Cycle
     document.getElementById('rel-cap-hint').textContent = '当前上限 ' + cap + ' / 100';
     renderStageTrack(document.getElementById('rel-stage-track'), stageIdx);
-    renderCycle(cyclePhase, cycleDay, cyc.体感状态);
+    var derivedSensation = cyc.体感状态 || (cyclePhase === '生理期' ? '小腹微凉有点怕冷，偏爱热饮与安静陪伴' : cyclePhase === '经前敏感' ? '情绪略微脆弱，更需要温柔倾听' : '平稳');
+    renderCycle(cyclePhase, cycleDay, derivedSensation);
   }
 
   async function start() {

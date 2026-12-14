@@ -435,7 +435,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const slot = str(ts.时段, '午后')
   const heroLoc = str(ts.主角位置, '客厅画架')
   const linweiLoc = str(ts.林微位置, '客厅画架')
-  const presence = str(sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
+  const presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
   const stageIdx = Number(rel.阶段索引) || 1
   const stageName = str(rel.关系阶段, '陌生合租')
   const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
@@ -443,8 +443,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const mood = str(rel.林微心境, '礼貌克制')
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
-  const sensation = str(cyc.体感状态, '情绪略微脆弱，更需要温柔倾听')
-  const delayNote = sch.陪伴延后说明 && sch.陪伴延后说明 !== '无' ? String(sch.陪伴延后说明) : ''
+  const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
   const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
   const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
@@ -522,15 +521,12 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       h('div', { className: 'lw-body' },
         tab === 'overview'
           ? renderOverviewTab({
-              ts,
-              sch,
               ext,
               day,
               clock,
               heroLoc,
               linweiLoc,
               presence,
-              delayNote,
               tasks,
               doneCount,
               pendingAppointments,
@@ -538,7 +534,17 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               apptText,
             })
           : tab === 'space'
-            ? renderSpaceTab({ sch, heroLoc, linweiLoc, presence, delayNote, schedRows, activeLabel })
+            ? renderSpaceTab({
+                day,
+                clock,
+                heroLoc,
+                linweiLoc,
+                presence,
+                pendingAppointments,
+                completedAppointments,
+                schedRows,
+                activeLabel,
+              })
             : tab === 'relation'
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
