@@ -7,6 +7,7 @@ import { initialVariables } from '../mvu/card-source.mjs'
 
 export function resolveDshTavernDomainModule(relPath) {
   const candidates = [
+    ...(process.env.DSH_TAVERN_ROOT ? [`${process.env.DSH_TAVERN_ROOT}/tavern-plugin/lib/domain/${relPath}`] : []),
     `/Users/cf/Workspace/dsh-tavern/tavern-plugin/lib/domain/${relPath}`,
     `/Users/cf/orca/workspaces/dsh-tavern/feat-mvu-three-tier-phase1/tavern-plugin/lib/domain/${relPath}`,
   ]

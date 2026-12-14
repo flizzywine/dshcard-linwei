@@ -322,12 +322,13 @@ const FOREGROUND_HIDDEN_REASONS = Object.freeze({
   '/关系/当前阶段任务': '隐藏各阶段软/硬任务清单（含非 codeOnly 软任务），防止前台提前剧透后续阶段任务',
 })
 
-function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates) {
+function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates, hideDirectory) {
   const rows = [
-    '### 前台可见性隔离策略（codeOnly/derived 默认隐身 + foregroundHidden + hideAllUpdatesFromForeground）',
-    `- \`hideAllUpdatesFromForeground: ${Boolean(hideAllUpdates)}\`：彻底关闭所有前台变量变更 diff 回灌，前台状态更新全交由动态世界书精准按需注入。`,
+    '### 前台可见性隔离策略（codeOnly/derived 默认隐身 + foregroundHidden + hideAllUpdatesFromForeground + hideDirectoryFromForeground）',
+    `- \`hideDirectoryFromForeground: ${Boolean(hideDirectory)}\`：彻底关闭前台 \`<variable_directory>\` 注入并隐藏 \`tavern_read_variables\` 工具（前台 0 变量目录、0 \`tavern_read_variables\`，全部状态走动态世界书 + \`schedule_read\`）。`,
+    `- \`hideAllUpdatesFromForeground: ${Boolean(hideAllUpdates)}\`：彻底关闭所有前台变量变更 diff 回灌（0 变量变更回灌），前台状态更新全交由动态世界书精准按需注入。`,
     `- **引擎默认隐身**：全部 ${LINWEI_MVU_CLASSIFICATION.codeOnly.length} 个 \`codeOnly\` 基础变量（含 \`/系统门控/*\`、\`/关系/阶段索引\`、\`/时空/累计天数\` 等）与 ${Object.keys(LINWEI_MVU_DERIVED).length} 个 \`derived\` 派生节点（含 \`/生理周期/*\`、\`/关系/阶段好感上限\` 等）均由引擎默认对前台隐身，无需重复声明。`,
-    `- \`foregroundHidden\`（仅保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径；前台 \`<variable_directory>\` + \`tavern_read_variables\` 仅开放 8 个纯生活资料字段供按需查阅，不影响玩家状态栏、后台结算与动态世界书）：`,
+    `- \`foregroundHidden\`（保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径作为旧版引擎与路径级兜底，不影响玩家状态栏、后台结算与动态世界书）：`,
     '',
     '| 前台隐藏非 codeOnly 路径 | 说明 |',
     '| --- | --- |',
@@ -386,8 +387,8 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true }) 极简前台隔离（关闭全部前台 diff 回灌，codeOnly/derived 由引擎默认隐身，foregroundHidden 仅留 2 条非 codeOnly 路径，目录仅开放 8 个生活资料字段）与 ctx.tavern.registerWorldbookGate 动态门控。',
-      extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true),
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true, hideDirectoryFromForeground: true }) 极简前台隔离（前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，全部状态走动态世界书 + schedule_read；保留 codeOnly/derived 默认隐身与 2 条 foregroundHidden 作为旧版引擎兜底）与 ctx.tavern.registerWorldbookGate 动态门控。',
+      extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true, true),
       fns: [resolveLinweiWorldbookGate],
     },
     {

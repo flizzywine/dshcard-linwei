@@ -14,6 +14,7 @@ export function apply(ctx) {
     ...createLinweiMvuController(),
     foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],
     hideAllUpdatesFromForeground: true,
+    hideDirectoryFromForeground: true,
   })
   if (typeof ctx.tavern.registerWorldbookGate === 'function') {
     ctx.tavern.registerWorldbookGate(resolveLinweiWorldbookGate)

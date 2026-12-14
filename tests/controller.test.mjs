@@ -53,6 +53,7 @@ const {
   isPathHiddenFromForeground,
   isSubtreeHiddenFromForeground,
   isUpdateHiddenFromForeground,
+  isDirectoryHiddenFromForeground,
   validateForegroundHidden,
   ensureSessionVariableDirectory,
   sessionVariableDirectorySection,
@@ -571,6 +572,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   const gateCodeEntry = codeList.find(e => e.comment === '04_[mvu_code] 世界书动态开关门控')
   assert.ok(gateCodeEntry.content.includes('foregroundHidden'))
   assert.ok(gateCodeEntry.content.includes('hideAllUpdatesFromForeground: true'))
+  assert.ok(gateCodeEntry.content.includes('hideDirectoryFromForeground: true'))
   for (const hiddenPath of LINWEI_MVU_FOREGROUND_HIDDEN) {
     assert.ok(gateCodeEntry.content.includes(hiddenPath), `04_[mvu_code] 应清晰列出前台隐藏路径 ${hiddenPath}`)
   }
@@ -1332,8 +1334,8 @@ test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 de
   }
 })
 
-test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + codeOnly/derived 默认隐身 + 2 条 foregroundHidden + /force 隐藏 unlisted）：目录仅 8 生活资料、diff 回灌为 0 且不影响状态栏与后台结算', async () => {
-  // 1) 插件注册项校验：hideAllUpdatesFromForeground: true，foregroundHidden 仅保留 2 条非 codeOnly 路径
+test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideAllUpdatesFromForeground + codeOnly/derived 默认隐身 + 2 条 foregroundHidden + /force 隐藏 unlisted）：0 目录、diff 回灌为 0 且不影响状态栏与后台结算', async () => {
+  // 1) 插件注册项校验：hideAllUpdatesFromForeground: true、hideDirectoryFromForeground: true，foregroundHidden 仅保留 2 条非 codeOnly 路径
   let registeredCtrl = null
   let registeredGate = null
   linweiPlugin.apply({
@@ -1349,6 +1351,8 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   assert.ok(registeredCtrl, 'apply() 应注册 MVU 控制器')
   assert.equal(registeredGate, resolveLinweiWorldbookGate)
   assert.equal(registeredCtrl.hideAllUpdatesFromForeground, true)
+  assert.equal(registeredCtrl.hideDirectoryFromForeground, true)
+  assert.equal(createLinweiMvuController().hideDirectoryFromForeground, true)
   assert.deepEqual(registeredCtrl.foregroundHidden, [
     '/时空/本轮经过分钟',
     '/关系/当前阶段任务',
@@ -1366,12 +1370,18 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   const card = buildMvuCard()
   const cardVisibility = extractCardMvuVisibility(card)
   const engineCtrl = makeEngineController()
+  assert.equal(engineCtrl.hideDirectoryFromForeground, true)
   const policy = buildMvuForegroundPolicy({
     controllers: [engineCtrl],
     mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
   })
   assert.ok(policy, '应成功构建林微卡前台可见性策略')
   assert.equal(policy.hideAllUpdates, true)
+  const engineSupportsHideDirectory = typeof isDirectoryHiddenFromForeground === 'function'
+  if (engineSupportsHideDirectory) {
+    assert.equal(policy.hideDirectory, true, '新版引擎下 policy.hideDirectory 应为 true')
+    assert.equal(isDirectoryHiddenFromForeground(policy), true)
+  }
 
   // 全部 7 个 codeOnly 基础变量与 16 个 derived 派生节点均应默认对前台隐身
   const statData = makeBaseline()
@@ -1431,29 +1441,44 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   ]
 
   const freshSession = makeSession('s-linwei-fg-fresh')
-  const frozenEvent = ensureSessionVariableDirectory(freshSession, chat, policy)
-  assert.ok(frozenEvent)
-  const freshDir = sessionVariableDirectorySection(freshSession)
-  assert.ok(freshDir)
-  const extractDirPaths = text => [...text.matchAll(/"path":\s*"([^"]+)"/g)].map(m => m[1])
-  assert.deepEqual(
-    extractDirPaths(freshDir.text),
-    expectedDirPaths,
-    '<variable_directory> 应精确仅包含 8 个纯生活资料叶字段及其容器',
-  )
-
-  // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部 codeOnly/derived/foregroundHidden 路径
   const legacySession = makeSession('s-linwei-fg-legacy')
   ensureSessionVariableDirectory(legacySession, chat, null)
   const legacyRaw = sessionVariableDirectorySection(legacySession)
   assert.ok(legacyRaw.text.includes('生理周期'), '无 policy 冻结的旧目录原本包含生理周期')
-  const projected = projectVariableDirectorySection(legacyRaw, chat, policy)
-  assert.ok(projected)
-  assert.deepEqual(
-    extractDirPaths(projected.text),
-    expectedDirPaths,
-    '旧存档目录投影后也必须精确仅保留 8 个纯生活资料叶字段及其容器',
-  )
+
+  if (engineSupportsHideDirectory) {
+    // 新版引擎（含 4a6d70ec4）：hideDirectoryFromForeground: true 时新局不冻结目录、旧存档投影返回 null（0 变量目录）
+    assert.equal(
+      ensureSessionVariableDirectory(freshSession, chat, policy),
+      null,
+      'hideDirectoryFromForeground: true 时新开局不应冻结 <variable_directory>',
+    )
+    assert.equal(sessionVariableDirectorySection(freshSession), null)
+    assert.equal(
+      projectVariableDirectorySection(legacyRaw, chat, policy),
+      null,
+      'hideDirectoryFromForeground: true 时旧存档目录投影必须返回 null（0 变量目录）',
+    )
+  } else {
+    // 兼容当前尚未合入 4a6d70ec4 的 main 引擎：退化为目录投影精确仅保留 8 个纯生活资料叶字段及其容器
+    const frozenEvent = ensureSessionVariableDirectory(freshSession, chat, policy)
+    assert.ok(frozenEvent)
+    const freshDir = sessionVariableDirectorySection(freshSession)
+    assert.ok(freshDir)
+    const extractDirPaths = text => [...text.matchAll(/"path":\s*"([^"]+)"/g)].map(m => m[1])
+    assert.deepEqual(
+      extractDirPaths(freshDir.text),
+      expectedDirPaths,
+      '<variable_directory> 应精确仅包含 8 个纯生活资料叶字段及其容器',
+    )
+    const projected = projectVariableDirectorySection(legacyRaw, chat, policy)
+    assert.ok(projected)
+    assert.deepEqual(
+      extractDirPaths(projected.text),
+      expectedDirPaths,
+      '旧存档目录投影后也必须精确仅保留 8 个纯生活资料叶字段及其容器',
+    )
+  }
 
   // 3) tavern_read_variables：8 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
   const rootList = readVariables(chat, { action: 'list' }, { foregroundPolicy: policy })
