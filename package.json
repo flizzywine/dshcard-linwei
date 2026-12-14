@@ -1,0 +1,16 @@
+{
+  "name": "dshcard-linwei-mvu",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《同居女友（林微）· MVU》人物卡源码、程序控制插件、单测与一键热导入工具链",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:controller": "node --test tests/controller.test.mjs",
+    "test:phone": "node --test tests/phone.test.mjs",
+    "test:appointments": "node --test tests/appointments.test.mjs",
+    "test:ui": "node --test tests/ui.test.mjs",
+    "build": "node build-mvu.mjs",
+    "hot-push": "node scripts/hot-push.mjs"
+  }
+}

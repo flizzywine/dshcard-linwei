@@ -12,7 +12,9 @@
   "files": [
     "index.mjs",
     "controller.mjs",
+    "timeline-store.mjs",
     "phone.mjs",
+    "appointments.mjs",
     "client.js"
   ],
   "dsh": {

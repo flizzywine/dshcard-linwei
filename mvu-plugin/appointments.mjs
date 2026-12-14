@@ -4,11 +4,16 @@
 // - 前台 turnSection 仅在约定临近（<=30m）、到点（-60m~0m）或超时（<-60m）时按需注入提醒，远期约定 0 Token 静默；
 // - 通过 publishState('appointments') 与 appointments:state RPC 实时同步到状态栏「📅 待履行约定」清单。
 
+import { parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE } from './controller.mjs'
 import {
-  parseClockMinutes,
-  OPENING_PRESET_AFTERNOON_PHONE,
-  detectLinweiOpeningPreset,
-} from './controller.mjs'
+  normalizeClockTime,
+  normalizeTextVersion,
+  readGameTimeInfo,
+  resolveActiveTurn,
+  createTimelineStore,
+} from './timeline-store.mjs'
+
+export { normalizeClockTime }
 
 export const APPOINTMENTS_PLUGIN_NAME = 'linwei-mvu-controller'
 export const APPOINTMENTS_OUTPUT_NAME = 'appointments'
@@ -23,17 +28,6 @@ function cleanText(value, maxLen) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen)
-}
-
-export function normalizeClockTime(rawTime) {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(String(rawTime ?? '').trim())
-  if (!match) return null
-  const hh = Number(match[1])
-  const mm = Number(match[2])
-  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
-    return null
-  }
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
 }
 
 export function toTotalMinutes(day, clockText) {
@@ -117,25 +111,7 @@ export function sortAppointmentsChronologically(items = []) {
 }
 
 export function extractAppointmentsNowContext(variablesOrStatData) {
-  const root =
-    variablesOrStatData &&
-    typeof variablesOrStatData === 'object' &&
-    variablesOrStatData.stat_data &&
-    typeof variablesOrStatData.stat_data === 'object'
-      ? variablesOrStatData.stat_data
-      : variablesOrStatData && typeof variablesOrStatData === 'object'
-        ? variablesOrStatData
-        : {}
-
-  const day = Math.max(1, Math.floor(Number(root?.时空?.累计天数) || 1))
-  const clock = normalizeClockTime(root?.时空?.当前时间) || '12:00'
-  const weekday = String(root?.时空?.星期 || '周一')
-  return {
-    day,
-    clock,
-    weekday,
-    gameTime: `第${day}天 ${clock}`,
-  }
+  return readGameTimeInfo(variablesOrStatData)
 }
 
 /**
@@ -406,79 +382,16 @@ export function registerLinweiAppointmentsModule(ctx) {
   // 严格按 (turn, textVersion) 缓存；底层由 publishOutput/readOutput 隔离存储，与 phone.mjs 互不覆盖。
   const cache = new Map() // gameId -> { turn, textVersion, state }
   const fallbackOutputs = new Map() // gameId -> Map<`${turn}:${textVersion}`, state>（仅当宿主无 publishOutput 时兜底）
-  const gameLocks = new Map()
-
-  function withGameLock(gameId, fn) {
-    if (!gameId) return Promise.resolve().then(fn)
-    const prev = gameLocks.get(gameId) || Promise.resolve()
-    const run = prev.catch(() => {}).then(fn)
-    const tracked = run.finally(() => {
-      if (gameLocks.get(gameId) === tracked) gameLocks.delete(gameId)
-    })
-    gameLocks.set(gameId, tracked)
-    return run
-  }
-
-  async function readTurnHead(gameId) {
-    try {
-      if (typeof tavern.getTurnState === 'function') {
-        const live = await tavern.getTurnState({ gameId })
-        if (live) {
-          return {
-            turn: Math.max(0, Math.floor(Number(live.turn) || 0)),
-            textVersion: live.textVersion ?? null,
-            generating: live.generating === true,
-            settling: live.settling === true,
-            settled: live.settled === true,
-          }
-        }
-      }
-    } catch {}
-    return { turn: 0, textVersion: null, generating: false, settling: false, settled: false }
-  }
+  const timeline = createTimelineStore(tavern)
+  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset, readTurnTextVersion } = timeline
 
   async function readNowContext(gameId, turnHint = 0) {
-    const head = turnHint > 0 ? null : await readTurnHead(gameId)
-    const turn = turnHint > 0 ? turnHint : head.turn
-    if (turn > 0 && typeof tavern.getTurn === 'function') {
-      const candidates = [turn]
-      if (turn > 1) candidates.push(turn - 1)
-      if (turn > 2) candidates.push(turn - 2)
-      for (const t of candidates) {
-        try {
-          const snap = await tavern.getTurn({ gameId, turn: t })
-          if (snap?.variables?.stat_data && typeof snap.variables.stat_data === 'object') {
-            return extractAppointmentsNowContext(snap.variables.stat_data)
-          }
-        } catch {}
-      }
-      try {
-        const first = await tavern.getTurn({ gameId, turn: 1 })
-        if (first) {
-          const preset = detectLinweiOpeningPreset({
-            openingId: first.openingId,
-            greetingIndex: first.greetingIndex,
-            swipeId: first.swipeId,
-            text: first.text,
-            rawText: first.rawText,
-            statData: first.variables?.stat_data || null,
-          })
-          if (preset === OPENING_PRESET_AFTERNOON_PHONE) {
-            return extractAppointmentsNowContext(AFTERNOON_PHONE_FALLBACK_TIME)
-          }
-        }
-      } catch {}
-    }
-    return extractAppointmentsNowContext(null)
-  }
-
-  async function readKeyForTurn(gameId, turn) {
-    if (turn < 1 || typeof tavern.getTurn !== 'function') return null
-    try {
-      const snap = await tavern.getTurn({ gameId, turn })
-      if (typeof snap?.textVersion === 'string' && snap.textVersion) return snap.textVersion
-    } catch {}
-    return null
+    const statData = await readTurnStatData(gameId, turnHint)
+    if (statData) return extractAppointmentsNowContext(statData)
+    const preset = await resolveOpeningPreset(gameId)
+    return extractAppointmentsNowContext(
+      preset === OPENING_PRESET_AFTERNOON_PHONE ? AFTERNOON_PHONE_FALLBACK_TIME : null,
+    )
   }
 
   async function loadAppointmentsAtMost(gameId, maxTurn) {
@@ -503,7 +416,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     const bucket = fallbackOutputs.get(gameId)
     if (!bucket || bucket.size === 0) return createInitialAppointmentsState()
     for (let t = maxTurn; t >= 1; t -= 1) {
-      const key = (await readKeyForTurn(gameId, t)) || ''
+      const key = (await readTurnTextVersion(gameId, t)) || ''
       const hit = bucket.get(`${t}:${key}`)
       if (hit) return sanitizeAppointmentsState(hit)
     }
@@ -512,7 +425,7 @@ export function registerLinweiAppointmentsModule(ctx) {
 
   async function commitAppointments(gameId, clean, { turn, textVersion } = {}) {
     const anchoredTurn = Math.max(1, Math.floor(Number(turn) || 1))
-    let anchoredKey = typeof textVersion === 'string' && textVersion ? textVersion : null
+    let anchoredKey = normalizeTextVersion(textVersion)
 
     if (typeof tavern.publishOutput === 'function') {
       const saved = await tavern.publishOutput({
@@ -521,11 +434,10 @@ export function registerLinweiAppointmentsModule(ctx) {
         name: APPOINTMENTS_OUTPUT_NAME,
         value: clean,
       })
-      if (typeof saved?.textVersion === 'string' && saved.textVersion) {
-        anchoredKey = saved.textVersion
-      }
+      const savedKey = normalizeTextVersion(saved?.textVersion)
+      if (savedKey) anchoredKey = savedKey
     } else {
-      if (!anchoredKey) anchoredKey = (await readKeyForTurn(gameId, anchoredTurn)) || ''
+      if (!anchoredKey) anchoredKey = (await readTurnTextVersion(gameId, anchoredTurn)) || ''
       let bucket = fallbackOutputs.get(gameId)
       if (!bucket) {
         bucket = new Map()
@@ -539,20 +451,14 @@ export function registerLinweiAppointmentsModule(ctx) {
   }
 
   async function publishAppointments(gameId, state, reason = 'update', turn = null) {
-    if (typeof tavern.publishState !== 'function') return
     const pendingCount = (state?.items || []).filter(item => item.status === 'pending').length
-    try {
-      await tavern.publishState({
-        gameId,
-        name: APPOINTMENTS_STATE_CHANNEL,
-        data: {
-          reason,
-          ...(Number.isSafeInteger(turn) ? { turn } : {}),
-          pendingCount,
-          at: new Date().toISOString(),
-        },
-      })
-    } catch {}
+    await timeline.publishState({
+      gameId,
+      channel: APPOINTMENTS_STATE_CHANNEL,
+      reason,
+      turn,
+      data: { pendingCount },
+    })
   }
 
   // 1. 仅向后台结算 Agent 注册约定工具（不污染前台工具列表）
@@ -658,13 +564,7 @@ export function registerLinweiAppointmentsModule(ctx) {
         if (!gameId) return ''
         return withGameLock(gameId, async () => {
           const head = await readTurnHead(gameId)
-          const logicalTurn =
-            Number(storyTurn) > 0
-              ? Math.floor(Number(storyTurn))
-              : Number(turn) > 0
-                ? Math.floor(Number(turn))
-                : 0
-          const activeTurn = logicalTurn > 0 ? logicalTurn : Math.max(1, head.turn)
+          const activeTurn = resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
           // 严格取 Turn <= activeTurn - 1 的已结算基线，绝不泄露重生成轮次旧版本的约定
           const baseTurn = Math.max(0, activeTurn - 1)
           const [state, nowContext] = await Promise.all([

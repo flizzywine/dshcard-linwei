@@ -6,8 +6,15 @@ import {
   resolvePresenceStatus,
   OPENING_PRESET_DEFAULT,
   OPENING_PRESET_AFTERNOON_PHONE,
-  detectLinweiOpeningPreset,
 } from './controller.mjs'
+import {
+  extractStatDataRoot,
+  normalizeTextVersion,
+  readGameTimeInfo,
+  resolveActiveTurn,
+  isPendingMatchingRegenerate,
+  createTimelineStore,
+} from './timeline-store.mjs'
 
 export const PHONE_PLUGIN_NAME = 'linwei-mvu-controller'
 export const PHONE_STATE_CHANNEL = 'phone'
@@ -238,19 +245,9 @@ function markProactiveState(state, options, bumpUnread = false) {
 }
 
 export function extractLinweiPhoneContext(variablesOrStatData) {
-  const root =
-    variablesOrStatData &&
-    typeof variablesOrStatData === 'object' &&
-    variablesOrStatData.stat_data &&
-    typeof variablesOrStatData.stat_data === 'object'
-      ? variablesOrStatData.stat_data
-      : variablesOrStatData && typeof variablesOrStatData === 'object'
-        ? variablesOrStatData
-        : {}
-
-  const day = Math.max(1, Math.floor(Number(root?.时空?.累计天数) || 1))
-  const weekday = String(root?.时空?.星期 || '周一')
-  const clock = String(root?.时空?.当前时间 || '12:00')
+  const root = extractStatDataRoot(variablesOrStatData)
+  const timeInfo = readGameTimeInfo(root)
+  const { day, weekday, clock, gameTime } = timeInfo
   const heroLocation = String(root?.时空?.主角位置 || '客厅画架')
   const linweiLocation = String(root?.时空?.林微位置 || '客厅画架')
   const rawPresence = String(root?.日程?.林微在场状态 || '').trim()
@@ -263,7 +260,7 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
     day,
     weekday,
     clock,
-    gameTime: `第${day}天 ${clock}`,
+    gameTime,
     heroLocation,
     linweiLocation,
     presence,
@@ -1208,18 +1205,8 @@ export function registerLinweiPhoneModule(ctx) {
   const gauges = new Map() // gameId -> { phoneTurn, mirror, pending, turnUserActions }
   const turnInputMeta = new Map() // gameId -> { turn, isPhoneTurn, input }
   const flushQueue = new Map()
-  const gameLocks = new Map()
-
-  function withGameLock(gameId, fn) {
-    if (!gameId) return Promise.resolve().then(fn)
-    const prev = gameLocks.get(gameId) || Promise.resolve()
-    const run = prev.catch(() => {}).then(fn)
-    const tracked = run.finally(() => {
-      if (gameLocks.get(gameId) === tracked) gameLocks.delete(gameId)
-    })
-    gameLocks.set(gameId, tracked)
-    return run
-  }
+  const timeline = createTimelineStore(tavern)
+  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset } = timeline
 
   async function readGauge(gameId) {
     const hit = gauges.get(gameId)
@@ -1246,65 +1233,6 @@ export function registerLinweiPhoneModule(ctx) {
     return next
   }
 
-  async function readTurnHead(gameId) {
-    try {
-      if (typeof tavern.getTurnState === 'function') {
-        const live = await tavern.getTurnState({ gameId })
-        if (live) {
-          return {
-            turn: Math.max(0, Math.floor(Number(live.turn) || 0)),
-            textVersion: live.textVersion ?? null,
-            generating: live.generating === true,
-            settling: live.settling === true,
-            settled: live.settled === true,
-          }
-        }
-      }
-    } catch {}
-    return { turn: 0, textVersion: null, generating: false, settling: false, settled: false }
-  }
-
-  async function readTurnStatData(gameId, turnHint = 0) {
-    const head = turnHint > 0 ? null : await readTurnHead(gameId)
-    const turn = turnHint > 0 ? turnHint : head.turn
-    if (turn > 0 && typeof tavern.getTurn === 'function') {
-      const candidates = [turn]
-      if (turn > 1) candidates.push(turn - 1)
-      if (turn > 2) candidates.push(turn - 2)
-      for (const t of candidates) {
-        try {
-          const snap = await tavern.getTurn({ gameId, turn: t })
-          if (snap?.variables?.stat_data && typeof snap.variables.stat_data === 'object') {
-            return snap.variables.stat_data
-          }
-        } catch {}
-      }
-    }
-    return null
-  }
-
-  async function readOpeningTurnSafe(gameId) {
-    if (!gameId || typeof tavern.getTurn !== 'function') return null
-    try {
-      const first = await tavern.getTurn({ gameId, turn: 1 })
-      if (first && typeof first === 'object') return first
-    } catch {}
-    return null
-  }
-
-  async function resolveOpeningPreset(gameId) {
-    const openingTurn = await readOpeningTurnSafe(gameId)
-    if (!openingTurn) return OPENING_PRESET_DEFAULT
-    return detectLinweiOpeningPreset({
-      openingId: openingTurn.openingId,
-      greetingIndex: openingTurn.greetingIndex,
-      swipeId: openingTurn.swipeId,
-      text: openingTurn.text,
-      rawText: openingTurn.rawText,
-      statData: openingTurn.variables?.stat_data || null,
-    })
-  }
-
   async function readCurrentContext(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
     if (statData) return extractLinweiPhoneContext(statData)
@@ -1317,7 +1245,7 @@ export function registerLinweiPhoneModule(ctx) {
   async function commitTurnSnapshot(gameId, clean, { turn, textVersion } = {}) {
     const at = new Date().toISOString()
     let savedTurn = false
-    let anchoredTextVersion = typeof textVersion === 'string' && textVersion ? textVersion : null
+    let anchoredTextVersion = normalizeTextVersion(textVersion)
     const hasSaveTurnData = typeof tavern.saveTurnData === 'function'
     if (turn >= 1 && hasSaveTurnData) {
       try {
@@ -1328,9 +1256,8 @@ export function registerLinweiPhoneModule(ctx) {
           data: { phone: clean, at },
         })
         savedTurn = true
-        if (typeof saved?.textVersion === 'string' && saved.textVersion) {
-          anchoredTextVersion = saved.textVersion
-        }
+        const savedVer = normalizeTextVersion(saved?.textVersion)
+        if (savedVer) anchoredTextVersion = savedVer
       } catch (err) {
         if (err?.code === 'TAVERN_PLUGIN_STALE_VERSION') {
           try {
@@ -1340,9 +1267,8 @@ export function registerLinweiPhoneModule(ctx) {
               data: { phone: clean, at },
             })
             savedTurn = true
-            if (typeof saved?.textVersion === 'string' && saved.textVersion) {
-              anchoredTextVersion = saved.textVersion
-            }
+            const savedVer = normalizeTextVersion(saved?.textVersion)
+            if (savedVer) anchoredTextVersion = savedVer
           } catch {}
         }
       }
@@ -1426,10 +1352,7 @@ export function registerLinweiPhoneModule(ctx) {
     }
     const head = headHint || (await readTurnHead(gameId))
     const mirrorTurn = Number(gauge.mirror?.turn) || 0
-    const mirrorVersion =
-      typeof gauge.mirror?.textVersion === 'string' && gauge.mirror.textVersion
-        ? gauge.mirror.textVersion
-        : null
+    const mirrorVersion = normalizeTextVersion(gauge.mirror?.textVersion)
     if (
       gauge.mirror?.phone &&
       mirrorTurn === maxTurn &&
@@ -1512,10 +1435,7 @@ export function registerLinweiPhoneModule(ctx) {
     // 仅当 mirror.turn === head.turn && mirror.textVersion === head.textVersion 时才可信任 mirror；
     // 若版本不匹配或轮次超前，立即丢弃旧版本 mirror，严格按 readTurnData 回溯读取当前版本。
     const mirrorTurn = Number(gauge.mirror?.turn) || 0
-    const mirrorVersion =
-      typeof gauge.mirror?.textVersion === 'string' && gauge.mirror.textVersion
-        ? gauge.mirror.textVersion
-        : null
+    const mirrorVersion = normalizeTextVersion(gauge.mirror?.textVersion)
     const mirrorStale =
       Boolean(gauge.mirror) &&
       (mirrorTurn > head.turn ||
@@ -1552,23 +1472,19 @@ export function registerLinweiPhoneModule(ctx) {
   }
 
   async function publishPhone(gameId, state, context, reason = 'update', turn = null) {
-    if (typeof tavern.publishState !== 'function') return
-    try {
-      await tavern.publishState({
-        gameId,
-        name: PHONE_STATE_CHANNEL,
-        data: {
-          reason,
-          ...(Number.isSafeInteger(turn) ? { turn } : {}),
-          at: new Date().toISOString(),
-          unreadFromLinwei: state.unreadFromLinwei || 0,
-          messageCount: state.messages.length,
-          momentCount: state.moments.length,
-          gameTime: context.gameTime,
-          presence: context.presence,
-        },
-      })
-    } catch {}
+    await timeline.publishState({
+      gameId,
+      channel: PHONE_STATE_CHANNEL,
+      reason,
+      turn,
+      data: {
+        unreadFromLinwei: state.unreadFromLinwei || 0,
+        messageCount: state.messages.length,
+        momentCount: state.moments.length,
+        gameTime: context.gameTime,
+        presence: context.presence,
+      },
+    })
   }
 
   async function readReplyPrefixSafe(gameId) {
@@ -1913,13 +1829,7 @@ export function registerLinweiPhoneModule(ctx) {
         if (!gameId) return ''
         return withGameLock(gameId, async () => {
           const head = await readTurnHead(gameId)
-          const logicalTurn =
-            Number(storyTurn) > 0
-              ? Math.floor(Number(storyTurn))
-              : Number(turn) > 0
-                ? Math.floor(Number(turn))
-                : 0
-          const activeTurn = logicalTurn > 0 ? logicalTurn : Math.max(1, head.turn)
+          const activeTurn = resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
           const trimmed = String(input || '').trim()
           const parsedAction = parsePlayerPhoneInput(trimmed)
           const isPhoneTurn =
@@ -2038,12 +1948,7 @@ export function registerLinweiPhoneModule(ctx) {
       if (payload?.kind === 'regenerate') {
         const head = await readTurnHead(gameId)
         const pending = await resolvePendingFor(gameId)
-        const eventTurn = Number(payload?.turn) > 0 ? Math.floor(Number(payload.turn)) : 0
-        const pendingMatchesRegen =
-          Boolean(pending) &&
-          (!eventTurn || pending.targetTurn === eventTurn) &&
-          (!head.turn || pending.targetTurn === head.turn || head.generating || head.settling || !head.settled)
-        if (pendingMatchesRegen) {
+        if (isPendingMatchingRegenerate(payload, head, pending)) {
           // 宿主在重生成正文落盘后、后台 onTurnSettled 之前会触发 onTimelineChanged({ kind: 'regenerate' })；
           // 此时本轮工具写入与流式内嵌卡片仍待 onTurnSettled 锚定落盘，严禁提前清空 pending 或 streamingMedia。
           cache.delete(gameId)
@@ -2070,10 +1975,7 @@ export function registerLinweiPhoneModule(ctx) {
         }
         if (gauge.mirror) {
           const mirrorTurn = Number(gauge.mirror.turn) || 0
-          const mirrorVer =
-            typeof gauge.mirror.textVersion === 'string' && gauge.mirror.textVersion
-              ? gauge.mirror.textVersion
-              : null
+          const mirrorVer = normalizeTextVersion(gauge.mirror.textVersion)
           if (mirrorTurn !== head.turn || mirrorVer !== head.textVersion) {
             delete gauge.mirror
             changed = true
@@ -2113,11 +2015,7 @@ export function registerLinweiPhoneModule(ctx) {
       const head = await readTurnHead(gameId)
       const settledTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : head.turn
       const resolvedTextVersion =
-        typeof textVersion === 'string' && textVersion
-          ? textVersion
-          : head.turn === settledTurn
-            ? head.textVersion
-            : null
+        normalizeTextVersion(textVersion) || (head.turn === settledTurn ? head.textVersion : null)
       const context = variables
         ? extractLinweiPhoneContext(variables)
         : await readCurrentContext(gameId, settledTurn)
