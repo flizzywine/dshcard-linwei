@@ -1819,6 +1819,7 @@ test('全部开场白 <initvar> 与初始变量递归校验：所有字段均严
   }
 
   // 1) 主开场白（使用世界书 [initvar] initialVariables）
+  assert.equal(initialVariables.$meta?.strictSet, true, '[primary] initialVariables.$meta.strictSet 必须为 true，防止 MVU 将 2 元素数组误判为 ValueWithDescription')
   assertNodeLimits(initialVariables, '[primary]')
   assert.equal(
     initialVariables.时空.时段,
@@ -1831,6 +1832,7 @@ test('全部开场白 <initvar> 与初始变量递归校验：所有字段均严
     const match = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(String(allGreetings[i] || ''))
     if (!match) continue
     const parsed = JSON.parse(match[1])
+    assert.equal(parsed.$meta?.strictSet, true, `[greeting:${i}] $meta.strictSet 必须为 true，防止 2 元素字符串数组（如关键记忆）replace 畸变为二维数组`)
     assertNodeLimits(parsed, `[greeting:${i}]`)
     assert.equal(
       parsed.时空.时段,
@@ -1959,13 +1961,16 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   assert.equal(resDirtyUntouched.variables.stat_data.时空.当前时间, '12:48')
   assert.equal(resDirtyUntouched.variables.stat_data.时空.本轮经过分钟, 0)
 
-  // 5) 提示词规范校验：01_[mvu_update] 时空与移动 明确说明仅本轮、自动归零、用 set、严禁累加
+  // 5) 提示词规范校验：01_[mvu_update] 时空与移动 明确说明仅本轮、自动归零、用 set、严禁累加、快进时间差
   const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
   assert.ok(timeRuleEntry)
   assert.match(timeRuleEntry.content, /仅表示本轮消耗的分钟数/)
   assert.match(timeRuleEntry.content, /自动归零/)
   assert.match(timeRuleEntry.content, /set/)
   assert.match(timeRuleEntry.content, /严禁累加历史值/)
+  assert.match(timeRuleEntry.content, /剧情快进\/时间跳跃/)
+  assert.match(timeRuleEntry.content, /真实分钟差/)
+  assert.match(timeRuleEntry.content, /720/)
 })
 
 test('彻底移除 /记忆与扩展/最近事件 且保持旧存档向后兼容', () => {
