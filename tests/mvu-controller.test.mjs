@@ -4881,3 +4881,221 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.ok(UNIFIED_CSS.includes('.lw-inline-dot.is-player'))
   assert.ok(UNIFIED_CSS.includes('.lw-inline-card.lw-inline-wechat.is-linwei'))
 })
+
+test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelineChanged(kind="regenerate") 绝不撤回 sender="player" 微信消息与内嵌卡片', async () => {
+  const gameId = 'game_regen_player_retract_regression'
+  const statTurn5 = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:17', 主角位置: '客厅沙发', 林微位置: '客厅画架' },
+      日程: { 林微在场状态: '客厅共处' },
+    }),
+  }
+  const statTurn6 = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:30', 主角位置: '客厅沙发', 林微位置: '客厅画架' },
+      日程: { 林微在场状态: '客厅共处' },
+    }),
+  }
+
+  const tools = new Map()
+  const handlers = new Map()
+  let turnSectionFn = null
+  let timelineChangedFn = null
+  let onTurnSettledFn = null
+  const turnDataByVersion = new Map()
+  let gameDataStore = null
+  let currentTurn = 5
+  let currentTextVersion = 'v5'
+  let generating = false
+  let settling = false
+  let settled = true
+  let turn6HasStatData = true
+  const streamingCalls = []
+  const clearCalls = []
+  const attachedCalls = []
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(def) {
+      tools.set(def.name, def)
+    },
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    turnSection(def) {
+      turnSectionFn = def.text
+    },
+    onTimelineChanged(fn) {
+      timelineChangedFn = fn
+    },
+    onTurnSettled(fn) {
+      onTurnSettledFn = fn
+    },
+    async getTurnState() {
+      return { turn: currentTurn, textVersion: currentTextVersion, generating, settling, settled }
+    },
+    async getTurn({ turn }) {
+      if (turn === 5) return { turn: 5, variables: statTurn5 }
+      if (turn === 6 && turn6HasStatData) return { turn: 6, variables: statTurn6 }
+      return null
+    },
+    async readGameData() {
+      return gameDataStore ? structuredClone(gameDataStore) : null
+    },
+    async saveGameData({ data }) {
+      gameDataStore = structuredClone(data)
+    },
+    async readTurnData({ turn }) {
+      if (turn === 5) return turnDataByVersion.get('5:v5') || null
+      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
+    },
+    async saveTurnData({ turn, textVersion, data }) {
+      const ver = textVersion || currentTextVersion
+      const rec = { turn, textVersion: ver, data: structuredClone(data) }
+      turnDataByVersion.set(`${turn}:${ver}`, rec)
+      return rec
+    },
+    async publishState() {},
+    async getReplyPrefix() {
+      return ''
+    },
+    async publishStreamingMedia({ gameId: gid, turn, item }) {
+      streamingCalls.push({ gameId: gid, turn, item: structuredClone(item) })
+      return { id: `stream:${streamingCalls.length}`, turn, item }
+    },
+    async clearStreamingMedia({ gameId: gid, turn }) {
+      clearCalls.push({ gameId: gid, turn })
+      return { removed: 1 }
+    },
+    async attach({ gameId: gid, turn, textVersion, item }) {
+      attachedCalls.push({ gameId: gid, turn, textVersion, item: structuredClone(item) })
+      return { id: `media:${attachedCalls.length}` }
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+  const wechatTool = tools.get('phone_wechat')
+  const getState = handlers.get('linwei-mvu-controller/phone:state')
+
+  // 1. 预置 Turn 5（2 条消息）与旧版 Turn 6（v6_old，3 条消息）
+  const basePhone5 = createInitialPhoneState()
+  basePhone5.messages = [
+    {
+      id: 'msg_t5_p',
+      sender: 'chenyan',
+      text: '怎么突然尿急了，你没事吧',
+      photo: '',
+      emoji: '',
+      gameTime: '第1天 12:17',
+      day: 1,
+      clock: '12:17',
+      status: 'read',
+      heldReason: '',
+      createdAt: '2026-12-14T07:42:11.000Z',
+    },
+    {
+      id: 'msg_t5_l',
+      sender: 'linwei',
+      text: '没事啦，有点不好意思😳',
+      photo: '',
+      emoji: '😳',
+      gameTime: '第1天 12:17',
+      day: 1,
+      clock: '12:17',
+      status: 'read',
+      heldReason: '',
+      createdAt: '2026-12-14T07:42:19.000Z',
+    },
+  ]
+  turnDataByVersion.set('5:v5', { turn: 5, textVersion: 'v5', data: { phone: basePhone5 } })
+
+  const oldPhone6 = structuredClone(basePhone5)
+  oldPhone6.messages.push({
+    id: 'msg_t6_old',
+    sender: 'linwei',
+    text: '……我这就把你备注改成「爱开玩笑的新室友」',
+    photo: '',
+    emoji: '🙈',
+    gameTime: '第1天 12:30',
+    day: 1,
+    clock: '12:30',
+    status: 'read',
+    heldReason: '',
+    createdAt: '2026-12-14T07:52:56.000Z',
+  })
+  turnDataByVersion.set('6:v6_old', { turn: 6, textVersion: 'v6_old', data: { phone: oldPhone6 } })
+  currentTurn = 6
+  currentTextVersion = 'v6_old'
+
+  // 2. 重生成 Turn 6：宿主传入原生 attempt turn=7 与逻辑 storyTurn=6，且新分支 Turn 6 尚无 stat_data
+  generating = true
+  settling = false
+  settled = false
+  turn6HasStatData = false
+  await turnSectionFn({
+    gameId,
+    turn: 7,
+    storyTurn: 6,
+    input: '当着她的面在微信回一句「收到，不问了」，把刚才那点尴尬变成两人间的小玩笑',
+  })
+
+  // 3. 前台调用 phone_wechat({ sender: 'player', text: '收到，不问了' })
+  const toolRes = JSON.parse(
+    await wechatTool.execute({ sender: 'player', text: '收到，不问了' }, { gameId }),
+  )
+  assert.equal(toolRes.ok, true)
+  assert.equal(toolRes.sender, 'player')
+  assert.equal(toolRes.gameTime, '第1天 12:17', '应从 Turn 5 继承真实游戏时间，而非回退到 12:00')
+  assert.equal(streamingCalls.length, 1)
+  assert.equal(streamingCalls[0].turn, 6, '流式内嵌卡片应绑定逻辑 storyTurn=6 而非 attempt=7')
+  assert.equal(streamingCalls[0].item.data.sender, 'player')
+  assert.equal(streamingCalls[0].item.data.text, '收到，不问了')
+
+  // 4. 前台生成完毕 → 宿主先触发 onTimelineChanged({ kind: 'regenerate', turn: 6 })，此时后台结算尚未完成
+  generating = false
+  settling = true
+  settled = false
+  currentTurn = 6
+  currentTextVersion = 'v6_new'
+  const clearsBeforeRegenEvent = clearCalls.length
+  timelineChangedFn({ gameId, kind: 'regenerate', turn: 6, textVersion: 'v6_new' })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.equal(
+    clearCalls.length,
+    clearsBeforeRegenEvent,
+    'onTimelineChanged(kind="regenerate") 绝不能在 onTurnSettled 之前清空流式内嵌卡片',
+  )
+  const midState = await getState({ gameId })
+  assert.deepEqual(
+    midState.phone.messages.map(m => m.text),
+    ['怎么突然尿急了，你没事吧', '没事啦，有点不好意思😳', '收到，不问了'],
+    'regenerate 事件后手机聊天列表应保持「收到，不问了」且不混入旧版 v6_old 消息',
+  )
+
+  // 5. 后台结算完成 → onTurnSettled({ turn: 6, textVersion: 'v6_new' }) 锚定落盘并 attach 内嵌卡片
+  settling = false
+  settled = true
+  turn6HasStatData = true
+  await onTurnSettledFn({ gameId, turn: 6, textVersion: 'v6_new', variables: statTurn6 })
+  assert.equal(attachedCalls.length, 1, 'onTurnSettled 应将「收到，不问了」内嵌卡片永久 attach 到 (turn=6, v6_new)')
+  assert.equal(attachedCalls[0].turn, 6)
+  assert.equal(attachedCalls[0].textVersion, 'v6_new')
+  assert.equal(attachedCalls[0].item.data.sender, 'player')
+  assert.equal(attachedCalls[0].item.data.text, '收到，不问了')
+
+  const settledState = await getState({ gameId })
+  assert.deepEqual(
+    settledState.phone.messages.map(m => m.text),
+    ['怎么突然尿急了，你没事吧', '没事啦，有点不好意思😳', '收到，不问了'],
+    '结算后「收到，不问了」绝不能被撤回',
+  )
+
+  // 6. 回退到 Turn 5（kind="rollback"）仍能正常清理并还原为 2 条消息
+  currentTurn = 5
+  currentTextVersion = 'v5'
+  timelineChangedFn({ gameId, kind: 'rollback', turn: 5, textVersion: 'v5' })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const rolledBack = await getState({ gameId })
+  assert.equal(rolledBack.phone.messages.length, 2)
+})

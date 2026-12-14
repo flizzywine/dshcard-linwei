@@ -1265,19 +1265,17 @@ export function registerLinweiPhoneModule(ctx) {
   }
 
   async function readTurnStatData(gameId, turnHint = 0) {
-    const turn = turnHint > 0 ? turnHint : (await readTurnHead(gameId)).turn
+    const head = turnHint > 0 ? null : await readTurnHead(gameId)
+    const turn = turnHint > 0 ? turnHint : head.turn
     if (turn > 0 && typeof tavern.getTurn === 'function') {
-      try {
-        const snap = await tavern.getTurn({ gameId, turn })
-        if (snap?.variables?.stat_data && typeof snap.variables.stat_data === 'object') {
-          return snap.variables.stat_data
-        }
-      } catch {}
-      if (turn > 1) {
+      const candidates = [turn]
+      if (turn > 1) candidates.push(turn - 1)
+      if (turn > 2) candidates.push(turn - 2)
+      for (const t of candidates) {
         try {
-          const prevSnap = await tavern.getTurn({ gameId, turn: turn - 1 })
-          if (prevSnap?.variables?.stat_data && typeof prevSnap.variables.stat_data === 'object') {
-            return prevSnap.variables.stat_data
+          const snap = await tavern.getTurn({ gameId, turn: t })
+          if (snap?.variables?.stat_data && typeof snap.variables.stat_data === 'object') {
+            return snap.variables.stat_data
           }
         } catch {}
       }
@@ -1914,11 +1912,17 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.turnSection({
       name: 'linwei-phone-inbox',
       position: 'after',
-      async text({ gameId, turn, input }) {
+      async text({ gameId, turn, storyTurn, input }) {
         if (!gameId) return ''
         return withGameLock(gameId, async () => {
           const head = await readTurnHead(gameId)
-          const activeTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : Math.max(1, head.turn)
+          const logicalTurn =
+            Number(storyTurn) > 0
+              ? Math.floor(Number(storyTurn))
+              : Number(turn) > 0
+                ? Math.floor(Number(turn))
+                : 0
+          const activeTurn = logicalTurn > 0 ? logicalTurn : Math.max(1, head.turn)
           const trimmed = String(input || '').trim()
           const parsedAction = parsePlayerPhoneInput(trimmed)
           const isPhoneTurn =
@@ -2031,9 +2035,29 @@ export function registerLinweiPhoneModule(ctx) {
   }
 
   // 3. 时间线回退 / 重生成 / 切版本 / 结算同步
-  const invalidateGame = async gameId => {
+  const invalidateGame = async (gameId, payload = {}) => {
     if (!gameId) return
     return withGameLock(gameId, async () => {
+      if (payload?.kind === 'regenerate') {
+        const head = await readTurnHead(gameId)
+        const pending = await resolvePendingFor(gameId)
+        const eventTurn = Number(payload?.turn) > 0 ? Math.floor(Number(payload.turn)) : 0
+        const pendingMatchesRegen =
+          Boolean(pending) &&
+          (!eventTurn || pending.targetTurn === eventTurn) &&
+          (!head.turn || pending.targetTurn === head.turn || head.generating || head.settling || !head.settled)
+        if (pendingMatchesRegen) {
+          // 宿主在重生成正文落盘后、后台 onTurnSettled 之前会触发 onTimelineChanged({ kind: 'regenerate' })；
+          // 此时本轮工具写入与流式内嵌卡片仍待 onTurnSettled 锚定落盘，严禁提前清空 pending 或 streamingMedia。
+          cache.delete(gameId)
+          const context = await readCurrentContext(gameId, pending.targetTurn).catch(() =>
+            extractLinweiPhoneContext(null),
+          )
+          await publishPhone(gameId, pending.state, context, 'timeline-changed', pending.targetTurn)
+          return
+        }
+      }
+
       pendingByGame.delete(gameId)
       cache.delete(gameId)
       turnInputMeta.delete(gameId)
@@ -2168,8 +2192,8 @@ export function registerLinweiPhoneModule(ctx) {
   }
   if (typeof tavern.onTimelineChanged === 'function') {
     try {
-      tavern.onTimelineChanged(({ gameId }) => {
-        void invalidateGame(gameId)
+      tavern.onTimelineChanged(payload => {
+        void invalidateGame(payload?.gameId, payload)
       })
     } catch {}
   }
