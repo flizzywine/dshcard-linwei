@@ -280,7 +280,12 @@ function formatDerivedDagOverview(derivedSpec) {
   ]
   for (const [targetPath, def] of Object.entries(derivedSpec)) {
     const depsText = Array.isArray(def.deps) && def.deps.length ? def.deps.map(d => `\`${d}\``).join(', ') : '无'
-    const guardText = typeof def.when === 'function' ? '`has(/系统门控)`' : '无'
+    const guardText =
+      typeof def.when === 'function'
+        ? targetPath.startsWith('/系统门控/')
+          ? '`has(/系统门控)`'
+          : `\`has(${targetPath})\``
+        : '无'
     const desc = String(def.description || '').replace(/\|/g, '\\|')
     rows.push(`| \`${targetPath}\` | ${depsText} | ${guardText} | ${desc} |`)
   }

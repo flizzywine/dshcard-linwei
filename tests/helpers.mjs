@@ -163,6 +163,12 @@ export function createRunControllerTurn(compileMvuDerivedGraph) {
       branchId,
       seededRandom,
     })
+    if (Array.isArray(tickOut?.operations) && tickOut.operations.length) {
+      for (const op of tickOut.operations) {
+        if (!op || !op.path) continue
+        state = applySet(state, { [op.path]: op.value })
+      }
+    }
     state = applySet(state, tickOut?.set)
 
     // Stage 3a: declarative derived DAG evaluated in real compiled topological order

@@ -1019,7 +1019,7 @@ test('mvuVisibility unlisted：/系统门控/* 变更从变量更新回执与展
   assert.equal('日程' in displayStat, false, '空壳 /日程 分组应已移除')
 })
 
-function makeMockSettlementRuntime(appliedLog = []) {
+function makeMockSettlementRuntime(appliedLog = [], { strictReplace = false } = {}) {
   return {
     async settleMvuUpdate({ baselineVariables, command, validate }) {
       const match = /<JSONPatch>([\s\S]*?)<\/JSONPatch>/.exec(command)
@@ -1033,11 +1033,23 @@ function makeMockSettlementRuntime(appliedLog = []) {
           .filter(Boolean)
           .map(s => s.replace(/~1/g, '/').replace(/~0/g, '~'))
         let parent = after.stat_data
+        let missingParent = false
         for (const key of segs.slice(0, -1)) {
-          if (!parent[key] || typeof parent[key] !== 'object') parent[key] = {}
+          if (!parent[key] || typeof parent[key] !== 'object') {
+            if (strictReplace && op.op === 'replace') {
+              missingParent = true
+              break
+            }
+            parent[key] = {}
+          }
           parent = parent[key]
         }
+        if (missingParent) continue
         const last = segs.at(-1)
+        if (strictReplace && op.op === 'replace' && !Object.hasOwn(parent, last)) {
+          // 模拟真实 MVU 运行时：replace 目标路径不存在时跳过该命令（触发 audit 报错）
+          continue
+        }
         if (op.op === 'delta') {
           parent[last] = Number(((parent[last] || 0) + op.value).toPrecision(12))
         } else if (op.op === 'remove') {
@@ -2246,4 +2258,91 @@ test('全量变量精简审计回归：8 个冗余/过时变量与空壳 /日程
   assert.equal(res.state.时空.林微在场状态, '同处一室')
   const gate = resolveLinweiWorldbookGate({ stage: 'foreground', statData: res.state })
   assert.equal(typeof gate['[时空] 当前时空与在场'], 'boolean')
+})
+
+test('真实引擎旧存档无缝迁移回归：旧 stat_data 缺少 /时空/林微在场状态（仅含旧 /日程/林微在场状态）时 tick 先发 add 补建，零报错且后续轮次正常派生', async () => {
+  const appliedLog = []
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(appliedLog, { strictReplace: true }),
+  })
+
+  // 构造真实精简前旧存档：stat_data.时空 无 林微在场状态（仅有旧 是否同处一室 与 日程.林微在场状态）
+  const legacyStatData = makeBaseline({
+    时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:10', 本轮经过分钟: 0, 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
+  })
+  delete legacyStatData.时空.林微在场状态
+  legacyStatData.时空.是否同处一室 = true
+  legacyStatData.日程 = {
+    今日作息概要: '09:30-13:30 客厅画架赶插画商稿',
+    林微当前去向: '在客厅画架旁赶插画商稿',
+    林微在场状态: '同处一室',
+    陪伴延后说明: '无',
+  }
+  assert.equal(Object.hasOwn(legacyStatData.时空, '林微在场状态'), false)
+
+  // 第 1 轮：tick 通过 add op 补建 /时空/林微在场状态，严格 MVU 运行时零报错且不触发 audit 失败
+  const res1 = await mod.resumeVariables({
+    operationId: 'op-legacy-presence-migrate-1',
+    chatId: 'chat-legacy-migrate',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-legacy-migrate',
+    turn: 5,
+    messageId: 5,
+    swipeId: 0,
+    storyText: '两人在客厅画架旁继续聊着插画草稿。',
+    currentVariables: { stat_data: legacyStatData },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 5 }],
+    },
+  })
+
+  assert.equal(res1.receipt.status, 'updated', '旧存档首轮迁移应成功 updated，绝不报 error/partial')
+  assert.equal(res1.receipt.failures?.length || 0, 0, '旧存档首轮迁移不得触发任何 audit 失败')
+  assert.equal(res1.variables.stat_data.时空.当前时间, '12:15')
+  assert.equal(res1.variables.stat_data.时空.林微在场状态, '同处一室')
+
+  const turn1Ops = appliedLog[0] || []
+  const addPresenceOp = turn1Ops.find(op => op.op === 'add' && op.path === '/时空/林微在场状态')
+  assert.ok(addPresenceOp, 'wireOperations 中应包含 tick 发出的 add /时空/林微在场状态')
+  assert.equal(addPresenceOp.value, '同处一室')
+  assert.equal(
+    turn1Ops.some(op => op.op === 'replace' && op.path === '/时空/林微在场状态'),
+    false,
+    'tick add 已写入一致值后，Stage 3 derived 不应再发出多余的 replace /时空/林微在场状态',
+  )
+
+  // 第 2 轮：路径已存在，林微移动到开放厨房后不再发 add，改由 derived DAG 正常 replace 为「各自独处」
+  const res2 = await mod.resumeVariables({
+    operationId: 'op-legacy-presence-migrate-2',
+    chatId: 'chat-legacy-migrate',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-legacy-migrate',
+    turn: 6,
+    messageId: 6,
+    swipeId: 0,
+    storyText: '林微起身去开放厨房倒了杯温水。',
+    currentVariables: res1.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 3 },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '开放厨房' },
+      ],
+    },
+  })
+
+  assert.equal(res2.receipt.status, 'updated')
+  assert.equal(res2.receipt.failures?.length || 0, 0)
+  assert.equal(res2.variables.stat_data.时空.林微在场状态, '各自独处')
+  const turn2Ops = appliedLog[1] || []
+  assert.equal(turn2Ops.some(op => op.op === 'add' && op.path === '/时空/林微在场状态'), false, '迁移完成后后续轮次不再发 add')
+  assert.ok(
+    turn2Ops.some(op => op.op === 'replace' && op.path === '/时空/林微在场状态' && op.value === '各自独处'),
+    '后续轮次位置变化应正常由 derived DAG 通过 replace 更新',
+  )
 })

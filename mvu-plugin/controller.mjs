@@ -422,6 +422,7 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
   },
   '/时空/林微在场状态': {
     deps: ['/时空/当前时间', '/时空/主角位置', '/时空/林微位置'],
+    when: ({ has }) => has('/时空/林微在场状态'),
     description: '结合当前时间与双方位置判断同处一室、各自独处、洗浴中或已入睡',
     compute: ({ get }) =>
       resolvePresenceStatus(
@@ -496,7 +497,11 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
           getPrevious('/日程/林微在场状态') ||
           resolvePresenceStatus(prevTime, prevHeroLoc, prevLinweiLoc),
       )
-      const nextPresence = String(get('/时空/林微在场状态') || '')
+      const nextPresence = String(
+        get('/时空/林微在场状态') ||
+          get('/日程/林微在场状态') ||
+          resolvePresenceStatus(nextTime, nextHeroLoc, nextLinweiLoc),
+      )
       const prevGap = Math.max(0, Math.floor(Number(getPrevious('/系统门控/距上次时空注入轮数')) || 0))
       return Boolean(
         nextDay !== prevDay ||
@@ -925,6 +930,7 @@ export function createLinweiMvuController() {
     },
     tick(ctx) {
       const set = {}
+      const operations = []
       const signals = []
 
       const timeRes = advanceTimeAndDay(ctx)
@@ -941,6 +947,19 @@ export function createLinweiMvuController() {
       Object.assign(set, dailyRes.set)
       signals.push(...dailyRes.signals)
 
+      // 旧存档无缝迁移兼容：旧版在场状态位于 /日程/林微在场状态，若 /时空 下尚缺少 林微在场状态 键，
+      // 在 Stage 2b（tick）先发 add op 补建该路径，确保 Stage 3（derived DAG）执行时路径已存在、零报错。
+      const spaceObj = ctx?.state?.时空
+      if (spaceObj && typeof spaceObj === 'object' && !Array.isArray(spaceObj) && !Object.hasOwn(spaceObj, '林微在场状态')) {
+        const heroLoc = String(spaceObj.主角位置 || '')
+        const linweiLoc = String(dailyRes.nextLinweiLoc || spaceObj.林微位置 || '')
+        operations.push({
+          op: 'add',
+          path: '/时空/林微在场状态',
+          value: resolvePresenceStatus(timeRes.nextTime, heroLoc, linweiLoc),
+        })
+      }
+
       const stageRes = evaluateStagePromotion({
         state: ctx.state,
         nextLinweiLoc: dailyRes.nextLinweiLoc,
@@ -950,7 +969,7 @@ export function createLinweiMvuController() {
       Object.assign(set, stageRes.set)
       signals.push(...stageRes.signals)
 
-      return { set, signals }
+      return operations.length ? { set, operations, signals } : { set, signals }
     },
   }
 }
