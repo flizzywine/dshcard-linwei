@@ -382,15 +382,25 @@ const UNIFIED_CSS = `
 .lw-appt-item.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); }
 .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
 .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
+.lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
 .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.lw-appt-src { font-size: 9.5px; line-height: 1.25; padding: 1.5px 5.5px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-3); }
+.lw-appt-src.is-routine { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
+.lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
 .lw-appt-badge { font-size: 10px; line-height: 1.25; padding: 2px 6px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-2); }
 .lw-appt-badge.is-upcoming { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
 .lw-appt-badge.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
 .lw-appt-badge.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); color: var(--emerald); }
 .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
+.lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
 .lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
 .lw-appt-loc { font-size: 11px; color: var(--ink-3); }
+.lw-appt-done-details { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.lw-appt-done-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); list-style: none; user-select: none; }
+.lw-appt-done-summary::-webkit-details-marker { display: none; }
+.lw-appt-done-list { margin-top: 6px; }
 .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
 .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }

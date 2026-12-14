@@ -9,6 +9,7 @@ import {
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
   buildAfternoonPhoneInitialVariables,
+  buildFridayScheduleInitialVariables,
 } from '../mvu-plugin/controller.mjs'
 import {
   applyLinweiWechatTool,
@@ -409,7 +410,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/appointments.mjs',
       sourceText: appointmentsSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】仅向后台结算 Agent 注册 schedule_appointment 工具（add / complete / cancel）与 settlementSection 活跃约定清单（平时 0 调用），使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 按临近/到点/超时三档自动提醒（远期 0 噪音），同步推送状态栏「📅 待履行约定」。',
+        '【只读 · 0 Token · 源码自动生成】统一日程与约定时间轴引擎：自动按工作日/周末幂等铺设日常日程（修改/完成/取消后绝不被覆盖复活），向后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list/add/update/complete/cancel/delete），向前台注册只读查询工具 schedule_read，使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 注入统一轻柔非强制到点提醒（远期 0 噪音），同步推送状态栏「📅 日程与约定」。',
       fns: [
         evaluateAppointmentTiming,
         applyAppointmentTool,
@@ -531,6 +532,7 @@ export const dynamicWorldbookEntries = [
 ]
 
 export const afternoonPhoneInitialVariables = buildAfternoonPhoneInitialVariables(initialVariables)
+export const fridayScheduleInitialVariables = buildFridayScheduleInitialVariables(initialVariables)
 
 const greeting = [
   '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
@@ -551,6 +553,20 @@ export const afternoonPhoneGreeting = [
   '',
   '<initvar>',
   JSON.stringify(afternoonPhoneInitialVariables, null, 2),
+  '</initvar>',
+].join('\n')
+
+export const fridayScheduleGreetingBody = [
+  '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。合租已是第五天，两人对彼此的节奏早已熟络，各自在客厅忙活了一整个上午——你刚把笔记本电脑合上，林微也把盖在膝上的针织薄毯理了理，顺手将手里的画稿文件保存好。',
+  '',
+  '“呼，上午这一波总算收尾啦。”她轻轻伸了个小懒腰，捧起茶几上还温热的红糖姜茶抿了一口，目光落在墙上的挂钟上，眉眼弯起一点松弛的笑意，“还有二十多分钟就到十二点了，等会儿我们就在客厅一起吃午饭吧？要是晚上风不凉，晚饭后还能按之前说好的，七点去江边慢慢散个步。”',
+].join('\n')
+
+export const fridayScheduleGreeting = [
+  fridayScheduleGreetingBody,
+  '',
+  '<initvar>',
+  JSON.stringify(fridayScheduleInitialVariables, null, 2),
   '</initvar>',
 ].join('\n')
 
@@ -607,7 +623,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '第 1 天正午 12:00，刚搬进合租公寓的客厅画架旁，两人初次对作息。',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting],
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting],
       mes_example: '',
       system_prompt: '',
       post_history_instructions: [

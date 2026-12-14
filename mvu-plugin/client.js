@@ -393,15 +393,25 @@ window.__ModuleLoader__.load({
     .lw-appt-item.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); }
     .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
     .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
+    .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
     .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
     .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .lw-appt-src { font-size: 9.5px; line-height: 1.25; padding: 1.5px 5.5px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-3); }
+    .lw-appt-src.is-routine { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
+    .lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
     .lw-appt-badge { font-size: 10px; line-height: 1.25; padding: 2px 6px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-2); }
     .lw-appt-badge.is-upcoming { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
     .lw-appt-badge.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
     .lw-appt-badge.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); color: var(--emerald); }
     .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
+    .lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
     .lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
     .lw-appt-loc { font-size: 11px; color: var(--ink-3); }
+    .lw-appt-done-details { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
+    .lw-appt-done-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); list-style: none; user-select: none; }
+    .lw-appt-done-summary::-webkit-details-marker { display: none; }
+    .lw-appt-done-list { margin-top: 6px; }
     .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
     .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
@@ -1480,6 +1490,9 @@ window.__ModuleLoader__.load({
     }
 
     function computeAppointmentTiming(item, nowDay, nowClock) {
+      if (item?.status === 'completed') {
+        return { status: 'completed', diffMinutes: 0, label: '已完成' }
+      }
       const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
       const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
       const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
@@ -1489,22 +1502,41 @@ window.__ModuleLoader__.load({
       return { status: 'overdue', diffMinutes: diff, label: '已超时' }
     }
 
-    function AppointmentList({ list, nowDay, nowClock }) {
+    function renderScheduleItemRow(item, idx, nowDay, nowClock) {
+      const timing = computeAppointmentTiming(item, nowDay, nowClock)
+      const st = timing.status || 'upcoming'
+      const isRoutine = item?.source === 'routine' || String(item?.id || '').startsWith('rt_')
+      const srcLabel = isRoutine ? '日常' : '约定'
+      const srcCls = isRoutine ? 'is-routine' : 'is-appointment'
+      return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
+        h('div', { className: 'lw-appt-row' },
+          h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
+          h('span', { className: 'lw-appt-badges' },
+            h('span', { className: `lw-appt-src ${srcCls}` }, srcLabel),
+            h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
+        h('div', { className: 'lw-appt-title' }, String(item.title || '')),
+        item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+    }
+
+    function AppointmentList({ list, completedList, nowDay, nowClock }) {
       const items = Array.isArray(list) ? list.filter(Boolean) : []
-      if (items.length === 0) {
-        return h('div', { className: 'lw-appt-empty' }, '暂无待履行约定')
+      const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
+      if (items.length === 0 && completed.length === 0) {
+        return h('div', { className: 'lw-appt-empty' }, '暂无日程与约定')
       }
-      return h('ul', { className: 'lw-appt-list' },
-        items.map((item, idx) => {
-          const timing = computeAppointmentTiming(item, nowDay, nowClock)
-          const st = timing.status || 'upcoming'
-          return h('li', { key: item.id || `apt_${idx}`, className: `lw-appt-item is-${st}` },
-            h('div', { className: 'lw-appt-row' },
-              h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-              h('span', { className: `lw-appt-badge is-${st}` }, timing.label)),
-            h('div', { className: 'lw-appt-title' }, String(item.title || '')),
-            item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
-        }))
+      return h(React.Fragment, null,
+        items.length === 0
+          ? h('div', { className: 'lw-appt-empty' }, '当前暂无待办日程与约定')
+          : h('ul', { className: 'lw-appt-list' },
+              items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
+        completed.length > 0
+          ? h('details', { className: 'lw-appt-done-details' },
+              h('summary', { className: 'lw-appt-done-summary' },
+                h('span', null, `已完成（${completed.length} 项）`),
+                h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
+              h('ul', { className: 'lw-appt-list lw-appt-done-list' },
+                completed.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))))
+          : null)
     }
 
     const WECHAT_CAND_CACHE_MAX = 30
@@ -1582,6 +1614,7 @@ window.__ModuleLoader__.load({
       tasks,
       doneCount,
       pendingAppointments,
+      completedAppointments,
       apptText,
     }) {
       return h(React.Fragment, null,
@@ -1607,9 +1640,14 @@ window.__ModuleLoader__.load({
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 待履行约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : '暂无待履行')),
-          h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock }),
+            h('span', null, '📅 日程与约定'),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : '暂无待办')),
+          h(AppointmentList, {
+            list: pendingAppointments,
+            completedList: completedAppointments,
+            nowDay: Number(day) || 1,
+            nowClock: clock,
+          }),
           h(OutfitTags, { text: ext.当前衣着简述 }),
           apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
     }
@@ -1675,13 +1713,18 @@ window.__ModuleLoader__.load({
             quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
     }
 
-    function renderMemoryTab({ day, clock, ext, pendingAppointments, apptText, memories }) {
+    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories }) {
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 待履行约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : `第 ${day} 天 ${clock}`)),
-          h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock })),
+            h('span', null, '📅 日程与约定'),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+          h(AppointmentList, {
+            list: pendingAppointments,
+            completedList: completedAppointments,
+            nowDay: Number(day) || 1,
+            nowClock: clock,
+          })),
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -2696,6 +2739,11 @@ window.__ModuleLoader__.load({
       const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
       const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
+      const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
+        ? apptPayload.completedAppointments
+        : Array.isArray(apptPayload?.allAppointments)
+          ? apptPayload.allAppointments.filter(item => item && item.status === 'completed')
+          : []
       const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
       const doneCount = tasks.filter(x => x.done).length
       const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
@@ -2777,6 +2825,7 @@ window.__ModuleLoader__.load({
                   tasks,
                   doneCount,
                   pendingAppointments,
+                  completedAppointments,
                   apptText,
                 })
               : tab === 'space'
@@ -2784,7 +2833,7 @@ window.__ModuleLoader__.load({
                 : tab === 'relation'
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
-                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, apptText, memories })
+                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
                     : h(SlenderPhone, {
                         ui,
                         gameId,
@@ -2802,7 +2851,7 @@ window.__ModuleLoader__.load({
 
           // Footer
           h('div', { className: 'lw-foot' },
-            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 待履行约定'),
+            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
             !isLatest
               ? h('button', {
                   type: 'button',

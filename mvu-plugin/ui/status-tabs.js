@@ -13,6 +13,7 @@ function renderOverviewTab({
   tasks,
   doneCount,
   pendingAppointments,
+  completedAppointments,
   apptText,
 }) {
   return h(React.Fragment, null,
@@ -38,9 +39,14 @@ function renderOverviewTab({
 
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
-        h('span', null, '📅 待履行约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : '暂无待履行')),
-      h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock }),
+        h('span', null, '📅 日程与约定'),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : '暂无待办')),
+      h(AppointmentList, {
+        list: pendingAppointments,
+        completedList: completedAppointments,
+        nowDay: Number(day) || 1,
+        nowClock: clock,
+      }),
       h(OutfitTags, { text: ext.当前衣着简述 }),
       apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
 }
@@ -106,13 +112,18 @@ function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensati
         quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
 }
 
-function renderMemoryTab({ day, clock, ext, pendingAppointments, apptText, memories }) {
+function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories }) {
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
-        h('span', null, '📅 待履行约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : `第 ${day} 天 ${clock}`)),
-      h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock })),
+        h('span', null, '📅 日程与约定'),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+      h(AppointmentList, {
+        list: pendingAppointments,
+        completedList: completedAppointments,
+        nowDay: Number(day) || 1,
+        nowClock: clock,
+      })),
 
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },

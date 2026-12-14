@@ -4,6 +4,7 @@
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
 export const OPENING_PRESET_DEFAULT = 'default'
 export const OPENING_PRESET_AFTERNOON_PHONE = 'afternoon-phone'
+export const OPENING_PRESET_FRIDAY_SCHEDULE = 'friday-schedule'
 
 export const STAGE_CONFIG = Object.freeze({
   1: { name: '陌生合租', cap: 25, minDayToPromote: 2 },
@@ -753,17 +754,19 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
 }
 
 /**
- * [开场白识别：默认第 1 号初见开局 vs 第 2 号午后手机开局]
+ * [开场白识别：第 1 号初见开局 / 第 2 号午后手机开局 / 第 3 号周五日程约定测试]
  * 支持按 openingId / greetingIndex / swipeId、开场白正文特征或初始 stat_data 判定当前对局开场白预设，
- * 确保第 1 号与第 2 号开场白的初始状态与手机预置消息互不污染，且支持第 0 轮切换开场白与回退对齐。
+ * 确保各开场白的初始状态、手机预置消息与日程约定互不污染，且支持第 0 轮切换开场白与回退对齐。
  */
 export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, text, rawText, statData } = {}) {
   const normalizedOpeningId = String(openingId || '').trim()
   if (normalizedOpeningId === 'alternate:0') return OPENING_PRESET_AFTERNOON_PHONE
+  if (normalizedOpeningId === 'alternate:1') return OPENING_PRESET_FRIDAY_SCHEDULE
   if (normalizedOpeningId === 'primary') return OPENING_PRESET_DEFAULT
 
   const idx = Number.isInteger(greetingIndex) ? greetingIndex : Number.isInteger(swipeId) ? swipeId : null
   if (idx === 1) return OPENING_PRESET_AFTERNOON_PHONE
+  if (idx === 2) return OPENING_PRESET_FRIDAY_SCHEDULE
   if (idx === 0) return OPENING_PRESET_DEFAULT
 
   const src = String(rawText || text || '')
@@ -773,6 +776,11 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
     const hasPhone = /(?:手机|微信|屏幕)/.test(src)
     if (hasDay4Afternoon && hasOffice && hasPhone) {
       return OPENING_PRESET_AFTERNOON_PHONE
+    }
+    const hasDay5Friday = /(?:第五天|第\s*5\s*天|周五|11:35|十一点三十五)/.test(src)
+    const hasFridayScheduleScene = /(?:午饭|客厅|江边)/.test(src)
+    if (hasDay5Friday && hasFridayScheduleScene) {
+      return OPENING_PRESET_FRIDAY_SCHEDULE
     }
     return OPENING_PRESET_DEFAULT
   }
@@ -791,6 +799,15 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
     root?.时空?.是否同处一室 === false
   ) {
     return OPENING_PRESET_AFTERNOON_PHONE
+  }
+  if (
+    root &&
+    typeof root === 'object' &&
+    Number(root?.时空?.累计天数) === 5 &&
+    String(root?.时空?.当前时间 || '') === '11:35' &&
+    String(root?.时空?.星期 || '') === '周五'
+  ) {
+    return OPENING_PRESET_FRIDAY_SCHEDULE
   }
 
   return OPENING_PRESET_DEFAULT
@@ -844,6 +861,69 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   ]
   next.记忆与扩展.预留扩展.当前衣着简述 = NORMAL_OUTFITS[1]
   next.记忆与扩展.预留扩展.待办约定 = '无'
+
+  next.系统门控.时空注入计数 = 1
+  next.系统门控.应当注入时空 = true
+  next.系统门控.距上次时空注入轮数 = 0
+  next.系统门控.应当注入日程 = true
+  next.系统门控.应当注入地点 = true
+  next.系统门控.今日好感已涨 = 0
+  next.系统门控.今日好感统计日 = day
+
+  return next
+}
+
+/**
+ * [第 3 号备选开场白「周五 11:35 · 时空日程约定测试」初始 MVU 变量构造器]
+ * 对齐第 5 天・周五 11:35，已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅各自忙完一上午，
+ * 所有派生字段（星期/时段/生理周期/林微当前去向/在场状态/阶段上限等）均与 DAG 严格自洽。
+ */
+export function buildFridayScheduleInitialVariables(baseInitialVariables) {
+  const next = structuredClone(baseInitialVariables)
+  const day = 5
+  const clock = '11:35'
+  const cycleDay = computeCycleDay(day)
+  const cyclePhase = resolveCyclePhase(cycleDay)
+  const cycleSensation = resolveCycleSensation(cycleDay, cyclePhase)
+  const isPeriod = cyclePhase === '生理期'
+  const scheduleSummary = isPeriod ? PERIOD_DAILY_SCHEDULES[0].summary : NORMAL_DAILY_SCHEDULES[0].summary
+  const slotInfo = resolveScheduleSlot(clock, scheduleSummary, isPeriod)
+
+  next.时空.累计天数 = day
+  next.时空.星期 = WEEKDAYS[(day - 1) % 7]
+  next.时空.当前时间 = clock
+  next.时空.本轮经过分钟 = 0
+  next.时空.时段 = resolveTimeSlot(clock)
+  next.时空.主角位置 = '客厅沙发'
+  next.时空.林微位置 = slotInfo.location
+  next.时空.是否同处一室 = next.时空.主角位置 === next.时空.林微位置
+
+  next.日程.今日作息概要 = scheduleSummary
+  next.日程.林微当前去向 = slotInfo.activity
+  next.日程.林微在场状态 = resolvePresenceStatus(clock, next.时空.主角位置, next.时空.林微位置)
+  next.日程.陪伴延后说明 = '无'
+
+  next.生理周期.周期天数 = cycleDay
+  next.生理周期.周期阶段 = cyclePhase
+  next.生理周期.体感状态 = cycleSensation
+
+  next.关系.好感度 = 28
+  next.关系.阶段索引 = 2
+  next.关系.关系阶段 = STAGE_CONFIG[2].name
+  next.关系.阶段好感上限 = STAGE_CONFIG[2].cap
+  next.关系.林微心境 = '放松亲近'
+  next.关系.当前阶段任务.好感达标 = false
+  next.关系.当前阶段任务.破冰谈心 = false
+  next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
+  next.关系.当前阶段任务.真诚安抚烦恼 = false
+  next.关系.当前阶段任务.正式告白回应 = false
+
+  next.记忆与扩展.关键记忆 = [
+    '初见合租：第1天12:00在客厅画架旁初次对作息',
+    '渐渐熟络：合租第五天，彼此作息已经合拍，约好中午一起在客厅吃午饭、晚饭后去江边散步',
+  ]
+  next.记忆与扩展.预留扩展.当前衣着简述 = isPeriod ? PERIOD_OUTFITS[0] : NORMAL_OUTFITS[2]
+  next.记忆与扩展.预留扩展.待办约定 = '第5天 12:00 一起在客厅吃午饭；第5天 19:00 晚饭后去江边散步'
 
   next.系统门控.时空注入计数 = 1
   next.系统门控.应当注入时空 = true

@@ -2,25 +2,86 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createInitialAppointmentsState,
-  sanitizeAppointmentsState,
+  ensureDailyRoutines,
+  isWeekendDay,
   normalizeClockTime,
   toTotalMinutes,
   evaluateAppointmentTiming,
   applyAppointmentTool,
+  queryScheduleRead,
   buildAppointmentTurnReminder,
   buildAppointmentSettlementSection,
   APPOINTMENTS_PLUGIN_NAME,
-  APPOINTMENTS_OUTPUT_NAME,
   APPOINTMENTS_STATE_CHANNEL,
+  SCHEDULE_SOURCE_ROUTINE,
+  SCHEDULE_SOURCE_APPOINTMENT,
 } from '../mvu-plugin/appointments.mjs'
+import { OPENING_PRESET_FRIDAY_SCHEDULE } from '../mvu-plugin/controller.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
-import { makeBaseline } from './helpers.mjs'
 
-test('约定工具纯逻辑：add/complete/cancel、短 ID、去重与远期静默 + 三档提醒注入', () => {
+test('统一日程日常自动铺设：区分工作日与周末，且对修改/完成/删除后的日常严格幂等不复活', () => {
+  // 工作日（第 1 天 周一）vs 周末（第 6 天 周六）
+  assert.equal(isWeekendDay(1), false)
+  assert.equal(isWeekendDay(5), false)
+  assert.equal(isWeekendDay(6), true)
+  assert.equal(isWeekendDay(7), true)
+
+  let state = createInitialAppointmentsState()
+  const weekdayRes = ensureDailyRoutines(state, 1)
+  state = weekdayRes.state
+  assert.equal(weekdayRes.added.length, 6)
+  assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '09:00' && i.title === '画稿'))
+  assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '14:00' && i.title === '街角咖啡馆写生'))
+
+  const weekendRes = ensureDailyRoutines(state, 6)
+  state = weekendRes.state
+  assert.equal(weekendRes.added.length, 6)
+  assert.ok(state.items.some(i => i.day === 6 && i.time === '09:30' && i.title === '睡懒觉/早餐'))
+  assert.ok(state.items.some(i => i.day === 6 && i.time === '14:00' && i.title === '逛展/画画'))
+
+  // 1) update 改期/改地点一条日常（第 1 天 14:00 写生 -> 推迟到 15:30 阳台写生）
+  const updRes = applyAppointmentTool(
+    state,
+    { action: 'update', id: 'rt_d1_cafe', time: '15:30', location: '客厅阳台', title: '阳台水彩写生' },
+    { day: 1, clock: '13:45' },
+  )
+  assert.equal(updRes.ok, true)
+  assert.equal(updRes.item.time, '15:30')
+  assert.equal(updRes.item.location, '客厅阳台')
+  assert.equal(updRes.item.title, '阳台水彩写生')
+  assert.equal(updRes.item.source, SCHEDULE_SOURCE_ROUTINE)
+  state = updRes.state
+
+  // 2) complete 完成一条日常（09:00 画稿）
+  const compRes = applyAppointmentTool(state, { action: 'complete', id: 'rt_d1_draw' }, { day: 1, clock: '11:30' })
+  assert.equal(compRes.ok, true)
+  assert.equal(compRes.status, 'completed')
+  state = compRes.state
+
+  // 3) delete 放弃一条日常（18:30 做晚饭）
+  const delRes = applyAppointmentTool(state, { action: 'delete', id: 'rt_d1_dinner' }, { day: 1, clock: '17:00' })
+  assert.equal(delRes.ok, true)
+  assert.equal(delRes.status, 'cancelled')
+  state = delRes.state
+
+  // 4) 再次反复触发 ensureDailyRoutines(state, 1)：绝不覆盖改期项、绝不复活已取消/已完成项
+  const reSeeded = ensureDailyRoutines(state, 1)
+  assert.equal(reSeeded.added.length, 0)
+  const cafeItem = reSeeded.state.items.find(i => i.id === 'rt_d1_cafe')
+  const drawItem = reSeeded.state.items.find(i => i.id === 'rt_d1_draw')
+  const dinnerItem = reSeeded.state.items.find(i => i.id === 'rt_d1_dinner')
+  assert.equal(cafeItem.time, '15:30')
+  assert.equal(cafeItem.title, '阳台水彩写生')
+  assert.equal(drawItem.status, 'completed')
+  assert.equal(dinnerItem.status, 'cancelled')
+  assert.equal(reSeeded.state.items.filter(i => i.day === 1).length, 6)
+})
+
+test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻柔提醒、远期静默、routine 超时淡出与重叠去重', () => {
   const nowCtx = { day: 4, clock: '14:30' }
   let state = createInitialAppointmentsState()
 
-  // 1) add（绝对 day + 可选 location + 自动补零时间）
+  // 1) add（绝对 day + 可选 location + 自动补零）
   const r1 = applyAppointmentTool(
     state,
     { action: 'add', day: 4, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
@@ -29,8 +90,8 @@ test('约定工具纯逻辑：add/complete/cancel、短 ID、去重与远期静�
   assert.equal(r1.ok, true)
   assert.equal(r1.duplicated, false)
   assert.equal(r1.id, 'apt_1')
+  assert.equal(r1.appointment.source, SCHEDULE_SOURCE_APPOINTMENT)
   assert.equal(r1.appointment.time, '18:30')
-  assert.equal(r1.appointment.location, '开放厨房')
   state = r1.state
 
   // 2) 防重复添加完全相同的待履行约定
@@ -42,7 +103,7 @@ test('约定工具纯逻辑：add/complete/cancel、短 ID、去重与远期静�
   assert.equal(r1Dup.ok, true)
   assert.equal(r1Dup.duplicated, true)
   assert.equal(r1Dup.id, 'apt_1')
-  assert.equal(r1Dup.state.items.length, 1)
+  assert.equal(r1Dup.state.items.filter(i => i.source === SCHEDULE_SOURCE_APPOINTMENT).length, 1)
 
   // 3) add（相对 dayOffset + 单数字小时补零）
   const r2 = applyAppointmentTool(
@@ -56,60 +117,117 @@ test('约定工具纯逻辑：add/complete/cancel、短 ID、去重与远期静�
   assert.equal(r2.appointment.time, '09:05')
   state = r2.state
 
-  // 4) 远期约定（diff > 30）前台 0 噪音静默，后台结算可见
+  // 4) list 按 day / source / status 精准筛选（只读不改状态）
+  const listApts = applyAppointmentTool(state, { action: 'list', source: 'appointment', status: 'pending' }, nowCtx)
+  assert.equal(listApts.ok, true)
+  assert.equal(listApts.readOnly, true)
+  assert.equal(listApts.count, 2)
+  assert.deepEqual(listApts.items.map(i => i.id), ['apt_1', 'apt_2'])
+
+  const listDay4Routines = applyAppointmentTool(
+    state,
+    { action: 'list', day: 4, source: 'routine', status: 'pending' },
+    nowCtx,
+  )
+  assert.equal(listDay4Routines.ok, true)
+  assert.equal(listDay4Routines.count, 6)
+
+  // 5) 远期事项（diff > 30）前台 0 噪音静默，且 routine 超时 >90m（09:00 画稿、12:00 午饭、14:00 写生在 17:59 均已过 >90m）自动淡出不刷屏
   assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '17:59' }), '')
   const settleText = buildAppointmentSettlementSection(state, { day: 4, clock: '17:59' })
   assert.ok(settleText.includes('apt_1'))
   assert.ok(settleText.includes('apt_2'))
   assert.ok(settleText.includes('平时 0 调用'))
 
-  // 5) 三档提醒精准校验
-  // 5a) 临近：0 < diff <= 30（18:00 -> diff = +30）
+  // 6) 统一轻柔非强制提醒 + 同时间点 routine(18:30 做晚饭) 与 appointment(18:30 一起吃晚饭) 不重复刷屏
   const approaching = buildAppointmentTurnReminder(state, { day: 4, clock: '18:00' })
-  assert.ok(approaching.includes('⏰ 约定临近提醒'))
-  assert.ok(approaching.includes('30 分钟'))
-  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 仍保持前台静默')
+  assert.ok(
+    approaching.includes(
+      '到了该「18:30 一起吃晚饭（开放厨房）」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。',
+    ),
+  )
+  assert.equal(approaching.includes('做晚饭'), false, '同时间点已有约定，日常「做晚饭」不应重复提醒')
+  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 保持前台静默')
 
-  // 5b) 到点：-60 <= diff <= 0（18:30 -> diff = 0；19:30 -> diff = -60）
+  // 7) 到点（-60 <= diff <= 0）与约定超时（diff < -60）
   const dueExact = buildAppointmentTurnReminder(state, { day: 4, clock: '18:30' })
-  assert.ok(dueExact.includes('🔔 约定到点提醒'))
+  assert.ok(dueExact.includes('到了该「18:30 一起吃晚饭（开放厨房）」的时候了'))
   assert.ok(dueExact.includes('正好到点'))
-  const dueGrace = buildAppointmentTurnReminder(state, { day: 4, clock: '19:30' })
-  assert.ok(dueGrace.includes('🔔 约定到点提醒'))
-  assert.ok(dueGrace.includes('60 分钟'))
-
-  // 5c) 超时：diff < -60（19:31 -> diff = -61）
   const overdue = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
-  assert.ok(overdue.includes('⚠️ 约定超时未履约提醒'))
+  assert.ok(overdue.includes('约定超时'))
   assert.ok(overdue.includes('61 分钟'))
 
-  // 6) complete 按 id 标记完成后不再提醒
-  const rComp = applyAppointmentTool(state, { action: 'complete', id: 'apt_1' }, { day: 4, clock: '18:40' })
+  // 8) update 推迟约定 apt_1 到 20:00 -> 19:31 再次变为临近提醒（diff = +29）
+  const updApt = applyAppointmentTool(state, { action: 'update', id: 'apt_1', time: '20:00' }, { day: 4, clock: '19:31' })
+  assert.equal(updApt.ok, true)
+  assert.equal(updApt.appointment.time, '20:00')
+  state = updApt.state
+  const rescheduledReminder = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
+  assert.ok(rescheduledReminder.includes('到了该「20:00 一起吃晚饭（开放厨房）」的时候了'))
+
+  // 9) complete / cancel 与非法输入拦截
+  const rComp = applyAppointmentTool(state, { action: 'complete', id: 'apt_1' }, { day: 4, clock: '20:10' })
   assert.equal(rComp.ok, true)
   assert.equal(rComp.status, 'completed')
   state = rComp.state
-  assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' }), '')
 
-  // 7) cancel 兼容按 title 匹配
-  const rCancel = applyAppointmentTool(state, { action: 'cancel', title: '逛画展' }, { day: 4, clock: '20:00' })
+  const rCancel = applyAppointmentTool(state, { action: 'cancel', title: '逛画展' }, { day: 4, clock: '20:20' })
   assert.equal(rCancel.ok, true)
   assert.equal(rCancel.id, 'apt_2')
   assert.equal(rCancel.status, 'cancelled')
   state = rCancel.state
-  assert.equal(buildAppointmentTurnReminder(state, { day: 5, clock: '09:00' }), '')
 
-  // 8) 非法输入安全拦截
   assert.equal(applyAppointmentTool(state, { action: 'add', time: '25:00', title: '非法时间' }, nowCtx).ok, false)
   assert.equal(applyAppointmentTool(state, { action: 'complete', id: 'apt_999' }, nowCtx).ok, false)
   assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '17:00').label, '待办')
   assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:10').label, '即将到点')
   assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:45').label, '已到点')
   assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '19:45').label, '已超时')
+  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30', status: 'completed' }, 4, '19:45').label, '已完成')
   assert.equal(normalizeClockTime('8:05'), '08:05')
   assert.equal(toTotalMinutes(2, '00:00') - toTotalMinutes(1, '23:30'), 30)
 })
 
-test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, textVersion) 回退/重生成/切版本同步', async () => {
+test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已完成、12:00 临近提醒立即可触发、19:00 远期前台静默', () => {
+  const state = createInitialAppointmentsState(OPENING_PRESET_FRIDAY_SCHEDULE)
+  const nowCtx = { day: 5, weekday: '周五', clock: '11:35' }
+
+  // 1) 当天周五日常：09:00 画稿已完成，其余 5 项待办
+  const draw = state.items.find(i => i.id === 'rt_d5_draw')
+  assert.ok(draw)
+  assert.equal(draw.status, 'completed')
+  const pendingRoutines = state.items.filter(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.status === 'pending')
+  assert.equal(pendingRoutines.length, 5)
+
+  // 2) 预置 2 条测试约定
+  const apt1 = state.items.find(i => i.id === 'apt_1')
+  const apt2 = state.items.find(i => i.id === 'apt_2')
+  assert.equal(apt1.day, 5)
+  assert.equal(apt1.time, '12:00')
+  assert.equal(apt1.title, '一起在客厅吃午饭')
+  assert.equal(apt2.day, 5)
+  assert.equal(apt2.time, '19:00')
+  assert.equal(apt2.title, '晚饭后去江边散步')
+
+  // 3) 前台 11:35 提醒：仅注入 12:00 临近约定（diff=25m），同时间 12:00 午饭日常不重复提醒，19:00 散步静默
+  const reminder = buildAppointmentTurnReminder(state, nowCtx)
+  assert.ok(reminder.includes('到了该「12:00 一起在客厅吃午饭（客厅）」的时候了'))
+  assert.equal(reminder.includes('晚饭后去江边散步'), false, '远期约定 19:00 应保持前台静默')
+  assert.equal(reminder.includes('12:00 午饭'), false, '与 12:00 约定重合的日常午饭不应重复刷屏')
+
+  // 4) 前台只读 schedule_read 查阅今天与明天（周六）安排
+  const readToday = queryScheduleRead(state, { scope: 'today' }, nowCtx)
+  assert.equal(readToday.ok, true)
+  assert.ok(readToday.summary.includes('一起在客厅吃午饭'))
+  assert.ok(readToday.summary.includes('晚饭后去江边散步'))
+  assert.ok(readToday.summary.includes('画稿'))
+
+  const readTomorrow = queryScheduleRead(state, { day: 6 }, nowCtx)
+  assert.equal(readTomorrow.ok, true)
+  assert.ok(readTomorrow.summary.includes('睡懒觉/早餐'), '查询第 6 天（周六）应自动展示周末日常预览')
+})
+
+test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read + 严格 (turn, textVersion) 回退/重生成/切版本同步', async () => {
   const gameId = 'game_appt_timeline'
   const foregroundTools = new Map()
   const settlementTools = new Map()
@@ -120,8 +238,7 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
   const timelineListeners = []
   const publishedEvents = []
 
-  // 模拟宿主按 (turn, textVersion) 的 output 存储与当前活跃版本映射
-  const outputStore = new Map() // `${owner}:${turn}:${key}` -> value
+  const outputStore = new Map()
   const activeKeys = new Map([
     [1, 'v1'],
     [2, 'v2a'],
@@ -195,14 +312,16 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
 
   linweiPlugin.apply({ tavern: mockTavern })
 
-  // 1) 严格隔离：schedule_appointment 仅在 settlementTools，不污染前台 foregroundTools
-  assert.equal(foregroundTools.has('schedule_appointment'), false, '绝不能污染前台工具列表')
-  assert.equal(settlementTools.has('schedule_appointment'), true, '应注册为后台 settlementTool')
+  // 1) 严格权限隔离：schedule_appointment 仅在后台 settlementTools，schedule_read 在前台 foregroundTools
+  assert.equal(foregroundTools.has('schedule_appointment'), false, '写工具绝不能暴露给前台')
+  assert.equal(foregroundTools.has('schedule_read'), true, '应向前台注册轻量只读工具 schedule_read')
+  assert.equal(settlementTools.has('schedule_appointment'), true, '应向后台注册完整 CRUD 工具 schedule_appointment')
   assert.equal(settlementSections.has('linwei-appointments-settlement'), true)
   assert.equal(turnSections.has('linwei-appointments-reminder'), true)
   assert.equal(handlers.has(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`), true)
 
   const apptTool = settlementTools.get('schedule_appointment')
+  const readTool = foregroundTools.get('schedule_read')
   const apptSettleSec = settlementSections.get('linwei-appointments-settlement')
   const apptTurnSec = turnSections.get('linwei-appointments-reminder')
   const getApptState = handlers.get(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`)
@@ -216,22 +335,29 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
   assert.equal(addRes1.ok, true)
   assert.equal(addRes1.id, 'apt_1')
   assert.ok(
-    publishedEvents.some(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.pendingCount === 1),
+    publishedEvents.some(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.pendingCount >= 1),
     '工具写入后应通过 publishState 推送 appointments 频道',
   )
 
   const stateAtT2 = await getApptState({ gameId })
-  assert.equal(stateAtT2.appointments.length, 1)
-  assert.equal(stateAtT2.appointments[0].id, 'apt_1')
-  assert.equal(stateAtT2.appointments[0].timing.label, '即将到点')
+  const apt1InT2 = stateAtT2.appointments.find(a => a.id === 'apt_1')
+  assert.ok(apt1InT2)
+  assert.equal(apt1InT2.timing.label, '即将到点')
+  assert.ok(stateAtT2.appointments.some(a => a.source === SCHEDULE_SOURCE_ROUTINE), '状态栏应统一展示日常与约定')
 
-  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 注入临近提醒
+  // 前台只读工具 schedule_read 可查到今日日常与 apt_1
+  const fgReadT2 = await readTool.execute({ gameId, turn: 2, arguments: { scope: 'today' } })
+  assert.equal(fgReadT2.ok, true)
+  assert.ok(fgReadT2.items.some(i => i.id === 'apt_1'))
+  assert.ok(fgReadT2.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE))
+
+  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 注入统一轻柔提醒
   headTurn = 3
   activeKeys.set(3, 'v3a')
   turnStats.set(3, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:35' } })
   const fgReminderT3 = await apptTurnSec.text({ gameId, turn: 3, storyTurn: 3 })
-  assert.ok(fgReminderT3.includes('⏰ 约定临近提醒'))
-  assert.ok(fgReminderT3.includes('20 分钟'))
+  assert.ok(fgReminderT3.includes('到了该「18:30 一起在厨房吃晚饭（开放厨房）」的时候了'))
+  assert.ok(fgReminderT3.includes('这不是必须的，结合当前剧情可以选择执行、推迟或放弃'))
 
   // Turn 3 (v3a) 后台结算新增 apt_2（第 2 天 10:00 看画展）
   const addRes2 = await apptTool.execute({
@@ -241,7 +367,10 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
   })
   assert.equal(addRes2.ok, true)
   assert.equal(addRes2.id, 'apt_2')
-  assert.equal((await getApptState({ gameId })).appointments.length, 2)
+  assert.deepEqual(
+    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
+    ['apt_1', 'apt_2'],
+  )
 
   // 4) 重生成 Turn 3 -> 新版本 v3b：绝不泄露 v3a 的 apt_2
   activeKeys.set(3, 'v3b')
@@ -252,28 +381,33 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
   assert.ok(fgReminderRegen.includes('一起在厨房吃晚饭'))
   assert.equal(fgReminderRegen.includes('看插画展'), false)
 
+  const fgReadRegen = await readTool.execute({ gameId, turn: 4, storyTurn: 3, arguments: { scope: 'upcoming' } })
+  assert.equal(fgReadRegen.items.some(i => i.id === 'apt_2'), false, '重生成时前台只读工具绝不泄露旧版本 apt_2')
+
   const settleSecV3b = await apptSettleSec.text({ gameId, turn: 3 })
   assert.ok(settleSecV3b.includes('apt_1'))
   assert.equal(settleSecV3b.includes('apt_2'), false, 'v3b 后台结算绝不能看到 v3a 的 apt_2')
 
-  // v3b 后台结算完成 apt_1
+  // v3b 后台结算完成 apt_1 -> 移入 completedAppointments
   const compV3b = await apptTool.execute({
     gameId,
     turn: 3,
     arguments: { action: 'complete', id: 'apt_1' },
   })
   assert.equal(compV3b.ok, true)
-  assert.equal((await getApptState({ gameId })).appointments.length, 0)
+  const stateV3b = await getApptState({ gameId })
+  assert.equal(stateV3b.appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).length, 0)
+  assert.ok(stateV3b.completedAppointments.some(a => a.id === 'apt_1'))
 
   // 5) 切换版本回 v3a：精准还原 [apt_1, apt_2]
   activeKeys.set(3, 'v3a')
   const stateSwitchedBack = await getApptState({ gameId })
   assert.deepEqual(
-    stateSwitchedBack.appointments.map(a => a.id),
+    stateSwitchedBack.appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
     ['apt_1', 'apt_2'],
   )
 
-  // 6) 回退到 Turn 1：清空为 0 条；回退/查看 Turn 2：精准还原 [apt_1]
+  // 6) 回退到 Turn 1：约定清空为 0 条；回到 Turn 2：精准还原 [apt_1]
   headTurn = 1
   activeKeys.delete(3)
   const beforeRollbackPub = publishedEvents.length
@@ -282,11 +416,14 @@ test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, 
   }
   await new Promise(r => setTimeout(r, 10))
   assert.ok(publishedEvents.length > beforeRollbackPub, '回退应触发 publishState 同步前端')
-  assert.equal((await getApptState({ gameId })).appointments.length, 0)
+  assert.equal(
+    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).length,
+    0,
+  )
 
   headTurn = 2
   assert.deepEqual(
-    (await getApptState({ gameId })).appointments.map(a => a.id),
+    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
     ['apt_1'],
   )
 })

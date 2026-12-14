@@ -14,8 +14,10 @@ import {
   resolveLinweiWorldbookGate,
   OPENING_PRESET_DEFAULT,
   OPENING_PRESET_AFTERNOON_PHONE,
+  OPENING_PRESET_FRIDAY_SCHEDULE,
   detectLinweiOpeningPreset,
   buildAfternoonPhoneInitialVariables,
+  buildFridayScheduleInitialVariables,
 } from '../mvu-plugin/controller.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -26,6 +28,9 @@ import {
   afternoonPhoneInitialVariables,
   afternoonPhoneGreetingBody,
   afternoonPhoneGreeting,
+  fridayScheduleInitialVariables,
+  fridayScheduleGreetingBody,
+  fridayScheduleGreeting,
   mvuUpdateEntries,
 } from '../mvu/card-source.mjs'
 import {
@@ -1640,7 +1645,7 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
 test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结构、无微信引用污染、initvar 与 DAG/作息完全自洽', () => {
   const card = buildMvuCard()
   assert.ok(Array.isArray(card.data.alternate_greetings), 'alternate_greetings 应为数组')
-  assert.equal(card.data.alternate_greetings.length, 1, '应新增 1 条第 2 号备选开场白')
+  assert.equal(card.data.alternate_greetings.length, 2, '应包含第 2 号与第 3 号两条备选开场白')
 
   // 默认第 1 号开场白 100% 保持原样且不含 <initvar>
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -1696,6 +1701,62 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
   assert.deepEqual(
     buildAfternoonPhoneInitialVariables(initialVariables),
     afternoonPhoneInitialVariables,
+  )
+})
+
+test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：无微信引用污染、initvar 与 DAG/阶段/生理期完全自洽', () => {
+  const card = buildMvuCard()
+  assert.equal(card.data.alternate_greetings.length, 2)
+
+  // 校验第 1 号与第 2 号 100% 保持原样
+  assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
+  assert.equal(card.data.alternate_greetings[0], afternoonPhoneGreeting)
+
+  const alt3 = card.data.alternate_greetings[1]
+  assert.equal(alt3, fridayScheduleGreeting)
+  assert.doesNotMatch(alt3, />\s*\*\*林微（微信）\*\*[：:]/, '严禁在开场白正文写死微信引用块范例')
+  assert.doesNotMatch(fridayScheduleGreetingBody, /林微（微信）|微信[：:]\s*[「“]/, '开场白正文不得出现手写微信对话范例')
+
+  const initMatch = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(alt3)
+  assert.ok(initMatch, '第 3 号备选开场白末尾应附带 <initvar> 块')
+  const parsedInit = JSON.parse(initMatch[1])
+  assert.deepEqual(parsedInit, fridayScheduleInitialVariables)
+  assert.equal(parsedInit.时空.累计天数, 5)
+  assert.equal(parsedInit.时空.星期, '周五')
+  assert.equal(parsedInit.时空.当前时间, '11:35')
+  assert.equal(parsedInit.时空.时段, '午后')
+  assert.equal(parsedInit.时空.主角位置, '客厅沙发')
+  assert.equal(parsedInit.时空.林微位置, '客厅沙发')
+  assert.equal(parsedInit.时空.是否同处一室, true)
+  assert.equal(parsedInit.日程.林微在场状态, '同处一室')
+  assert.equal(parsedInit.关系.好感度, 28)
+  assert.equal(parsedInit.关系.阶段索引, 2)
+  assert.equal(parsedInit.关系.关系阶段, '渐渐熟络')
+  assert.equal(parsedInit.关系.阶段好感上限, 55)
+  assert.equal(parsedInit.系统门控.今日好感统计日, 5)
+  assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted')
+
+  // 跑一轮常规对话（默认 +2 分钟 -> 11:37）校验与 DAG 100% 自洽
+  const turn1 = runControllerTurn({
+    baseline: parsedInit,
+    llmOperations: [],
+    storyText: '两人在客厅聊起中午吃什么。',
+  })
+  assert.equal(turn1.state.时空.累计天数, 5)
+  assert.equal(turn1.state.时空.星期, '周五')
+  assert.equal(turn1.state.时空.当前时间, '11:37')
+  assert.equal(turn1.state.关系.阶段索引, 2)
+  assert.equal(turn1.state.关系.阶段好感上限, 55)
+
+  // detectLinweiOpeningPreset 精准识别第 3 号开场白
+  assert.equal(detectLinweiOpeningPreset({ openingId: 'alternate:1' }), OPENING_PRESET_FRIDAY_SCHEDULE)
+  assert.equal(detectLinweiOpeningPreset({ greetingIndex: 2 }), OPENING_PRESET_FRIDAY_SCHEDULE)
+  assert.equal(detectLinweiOpeningPreset({ text: fridayScheduleGreetingBody }), OPENING_PRESET_FRIDAY_SCHEDULE)
+  assert.equal(detectLinweiOpeningPreset({ rawText: alt3 }), OPENING_PRESET_FRIDAY_SCHEDULE)
+  assert.equal(detectLinweiOpeningPreset({ statData: parsedInit }), OPENING_PRESET_FRIDAY_SCHEDULE)
+  assert.deepEqual(
+    buildFridayScheduleInitialVariables(initialVariables),
+    fridayScheduleInitialVariables,
   )
 })
 

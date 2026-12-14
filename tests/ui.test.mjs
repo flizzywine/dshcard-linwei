@@ -92,16 +92,19 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   )
 })
 
-test('client.js 状态栏升级校验：已移除最近事件，升级为「📅 待履行约定」清单与四档徽标', () => {
+test('client.js 状态栏升级校验：统一展示「📅 日程与约定」清单、日常/约定轻徽标、五档状态与已完成折叠', () => {
   const clientSource = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
   assert.doesNotThrow(() => new vm.Script(clientSource, { filename: 'mvu-plugin/client.js' }))
   assert.equal(clientSource.includes('mem.最近事件'), false, 'client.js 不应再读取 mem.最近事件')
   assert.equal(clientSource.includes("'最近事件'"), false, 'client.js 不应再渲染「最近事件」标题')
-  assert.ok(clientSource.includes('📅 待履行约定'), 'client.js 应渲染「📅 待履行约定」清单')
+  assert.ok(clientSource.includes('📅 日程与约定'), 'client.js 应渲染「📅 日程与约定」清单')
   assert.ok(clientSource.includes("call(ui, 'appointments:state'"), 'client.js 应查询 appointments:state')
   assert.ok(clientSource.includes("watchState?.(gameId, 'appointments'"), 'client.js 应订阅 appointments 频道实时同步')
-  assert.ok(clientSource.includes('暂无待履行约定'), 'client.js 应提供简洁空态')
-  for (const badge of ['待办', '即将到点', '已到点', '已超时']) {
+  assert.ok(clientSource.includes('lw-appt-done-details'), 'client.js 应支持折叠查看已完成项')
+  for (const srcBadge of ['日常', '约定']) {
+    assert.ok(clientSource.includes(`'${srcBadge}'`), `client.js 应区分来源轻徽标「${srcBadge}」`)
+  }
+  for (const badge of ['待办', '即将到点', '已到点', '已完成', '已超时']) {
     assert.ok(clientSource.includes(`'${badge}'`), `client.js 应支持动态状态徽标「${badge}」`)
   }
 })

@@ -202,6 +202,9 @@ function parseApptClockMins(clockText) {
 }
 
 function computeAppointmentTiming(item, nowDay, nowClock) {
+  if (item?.status === 'completed') {
+    return { status: 'completed', diffMinutes: 0, label: '已完成' }
+  }
   const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
   const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
   const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
@@ -211,22 +214,41 @@ function computeAppointmentTiming(item, nowDay, nowClock) {
   return { status: 'overdue', diffMinutes: diff, label: '已超时' }
 }
 
-function AppointmentList({ list, nowDay, nowClock }) {
+function renderScheduleItemRow(item, idx, nowDay, nowClock) {
+  const timing = computeAppointmentTiming(item, nowDay, nowClock)
+  const st = timing.status || 'upcoming'
+  const isRoutine = item?.source === 'routine' || String(item?.id || '').startsWith('rt_')
+  const srcLabel = isRoutine ? '日常' : '约定'
+  const srcCls = isRoutine ? 'is-routine' : 'is-appointment'
+  return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
+    h('div', { className: 'lw-appt-row' },
+      h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
+      h('span', { className: 'lw-appt-badges' },
+        h('span', { className: `lw-appt-src ${srcCls}` }, srcLabel),
+        h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
+    h('div', { className: 'lw-appt-title' }, String(item.title || '')),
+    item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+}
+
+function AppointmentList({ list, completedList, nowDay, nowClock }) {
   const items = Array.isArray(list) ? list.filter(Boolean) : []
-  if (items.length === 0) {
-    return h('div', { className: 'lw-appt-empty' }, '暂无待履行约定')
+  const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
+  if (items.length === 0 && completed.length === 0) {
+    return h('div', { className: 'lw-appt-empty' }, '暂无日程与约定')
   }
-  return h('ul', { className: 'lw-appt-list' },
-    items.map((item, idx) => {
-      const timing = computeAppointmentTiming(item, nowDay, nowClock)
-      const st = timing.status || 'upcoming'
-      return h('li', { key: item.id || `apt_${idx}`, className: `lw-appt-item is-${st}` },
-        h('div', { className: 'lw-appt-row' },
-          h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-          h('span', { className: `lw-appt-badge is-${st}` }, timing.label)),
-        h('div', { className: 'lw-appt-title' }, String(item.title || '')),
-        item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
-    }))
+  return h(React.Fragment, null,
+    items.length === 0
+      ? h('div', { className: 'lw-appt-empty' }, '当前暂无待办日程与约定')
+      : h('ul', { className: 'lw-appt-list' },
+          items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
+    completed.length > 0
+      ? h('details', { className: 'lw-appt-done-details' },
+          h('summary', { className: 'lw-appt-done-summary' },
+            h('span', null, `已完成（${completed.length} 项）`),
+            h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
+          h('ul', { className: 'lw-appt-list lw-appt-done-list' },
+            completed.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))))
+      : null)
 }
 
 const WECHAT_CAND_CACHE_MAX = 30

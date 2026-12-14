@@ -6,6 +6,7 @@ import {
   resolvePresenceStatus,
   OPENING_PRESET_DEFAULT,
   OPENING_PRESET_AFTERNOON_PHONE,
+  OPENING_PRESET_FRIDAY_SCHEDULE,
 } from './controller.mjs'
 import {
   extractStatDataRoot,
@@ -42,6 +43,24 @@ const AFTERNOON_PHONE_FALLBACK_STAT_DATA = Object.freeze({
   },
   日程: {
     林微在场状态: '各自独处',
+  },
+  系统门控: {
+    应当注入时空: true,
+    应当注入日程: true,
+  },
+})
+
+const FRIDAY_SCHEDULE_FALLBACK_STAT_DATA = Object.freeze({
+  时空: {
+    累计天数: 5,
+    星期: '周五',
+    当前时间: '11:35',
+    主角位置: '客厅沙发',
+    林微位置: '客厅沙发',
+    是否同处一室: true,
+  },
+  日程: {
+    林微在场状态: '同处一室',
   },
   系统门控: {
     应当注入时空: true,
@@ -1238,7 +1257,11 @@ export function registerLinweiPhoneModule(ctx) {
     if (statData) return extractLinweiPhoneContext(statData)
     const preset = await resolveOpeningPreset(gameId)
     return extractLinweiPhoneContext(
-      preset === OPENING_PRESET_AFTERNOON_PHONE ? AFTERNOON_PHONE_FALLBACK_STAT_DATA : null,
+      preset === OPENING_PRESET_AFTERNOON_PHONE
+        ? AFTERNOON_PHONE_FALLBACK_STAT_DATA
+        : preset === OPENING_PRESET_FRIDAY_SCHEDULE
+          ? FRIDAY_SCHEDULE_FALLBACK_STAT_DATA
+          : null,
     )
   }
 

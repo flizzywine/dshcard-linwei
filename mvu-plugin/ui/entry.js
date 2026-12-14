@@ -448,6 +448,11 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
   const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
+  const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
+    ? apptPayload.completedAppointments
+    : Array.isArray(apptPayload?.allAppointments)
+      ? apptPayload.allAppointments.filter(item => item && item.status === 'completed')
+      : []
   const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
   const doneCount = tasks.filter(x => x.done).length
   const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
@@ -529,6 +534,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               tasks,
               doneCount,
               pendingAppointments,
+              completedAppointments,
               apptText,
             })
           : tab === 'space'
@@ -536,7 +542,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
             : tab === 'relation'
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, apptText, memories })
+                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
                 : h(SlenderPhone, {
                     ui,
                     gameId,
@@ -554,7 +560,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
 
       // Footer
       h('div', { className: 'lw-foot' },
-        h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 待履行约定'),
+        h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
         !isLatest
           ? h('button', {
               type: 'button',
