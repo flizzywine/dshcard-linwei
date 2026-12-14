@@ -83,7 +83,6 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   coManaged: [
     '/时空/本轮经过分钟',
     '/关系/好感度',
-    '/时空/林微位置',
     '/日程/陪伴延后说明',
     '/记忆与扩展/预留扩展/当前衣着简述',
   ],
@@ -282,7 +281,7 @@ export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperatio
  * [每日作息、穿搭与陪伴延后推进]
  * 跨日时用 seededRandom('daily-schedule') / ('daily-outfit') 确定性生成次日作息与穿搭；
  * 生理期（第 1~5 天）自动过滤外出写生改为室内休息，并切换保暖居家穿搭；
- * 非跨日时按当前时刻作息表更新林微默认位置，并在分开/就寝/洗浴时自动清理陪伴延后说明。
+ * 仅在跨日/分开/就寝/洗浴时自动清理旧版陪伴延后说明（保持向后兼容），绝不按作息表自动瞬移 /时空/林微位置。
  */
 export function advanceCycleAndDailyState({
   baseline,
@@ -334,10 +333,9 @@ export function advanceCycleAndDailyState({
     signals.push(`跨日进入第 ${resolvedNextDay} 天${cycleTag}`)
   }
 
-  // 解析当前时刻对应的默认作息地点与陪伴延后清理
+  // 陪伴延后说明清理（向后兼容旧存档；/时空/林微位置 仅由剧情或 /force 变更，程序绝不自动瞬移）
   const minutes = parseClockMinutes(nextTime)
   const delayTouched = hasOperationOn(llmOperations, '/日程/陪伴延后说明')
-  const locTouched = hasOperationOn(llmOperations, '/时空/林微位置')
   let delayNote = String(state?.日程?.陪伴延后说明 || '无').trim() || '无'
 
   const heroLoc = String(state?.时空?.主角位置 || '')
@@ -351,16 +349,7 @@ export function advanceCycleAndDailyState({
     }
   }
 
-  const slot = resolveScheduleSlot(nextTime, scheduleSummary, isPeriod)
-  let nextLinweiLoc = currentLinweiLoc || slot.location
-  if (!locTouched) {
-    if (delayNote !== '无' && !isBedOrBath && daysAdded === 0) {
-      nextLinweiLoc = currentLinweiLoc || slot.location
-    } else {
-      nextLinweiLoc = slot.location
-      if (nextLinweiLoc !== currentLinweiLoc) set['/时空/林微位置'] = nextLinweiLoc
-    }
-  }
+  const nextLinweiLoc = currentLinweiLoc
 
   return { set, signals, nextCycleDay, nextLinweiLoc, delayNote, scheduleSummary }
 }
@@ -590,7 +579,7 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
       '/日程/林微在场状态',
       '/生理周期/周期阶段',
     ],
-    description: '综合时刻、作息表、在场状态、陪伴延后与生理期状态派生林微当前去向文案',
+    description: '基于当前真实 /时空/林微位置，结合时刻、作息表、在场状态、陪伴延后与生理期状态派生林微当前去向文案',
     compute: ({ get }) => {
       const clockText = String(get('/时空/当前时间') || '12:00')
       const linweiLoc = String(get('/时空/林微位置') || '')

@@ -431,37 +431,74 @@ test('程序硬天数门槛：第 1 天好感 25 且破冰谈心=true 也不晋�
   assert.equal(promotedDay7.state.关系.阶段好感上限, 100)
 })
 
-test('共同管理：林微位置默认跟随作息表、剧情覆写优先；陪伴延后说明分开后自动清空', () => {
-  const base = makeBaseline({
-    时空: { 当前时间: '13:25', 主角位置: '客厅沙发', 林微位置: '客厅画架' },
-    日程: { 陪伴延后说明: '无' },
+test('禁止程序硬瞬移：林微位置仅由剧情/LLM更新，跨时段聊天保持同处一室，陪伴延后说明向后兼容', () => {
+  // 1) 两人在开放厨房聊天，跨过 09:30 上午画稿时段（且未填陪伴延后说明），程序绝不擅自瞬移林微到客厅画架
+  const kitchenChatBase = makeBaseline({
+    时空: { 当前时间: '09:28', 主角位置: '开放厨房', 林微位置: '开放厨房', 是否同处一室: true },
+    日程: { 林微当前去向: '在开放厨房准备早餐', 林微在场状态: '同处一室', 陪伴延后说明: '无' },
   })
-  // Advance 10 min -> 13:35 -> afternoon slot -> 街角咖啡馆
-  const autoMoved = runControllerTurn({
-    baseline: base,
+  const acrossMorningSlot = runControllerTurn({
+    baseline: kitchenChatBase,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
   })
-  assert.equal(autoMoved.state.时空.林微位置, '街角咖啡馆')
+  assert.equal(acrossMorningSlot.state.时空.当前时间, '09:38')
+  assert.equal(acrossMorningSlot.state.时空.林微位置, '开放厨房', '跨过 09:30 时段程序不得将林微瞬移回客厅画架')
+  assert.equal(acrossMorningSlot.state.时空.是否同处一室, true, '同处一室状态必须保持 true')
+  assert.equal(acrossMorningSlot.state.日程.林微在场状态, '同处一室')
+  assert.equal(
+    acrossMorningSlot.state.日程.林微当前去向,
+    '在开放厨房活动',
+    '林微当前去向应基于真实位置派生，不应被覆盖为客厅画架赶商稿',
+  )
 
-  // LLM explicitly overrides 林微位置 + sets 陪伴延后说明
+  // 2) 继续推进跨过 13:30 午后咖啡馆时段，林微仍在开放厨房，依然不瞬移
+  const acrossAfternoonSlot = runControllerTurn({
+    baseline: {
+      ...acrossMorningSlot.state,
+      时空: { ...acrossMorningSlot.state.时空, 当前时间: '13:25' },
+    },
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
+  })
+  assert.equal(acrossAfternoonSlot.state.时空.当前时间, '13:35')
+  assert.equal(acrossAfternoonSlot.state.时空.林微位置, '开放厨房', '跨过 13:30 时段也不得擅自瞬移林微')
+  assert.equal(acrossAfternoonSlot.state.时空.是否同处一室, true)
+  assert.equal(acrossAfternoonSlot.state.日程.林微当前去向, '在开放厨房活动')
+
+  // 3) 仅当后台 LLM 明确更新 /时空/林微位置 时，位置、同处一室与去向才随之变化
+  const llmMoved = runControllerTurn({
+    baseline: acrossMorningSlot.state,
+    llmOperations: [
+      { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 5 },
+      { op: 'replace', path: '/stat_data/时空/林微位置', value: '客厅画架' },
+    ],
+  })
+  assert.equal(llmMoved.state.时空.林微位置, '客厅画架')
+  assert.equal(llmMoved.state.时空.是否同处一室, false)
+  assert.equal(llmMoved.state.日程.林微在场状态, '各自独处')
+  assert.equal(llmMoved.state.日程.林微当前去向, '在客厅画架旁赶插画商稿')
+
+  // 4) 向后兼容：旧存档/LLM 若仍写入 陪伴延后说明，同处时保留，分开后自动清空且不瞬移林微位置
   const stayed = runControllerTurn({
-    baseline: base,
+    baseline: makeBaseline({
+      时空: { 当前时间: '13:25', 主角位置: '客厅沙发', 林微位置: '客厅沙发' },
+      日程: { 陪伴延后说明: '无' },
+    }),
     llmOperations: [
       { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 },
-      { op: 'replace', path: '/stat_data/时空/林微位置', value: '客厅沙发' },
       { op: 'replace', path: '/stat_data/日程/陪伴延后说明', value: '先留在客厅陪陈言喝完茶' },
     ],
   })
   assert.equal(stayed.state.时空.林微位置, '客厅沙发')
   assert.equal(stayed.state.日程.陪伴延后说明, '先留在客厅陪陈言喝完茶')
+  assert.equal(stayed.state.日程.林微当前去向, '在客厅沙发陪伴陈言（先留在客厅陪陈言喝完茶）')
 
-  // Next turn protagonist leaves to 我的卧室 -> delay note auto-clears and Linwei resumes schedule
   const separated = runControllerTurn({
     baseline: stayed.state,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/主角位置', value: '我的卧室' }],
   })
-  assert.equal(separated.state.日程.陪伴延后说明, '无')
-  assert.equal(separated.state.时空.林微位置, '街角咖啡馆')
+  assert.equal(separated.state.日程.陪伴延后说明, '无', '两人分开后自动清空陪伴延后说明')
+  assert.equal(separated.state.时空.林微位置, '客厅沙发', '清空陪伴延后说明后程序仍不得擅自瞬移林微位置')
+  assert.equal(separated.state.日程.林微当前去向, '在客厅沙发活动')
 })
 
 test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 6 条只读 [mvu_code]', () => {
@@ -558,11 +595,12 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (5)
+  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (4)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
   assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 16)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 5)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与心境')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
   assert.ok(affectionRuleEntry.content.includes('-8 ~ +3'))
@@ -627,7 +665,8 @@ test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗�
   assert.equal(antiForget.state.系统门控.应当注入日程, false)
   assert.equal(antiForget.state.系统门控.应当注入地点, false)
 
-  // 3) Schedule slot switch (13:25 -> 13:35) triggers schedule + location + time-space gates
+  // 3) Schedule slot switch (13:25 -> 13:35) triggers schedule gate without teleporting location;
+  //    explicit LLM move then triggers location + time-space gates
   const beforeSwitch = makeBaseline({
     时空: { 当前时间: '13:25', 时段: '午后', 主角位置: '客厅画架', 林微位置: '客厅画架' },
     系统门控: { 时空注入计数: 1, 应当注入时空: false, 距上次时空注入轮数: 2, 应当注入日程: false, 应当注入地点: false },
@@ -636,9 +675,17 @@ test('纯程序门控 /系统门控/*：新局短对话静默、满 5 轮防遗�
     baseline: beforeSwitch,
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 10 }],
   })
+  assert.equal(switched.state.时空.林微位置, '客厅画架')
   assert.equal(switched.state.系统门控.应当注入日程, true)
-  assert.equal(switched.state.系统门控.应当注入地点, true)
-  assert.equal(switched.state.系统门控.应当注入时空, true)
+  assert.equal(switched.state.系统门控.应当注入地点, false)
+  assert.equal(switched.state.系统门控.应当注入时空, false)
+
+  const movedByLlm = runControllerTurn({
+    baseline: switched.state,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/林微位置', value: '街角咖啡馆' }],
+  })
+  assert.equal(movedByLlm.state.系统门控.应当注入地点, true)
+  assert.equal(movedByLlm.state.系统门控.应当注入时空, true)
 
   // 4) Stage promotion unlocks new locations -> triggers 应当注入地点 even without moving
   const readyPromote = makeBaseline({
