@@ -14,6 +14,10 @@ import {
   modulateAffectionProposal,
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
+  OPENING_PRESET_DEFAULT,
+  OPENING_PRESET_AFTERNOON_PHONE,
+  detectLinweiOpeningPreset,
+  buildAfternoonPhoneInitialVariables,
 } from '../mvu-plugin/controller.mjs'
 import {
   createInitialPhoneState,
@@ -42,6 +46,9 @@ import {
   buildMvuCodeEntries,
   dynamicWorldbookEntries,
   initialVariables,
+  afternoonPhoneInitialVariables,
+  afternoonPhoneGreetingBody,
+  afternoonPhoneGreeting,
   mvuUpdateEntries,
 } from '../mvu/card-source.mjs'
 
@@ -4214,4 +4221,252 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
   assert.ok(collectText(momentLikeEl).includes('陈言'))
 
   assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-inline-text') && mod.__test.UNIFIED_CSS.includes('overflow-wrap: anywhere'))
+})
+
+test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结构、无微信引用污染、initvar 与 DAG/作息完全自洽', () => {
+  const card = buildMvuCard()
+  assert.ok(Array.isArray(card.data.alternate_greetings), 'alternate_greetings 应为数组')
+  assert.equal(card.data.alternate_greetings.length, 1, '应新增 1 条第 2 号备选开场白')
+
+  // 默认第 1 号开场白 100% 保持原样且不含 <initvar>
+  assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
+  assert.doesNotMatch(card.data.first_mes, /<initvar>/i)
+
+  const alt = card.data.alternate_greetings[0]
+  assert.equal(alt, afternoonPhoneGreeting)
+  assert.doesNotMatch(alt, />\s*\*\*林微（微信）\*\*[：:]/, '严禁在开场白正文写死微信引用块范例，避免诱导模型跳过工具调用')
+  assert.doesNotMatch(afternoonPhoneGreetingBody, /林微（微信）|微信[：:]\s*[「“]/, '开场白正文不得出现手写微信对话范例')
+
+  // 解析 <initvar> 块并验证与 afternoonPhoneInitialVariables 完全一致
+  const initMatch = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(alt)
+  assert.ok(initMatch, '第 2 号备选开场白末尾应附带 <initvar> 块供宿主原生初始化分处两地 MVU 状态')
+  const parsedInit = JSON.parse(initMatch[1])
+  assert.deepEqual(parsedInit, afternoonPhoneInitialVariables)
+  assert.equal(parsedInit.时空.累计天数, 4)
+  assert.equal(parsedInit.时空.星期, '周四')
+  assert.equal(parsedInit.时空.当前时间, '14:30')
+  assert.equal(parsedInit.时空.时段, '午后')
+  assert.equal(parsedInit.时空.主角位置, '公司')
+  assert.equal(parsedInit.时空.林微位置, '街角咖啡馆')
+  assert.equal(parsedInit.时空.是否同处一室, false)
+  assert.equal(parsedInit.日程.林微在场状态, '各自独处')
+  assert.equal(parsedInit.关系.好感度, 22)
+  assert.equal(parsedInit.关系.阶段索引, 1)
+  assert.equal(parsedInit.关系.关系阶段, '陌生合租')
+  assert.equal(parsedInit.系统门控.今日好感统计日, 4)
+  assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted', '完整保留 $meta.visibility')
+
+  // 第 2 号开局第 1 轮回微信推进 +2 分钟后，林微仍应留在街角咖啡馆写生，不会因生理期被瞬移回卧室
+  const turn1 = runControllerTurn({
+    baseline: parsedInit,
+    llmOperations: [],
+    storyText: '林微靠在咖啡馆窗边回复了陈言的微信。',
+  })
+  assert.equal(turn1.state.时空.累计天数, 4)
+  assert.equal(turn1.state.时空.当前时间, '14:32')
+  assert.equal(turn1.state.时空.主角位置, '公司')
+  assert.equal(turn1.state.时空.林微位置, '街角咖啡馆', '首轮回微信不应将林微从街角咖啡馆瞬移走')
+  assert.equal(turn1.state.时空.是否同处一室, false)
+  assert.equal(turn1.state.日程.林微在场状态, '各自独处')
+
+  // detectLinweiOpeningPreset 精准区分第 1 号与第 2 号开场白
+  assert.equal(detectLinweiOpeningPreset({ text: card.data.first_mes }), OPENING_PRESET_DEFAULT)
+  assert.equal(detectLinweiOpeningPreset({ text: afternoonPhoneGreetingBody }), OPENING_PRESET_AFTERNOON_PHONE)
+  assert.equal(detectLinweiOpeningPreset({ rawText: alt }), OPENING_PRESET_AFTERNOON_PHONE)
+  assert.equal(detectLinweiOpeningPreset({ openingId: 'primary' }), OPENING_PRESET_DEFAULT)
+  assert.equal(detectLinweiOpeningPreset({ openingId: 'alternate:0' }), OPENING_PRESET_AFTERNOON_PHONE)
+  assert.equal(detectLinweiOpeningPreset({ greetingIndex: 0 }), OPENING_PRESET_DEFAULT)
+  assert.equal(detectLinweiOpeningPreset({ greetingIndex: 1 }), OPENING_PRESET_AFTERNOON_PHONE)
+  assert.equal(detectLinweiOpeningPreset({ statData: initialVariables }), OPENING_PRESET_DEFAULT)
+  assert.equal(detectLinweiOpeningPreset({ statData: parsedInit }), OPENING_PRESET_AFTERNOON_PHONE)
+  assert.deepEqual(
+    buildAfternoonPhoneInitialVariables(initialVariables),
+    afternoonPhoneInitialVariables,
+  )
+})
+
+test('随身手机开场白自动对齐：第 1 号保持空微信原初始态，第 2 号自动预置分处两地上下文与咖啡馆速写微信，且支持第 0 轮切换与回退', async () => {
+  const card = buildMvuCard()
+  const handlers = new Map()
+  const tools = new Map()
+  let turnSectionEntry = null
+  let timelineHandler = null
+  let turnSettledHandler = null
+
+  const gameId = 'game_opening_alignment'
+  const turnStore = new Map() // `${turn}:${ver}` -> record
+  let gameData = null
+  let currentHead = { turn: 1, textVersion: 'open_v1', greeting: true, generating: false, settling: false, settled: true }
+  let openingTurnSnapshot = {
+    gameId,
+    turn: 1,
+    textVersion: 'open_v1',
+    greeting: true,
+    text: card.data.first_mes,
+    rawText: card.data.first_mes,
+    variables: { stat_data: structuredClone(initialVariables) },
+  }
+  const candidateCalls = []
+
+  const tavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(def) {
+      tools.set(def.name, def)
+    },
+    turnSection(def) {
+      turnSectionEntry = def
+    },
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    onTimelineChanged(fn) {
+      timelineHandler = fn
+    },
+    onTurnSettled(fn) {
+      turnSettledHandler = fn
+    },
+    async getTurnState() {
+      return { ...currentHead }
+    },
+    async getTurn({ turn }) {
+      if (turn === 1) return structuredClone(openingTurnSnapshot)
+      return {
+        gameId,
+        turn,
+        textVersion: currentHead.textVersion,
+        variables: { stat_data: structuredClone(openingTurnSnapshot.variables.stat_data) },
+      }
+    },
+    async readGameData() {
+      return gameData ? structuredClone(gameData) : null
+    },
+    async saveGameData({ data }) {
+      gameData = structuredClone(data)
+    },
+    async saveTurnData({ turn, textVersion, data }) {
+      const ver = textVersion || currentHead.textVersion
+      turnStore.set(`${turn}:${ver}`, { turn, textVersion: ver, data: structuredClone(data) })
+      return { turn, textVersion: ver }
+    },
+    async readTurnData({ turn }) {
+      const ver = turn === 1 ? openingTurnSnapshot.textVersion : currentHead.textVersion
+      const rec = turnStore.get(`${turn}:${ver}`)
+      return rec ? structuredClone(rec) : null
+    },
+    async generateCandidates(payload) {
+      candidateCalls.push(payload)
+      return {
+        candidates: [
+          { text: '刚忙完这阵，窗边光线看着好舒服，晚上想喝点清淡的番茄蛋花汤～' },
+          { text: '你画得也太快了吧，顺路帮我带盒酸奶就行！' },
+        ],
+      }
+    },
+    async publishState() {},
+    async publishStreamingMedia() {},
+    async clearStreamingMedia() {},
+    async attach() {},
+  }
+
+  linweiPlugin.apply({ tavern })
+  const getState = handlers.get('linwei-mvu-controller/phone:state')
+  const sendWechat = handlers.get('linwei-mvu-controller/phone:wechat-send')
+  const getCandidates = handlers.get('linwei-mvu-controller/phone:candidates')
+  const wechatTool = tools.get('phone_wechat')
+
+  // 1. 默认第 1 号开场白：保持 0 条微信、0 未读、第 1 天 12:00 同处一室
+  const state1 = await getState({ gameId })
+  assert.equal(state1.phone.messages.length, 0)
+  assert.equal(state1.phone.unreadFromLinwei, 0)
+  assert.equal(state1.phone.moments.length, 2)
+  assert.equal(state1.context.day, 1)
+  assert.equal(state1.context.clock, '12:00')
+  assert.equal(state1.context.heroLocation, '客厅画架')
+  assert.equal(state1.context.linweiLocation, '客厅画架')
+  assert.equal(state1.context.isApart, false)
+
+  // 2. 第 0 轮切换为第 2 号备选开场白（午后手机开局）：自动对齐分处两地上下文 + 预置 2 条林微微信与拍立得速写照片
+  currentHead = { turn: 1, textVersion: 'open_v2', greeting: true, generating: false, settling: false, settled: true }
+  openingTurnSnapshot = {
+    gameId,
+    turn: 1,
+    textVersion: 'open_v2',
+    greeting: true,
+    text: afternoonPhoneGreetingBody,
+    rawText: afternoonPhoneGreeting,
+    variables: { stat_data: structuredClone(afternoonPhoneInitialVariables) },
+  }
+  await timelineHandler({ gameId, kind: 'opening-switched', turn: 1, textVersion: 'open_v2' })
+
+  const state2 = await getState({ gameId })
+  assert.equal(state2.phone.messages.length, 2, '第 2 号开场白应预置 2 条林微刚发来的微信')
+  assert.equal(state2.phone.unreadFromLinwei, 2)
+  assert.equal(state2.phone.messages[0].sender, 'linwei')
+  assert.ok(state2.phone.messages[0].photo.includes('速写本'), '首条预置微信应附带咖啡馆窗边速写本拍立得照片')
+  assert.equal(state2.phone.messages[0].gameTime, '第4天 14:29')
+  assert.equal(state2.phone.messages[1].gameTime, '第4天 14:30')
+  assert.equal(state2.phone.moments.length, 3, '应包含第 4 天午后咖啡馆新动态 + 原 2 条第 1 天动态')
+  assert.ok(state2.phone.album.some(p => p.caption.includes('速写本')), '相册应收录预置的窗边速写拍立得照片')
+  assert.equal(state2.context.day, 4)
+  assert.equal(state2.context.weekday, '周四')
+  assert.equal(state2.context.clock, '14:30')
+  assert.equal(state2.context.heroLocation, '公司')
+  assert.equal(state2.context.linweiLocation, '街角咖啡馆')
+  assert.equal(state2.context.presence, '各自独处')
+  assert.equal(state2.context.isApart, true)
+
+  // 3. 第 0 轮直接点「✨ 生成候选项」：guidance 应携带预置的 2 条微信历史与分处两地状态
+  const candRes = await getCandidates({ gameId, count: 2 })
+  assert.equal(candRes.ok, true)
+  assert.equal(candRes.candidates.length, 2)
+  assert.equal(candidateCalls.length, 1)
+  assert.match(candidateCalls[0].guidance, /第4天 14:30（周四）/)
+  assert.match(candidateCalls[0].guidance, /陈言在「公司」，林微在「街角咖啡馆」/)
+  assert.match(candidateCalls[0].guidance, /速写本/)
+
+  // 4. 第 0 轮直接回微信触发 Turn 2 → turnSection → phone_wechat → turn-settled 全链路保留预置消息
+  const sendRes = await sendWechat({ gameId, text: '刚忙完，晚上想喝番茄蛋花汤～' })
+  assert.equal(sendRes.ok, true)
+  assert.equal(sendRes.triggerMainChat, true)
+  assert.equal(sendRes.phone.messages.length, 3)
+
+  currentHead = { turn: 2, textVersion: 'turn2_placeholder', greeting: false, generating: true, settling: false, settled: false }
+  const reminder = await turnSectionEntry.text({ gameId, turn: 2, input: sendRes.mainChatText })
+  assert.match(reminder, /手机微信互动模式/)
+  assert.match(reminder, /番茄蛋花汤/)
+
+  const toolRaw = await wechatTool.execute({ text: '好呀，那我等会顺路买两个熟番茄！' }, { gameId })
+  assert.equal(JSON.parse(toolRaw).ok, true)
+
+  currentHead = { turn: 2, textVersion: 'turn2_final', greeting: false, generating: false, settling: false, settled: true }
+  await turnSettledHandler({ gameId, turn: 2, textVersion: 'turn2_final', variables: { stat_data: afternoonPhoneInitialVariables } })
+
+  const afterTurn2 = await getState({ gameId })
+  assert.equal(afterTurn2.phone.messages.length, 4, '应完整保留 2 条预置消息 + 1 条玩家回复 + 1 条林微回复')
+
+  // 5. 回退到 Turn 1（第 2 号开场白）：干净还原为 2 条预置消息
+  currentHead = { turn: 1, textVersion: 'open_v2', greeting: true, generating: false, settling: false, settled: true }
+  await timelineHandler({ gameId, kind: 'rewound', turn: 1, textVersion: 'open_v2' })
+  const rewoundState = await getState({ gameId })
+  assert.equal(rewoundState.phone.messages.length, 2)
+  assert.equal(rewoundState.phone.unreadFromLinwei, 2)
+
+  // 6. 切回第 1 号开场白：绝不残留第 2 号开场白的预置消息
+  currentHead = { turn: 1, textVersion: 'open_v1', greeting: true, generating: false, settling: false, settled: true }
+  openingTurnSnapshot = {
+    gameId,
+    turn: 1,
+    textVersion: 'open_v1',
+    greeting: true,
+    text: card.data.first_mes,
+    rawText: card.data.first_mes,
+    variables: { stat_data: structuredClone(initialVariables) },
+  }
+  await timelineHandler({ gameId, kind: 'opening-switched', turn: 1, textVersion: 'open_v1' })
+  const backTo1 = await getState({ gameId })
+  assert.equal(backTo1.phone.messages.length, 0, '切回第 1 号开场白后微信列表应恢复为空')
+  assert.equal(backTo1.phone.unreadFromLinwei, 0)
+  assert.equal(backTo1.context.day, 1)
+  assert.equal(backTo1.context.heroLocation, '客厅画架')
 })

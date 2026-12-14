@@ -8,6 +8,7 @@ import {
   modulateAffectionProposal,
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
+  buildAfternoonPhoneInitialVariables,
 } from '../mvu-plugin/controller.mjs'
 import {
   applyLinweiWechatTool,
@@ -510,10 +511,28 @@ export const dynamicWorldbookEntries = [
   },
 ]
 
+export const afternoonPhoneInitialVariables = buildAfternoonPhoneInitialVariables(initialVariables)
+
 const greeting = [
   '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
   '',
   '“你好呀，刚才听见开门声，我还以为快递到了。”她把几支炭笔整齐放回颜料小推车里，声音轻柔而有分寸，“厨房我已经顺手收拾干净了。我上午一般在客厅画稿，下午一点半后会去街角咖啡馆写生——以后合租有什么作息习惯，我们可以先对一下？”',
+].join('\n')
+
+export const afternoonPhoneGreetingBody = [
+  '周四下午两点半，写字楼的空调风带着一点让人犯困的凉意。刚把手里那份文档收尾，你靠在公司工位椅背上松了口气，桌角的咖啡杯早就凉透了。',
+  '',
+  '和林微合租已是第四天。前几日对过作息、顺手加了微信后，两人虽还保持着恰到好处的分寸，平日里却已经能很自然地搭话。照她的习惯，这个点她大概正在楼下街角咖啡馆靠窗的位置写生。',
+  '',
+  '正想着，扣在键盘旁的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
+].join('\n')
+
+export const afternoonPhoneGreeting = [
+  afternoonPhoneGreetingBody,
+  '',
+  '<initvar>',
+  JSON.stringify(afternoonPhoneInitialVariables, null, 2),
+  '</initvar>',
 ].join('\n')
 
 function buildExternalClassification() {
@@ -569,7 +588,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '第 1 天正午 12:00，刚搬进合租公寓的客厅画架旁，两人初次对作息。',
       first_mes: greeting,
-      alternate_greetings: [],
+      alternate_greetings: [afternoonPhoneGreeting],
       mes_example: '',
       system_prompt: '',
       post_history_instructions: [

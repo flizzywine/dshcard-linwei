@@ -2,7 +2,12 @@
 // 提供 2 个结构化前台工具（phone_wechat / phone_moment）、时间线安全快照（saveTurnData + saveGameData 镜像）、
 // 洗浴/入睡 0 Token 状态感知扣押、以及醒来后按需唤醒的轻量 turnSection 提醒。
 
-import { resolvePresenceStatus } from './controller.mjs'
+import {
+  resolvePresenceStatus,
+  OPENING_PRESET_DEFAULT,
+  OPENING_PRESET_AFTERNOON_PHONE,
+  detectLinweiOpeningPreset,
+} from './controller.mjs'
 
 export const PHONE_PLUGIN_NAME = 'linwei-mvu-controller'
 export const PHONE_STATE_CHANNEL = 'phone'
@@ -19,58 +24,146 @@ const WALK_STEP = 16
 
 export const UNAVAILABLE_PRESENCES = Object.freeze(new Set(['洗浴中', '已入睡']))
 
-export function createInitialPhoneState() {
+const AFTERNOON_PHONE_FALLBACK_STAT_DATA = Object.freeze({
+  时空: {
+    累计天数: 4,
+    星期: '周四',
+    当前时间: '14:30',
+    主角位置: '公司',
+    林微位置: '街角咖啡馆',
+    是否同处一室: false,
+  },
+  日程: {
+    林微在场状态: '各自独处',
+  },
+  系统门控: {
+    应当注入时空: true,
+    应当注入日程: true,
+  },
+})
+
+export function createInitialPhoneState(openingPreset = OPENING_PRESET_DEFAULT) {
+  const baseMoments = [
+    {
+      id: 'mom_init_2',
+      author: 'linwei',
+      authorName: '林微',
+      text: '楼下转角那家咖啡馆的手冲耶加雪菲意外顺口，靠窗的位置还能看见梧桐树影，以后下午画稿有去处了。',
+      photo: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
+      location: '街角咖啡馆',
+      gameTime: '第1天 11:15',
+      day: 1,
+      clock: '11:15',
+      likes: [],
+      comments: [],
+      seenByLinwei: true,
+      createdAt: '2026-01-01T11:15:00.000Z',
+    },
+    {
+      id: 'mom_init_1',
+      author: 'linwei',
+      authorName: '林微',
+      text: '新合租的客厅采光比想象中还好，把木质画架摆在落地窗旁边，连炭笔灰都像在发光。希望新室友也是好相处的人。',
+      photo: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
+      location: '客厅画架',
+      gameTime: '第1天 09:40',
+      day: 1,
+      clock: '09:40',
+      likes: ['林微'],
+      comments: [],
+      seenByLinwei: true,
+      createdAt: '2026-01-01T09:40:00.000Z',
+    },
+  ]
+
+  const baseAlbum = [
+    {
+      id: 'pho_init_2',
+      caption: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
+      time: '第1天 11:15',
+      location: '街角咖啡馆',
+      source: 'linwei',
+    },
+    {
+      id: 'pho_init_1',
+      caption: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
+      time: '第1天 09:40',
+      location: '客厅画架',
+      source: 'linwei',
+    },
+  ]
+
+  if (openingPreset === OPENING_PRESET_AFTERNOON_PHONE) {
+    const sketchPhoto =
+      '街角咖啡馆靠窗的原木桌角，摊开的速写本上刚用铅笔勾出半幅窗外梧桐与行人的草图，旁边放着一杯冒着热气的红枣燕麦拿铁，下午两点的阳光斜斜落在纸页边缘。'
+    return {
+      version: 1,
+      messages: [
+        {
+          id: 'msg_open2_1',
+          sender: 'linwei',
+          text: '下午好呀陈言，偷懒发张窗边速写给你看看～你那边忙完这阵了吗？',
+          photo: sketchPhoto,
+          emoji: '☕',
+          gameTime: '第4天 14:29',
+          day: 4,
+          clock: '14:29',
+          status: 'read',
+          heldReason: '',
+          createdAt: '2026-01-04T14:29:00.000Z',
+        },
+        {
+          id: 'msg_open2_2',
+          sender: 'linwei',
+          text: '我刚在这边点了一杯热的坐着画画，傍晚顺路去街区商店买点菜，你晚上想吃点什么清淡的？',
+          photo: '',
+          emoji: '',
+          gameTime: '第4天 14:30',
+          day: 4,
+          clock: '14:30',
+          status: 'read',
+          heldReason: '',
+          createdAt: '2026-01-04T14:30:00.000Z',
+        },
+      ],
+      moments: [
+        {
+          id: 'mom_open2_1',
+          author: 'linwei',
+          authorName: '林微',
+          text: '周四下午的窗边位子刚刚好晒到一点暖阳，把这周商稿的草图顺手勾完了半页。',
+          photo: sketchPhoto,
+          location: '街角咖啡馆',
+          gameTime: '第4天 13:50',
+          day: 4,
+          clock: '13:50',
+          likes: [],
+          comments: [],
+          seenByLinwei: true,
+          createdAt: '2026-01-04T13:50:00.000Z',
+        },
+        ...baseMoments,
+      ],
+      album: [
+        {
+          id: 'pho_open2_1',
+          caption: sketchPhoto,
+          time: '第4天 14:29',
+          location: '街角咖啡馆',
+          source: 'linwei',
+        },
+        ...baseAlbum,
+      ],
+      unreadFromLinwei: 2,
+      lastProactiveTurn: INITIAL_PROACTIVE_TURN,
+    }
+  }
+
   return {
     version: 1,
     messages: [],
-    moments: [
-      {
-        id: 'mom_init_2',
-        author: 'linwei',
-        authorName: '林微',
-        text: '楼下转角那家咖啡馆的手冲耶加雪菲意外顺口，靠窗的位置还能看见梧桐树影，以后下午画稿有去处了。',
-        photo: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
-        location: '街角咖啡馆',
-        gameTime: '第1天 11:15',
-        day: 1,
-        clock: '11:15',
-        likes: [],
-        comments: [],
-        seenByLinwei: true,
-        createdAt: '2026-01-01T11:15:00.000Z',
-      },
-      {
-        id: 'mom_init_1',
-        author: 'linwei',
-        authorName: '林微',
-        text: '新合租的客厅采光比想象中还好，把木质画架摆在落地窗旁边，连炭笔灰都像在发光。希望新室友也是好相处的人。',
-        photo: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
-        location: '客厅画架',
-        gameTime: '第1天 09:40',
-        day: 1,
-        clock: '09:40',
-        likes: ['林微'],
-        comments: [],
-        seenByLinwei: true,
-        createdAt: '2026-01-01T09:40:00.000Z',
-      },
-    ],
-    album: [
-      {
-        id: 'pho_init_2',
-        caption: '靠窗原木小桌上放着一杯琥珀色的手冲咖啡，玻璃杯壁映着窗外斑驳的梧桐树影，旁边摊开一本速写本和一支削好的炭笔。',
-        time: '第1天 11:15',
-        location: '街角咖啡馆',
-        source: 'linwei',
-      },
-      {
-        id: 'pho_init_1',
-        caption: '客厅落地窗边立着原木画架，晨光斜斜洒在刚绷好的素描纸上，窗台边摆着一排颜料管和半杯温水，空气里浮着细微的光尘。',
-        time: '第1天 09:40',
-        location: '客厅画架',
-        source: 'linwei',
-      },
-    ],
+    moments: baseMoments,
+    album: baseAlbum,
     unreadFromLinwei: 0,
     lastProactiveTurn: INITIAL_PROACTIVE_TURN,
   }
@@ -1151,9 +1244,35 @@ export function registerLinweiPhoneModule(ctx) {
     return null
   }
 
+  async function readOpeningTurnSafe(gameId) {
+    if (!gameId || typeof tavern.getTurn !== 'function') return null
+    try {
+      const first = await tavern.getTurn({ gameId, turn: 1 })
+      if (first && typeof first === 'object') return first
+    } catch {}
+    return null
+  }
+
+  async function resolveOpeningPreset(gameId) {
+    const openingTurn = await readOpeningTurnSafe(gameId)
+    if (!openingTurn) return OPENING_PRESET_DEFAULT
+    return detectLinweiOpeningPreset({
+      openingId: openingTurn.openingId,
+      greetingIndex: openingTurn.greetingIndex,
+      swipeId: openingTurn.swipeId,
+      text: openingTurn.text,
+      rawText: openingTurn.rawText,
+      statData: openingTurn.variables?.stat_data || null,
+    })
+  }
+
   async function readCurrentContext(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
-    return extractLinweiPhoneContext(statData)
+    if (statData) return extractLinweiPhoneContext(statData)
+    const preset = await resolveOpeningPreset(gameId)
+    return extractLinweiPhoneContext(
+      preset === OPENING_PRESET_AFTERNOON_PHONE ? AFTERNOON_PHONE_FALLBACK_STAT_DATA : null,
+    )
   }
 
   async function commitTurnSnapshot(gameId, clean, { turn, textVersion } = {}) {
@@ -1260,7 +1379,7 @@ export function registerLinweiPhoneModule(ctx) {
   }
 
   async function loadSettledSnapshotAtMost(gameId, maxTurn, headHint = null) {
-    if (maxTurn < 1) return createInitialPhoneState()
+    if (maxTurn < 1) return createInitialPhoneState(await resolveOpeningPreset(gameId))
     const gauge = await readGauge(gameId)
     const turnRecord = await readTurnRecordAtMost(gameId, maxTurn, gauge)
     if (turnRecord?.data?.phone) {
@@ -1281,7 +1400,7 @@ export function registerLinweiPhoneModule(ctx) {
     ) {
       return sanitizePhoneState(gauge.mirror.phone)
     }
-    return createInitialPhoneState()
+    return createInitialPhoneState(await resolveOpeningPreset(gameId))
   }
 
   async function loadActiveTurnWorkingState(gameId, head, activeTurn, context) {
@@ -1384,7 +1503,7 @@ export function registerLinweiPhoneModule(ctx) {
     } else if (mirrorMatchesHead) {
       state = sanitizePhoneState(gauge.mirror.phone)
     } else {
-      state = createInitialPhoneState()
+      state = createInitialPhoneState(await resolveOpeningPreset(gameId))
     }
 
     if (isReadingHead) {
@@ -1897,7 +2016,9 @@ export function registerLinweiPhoneModule(ctx) {
       }
       gauges.delete(gameId)
 
-      const { state } = await loadPhoneState(gameId).catch(() => ({ state: createInitialPhoneState() }))
+      const { state } = await loadPhoneState(gameId).catch(async () => ({
+        state: createInitialPhoneState(await resolveOpeningPreset(gameId).catch(() => OPENING_PRESET_DEFAULT)),
+      }))
       const context = await readCurrentContext(gameId, head.turn).catch(() => extractLinweiPhoneContext(null))
       await publishPhone(gameId, state, context, 'timeline-changed', head.turn)
     })
@@ -2019,7 +2140,9 @@ export function registerLinweiPhoneModule(ctx) {
         const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
         const { state, head, turn: resolvedTurn } = await loadPhoneState(gameId, requestedTurn)
         const statData = await readTurnStatData(gameId, resolvedTurn || head.turn)
-        const context = extractLinweiPhoneContext(statData)
+        const context = statData
+          ? extractLinweiPhoneContext(statData)
+          : await readCurrentContext(gameId, resolvedTurn || head.turn)
         return {
           phone: state,
           context,

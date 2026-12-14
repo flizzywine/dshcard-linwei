@@ -2,6 +2,8 @@
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
+export const OPENING_PRESET_DEFAULT = 'default'
+export const OPENING_PRESET_AFTERNOON_PHONE = 'afternoon-phone'
 
 export const STAGE_CONFIG = Object.freeze({
   1: { name: '陌生合租', cap: 25, minDayToPromote: 2 },
@@ -204,7 +206,7 @@ export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
     return { location: '开放厨房', activity: '在开放厨房准备晚饭' }
   }
   if (minutes >= 13 * 60 + 30) {
-    if (isPeriod || summary.includes('捂暖水袋小憩')) {
+    if (summary.includes('捂暖水袋小憩')) {
       return { location: '林微卧室', activity: '因生理期在卧室捂暖水袋小憩' }
     }
     if (summary.includes('裹针织毯')) {
@@ -212,6 +214,12 @@ export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
     }
     if (summary.includes('街区商店')) {
       return { location: '街区商店', activity: '在街区商店采买画材与日用品' }
+    }
+    if (summary.includes('街角咖啡馆')) {
+      return { location: '街角咖啡馆', activity: '在街角咖啡馆靠窗写生' }
+    }
+    if (isPeriod) {
+      return { location: '林微卧室', activity: '因生理期在卧室捂暖水袋小憩' }
     }
     return { location: '街角咖啡馆', activity: '在街角咖啡馆靠窗写生' }
   }
@@ -721,6 +729,112 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
     '[地点] 街角咖啡馆': injectLocations && stageIdx >= 2,
     '[地点] 晚风游乐场': injectLocations && stageIdx >= 3,
   }
+}
+
+/**
+ * [开场白识别：默认第 1 号初见开局 vs 第 2 号午后手机开局]
+ * 支持按 openingId / greetingIndex / swipeId、开场白正文特征或初始 stat_data 判定当前对局开场白预设，
+ * 确保第 1 号与第 2 号开场白的初始状态与手机预置消息互不污染，且支持第 0 轮切换开场白与回退对齐。
+ */
+export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, text, rawText, statData } = {}) {
+  const normalizedOpeningId = String(openingId || '').trim()
+  if (normalizedOpeningId === 'alternate:0') return OPENING_PRESET_AFTERNOON_PHONE
+  if (normalizedOpeningId === 'primary') return OPENING_PRESET_DEFAULT
+
+  const idx = Number.isInteger(greetingIndex) ? greetingIndex : Number.isInteger(swipeId) ? swipeId : null
+  if (idx === 1) return OPENING_PRESET_AFTERNOON_PHONE
+  if (idx === 0) return OPENING_PRESET_DEFAULT
+
+  const src = String(rawText || text || '')
+  if (src.trim()) {
+    const hasDay4Afternoon = /(?:合租(?:已是)?第四天|第四天|第\s*4\s*天|周四下午|14:30)/.test(src)
+    const hasOffice = /(?:公司工位|工位|写字楼|公司)/.test(src)
+    const hasPhone = /(?:手机|微信|屏幕)/.test(src)
+    if (hasDay4Afternoon && hasOffice && hasPhone) {
+      return OPENING_PRESET_AFTERNOON_PHONE
+    }
+    return OPENING_PRESET_DEFAULT
+  }
+
+  const root =
+    statData && typeof statData === 'object' && statData.stat_data && typeof statData.stat_data === 'object'
+      ? statData.stat_data
+      : statData
+  if (
+    root &&
+    typeof root === 'object' &&
+    Number(root?.时空?.累计天数) === 4 &&
+    String(root?.时空?.当前时间 || '') === '14:30' &&
+    String(root?.时空?.主角位置 || '') === '公司' &&
+    String(root?.时空?.林微位置 || '') === '街角咖啡馆' &&
+    root?.时空?.是否同处一室 === false
+  ) {
+    return OPENING_PRESET_AFTERNOON_PHONE
+  }
+
+  return OPENING_PRESET_DEFAULT
+}
+
+/**
+ * [第 2 号备选开场白「午后手机开局」初始 MVU 变量构造器]
+ * 以默认 initialVariables 为模板深拷贝，完整保留全部 $meta.limits / classification / visibility，
+ * 并将时空、日程、生理周期、关系与门控干净对齐到「第 4 天 · 周四 14:30 · 分处两地（公司 vs 街角咖啡馆）」。
+ */
+export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
+  const next = structuredClone(baseInitialVariables)
+  const day = 4
+  const clock = '14:30'
+  const cycleDay = computeCycleDay(day)
+  const cyclePhase = resolveCyclePhase(cycleDay)
+  const cycleSensation = resolveCycleSensation(cycleDay, cyclePhase)
+
+  next.时空.累计天数 = day
+  next.时空.星期 = WEEKDAYS[(day - 1) % 7]
+  next.时空.当前时间 = clock
+  next.时空.本轮经过分钟 = 0
+  next.时空.时段 = resolveTimeSlot(clock)
+  next.时空.主角位置 = '公司'
+  next.时空.林微位置 = '街角咖啡馆'
+  next.时空.是否同处一室 = false
+
+  next.日程.今日作息概要 = NORMAL_DAILY_SCHEDULES[0].summary
+  next.日程.林微当前去向 = '在街角咖啡馆靠窗写生'
+  next.日程.林微在场状态 = '各自独处'
+  next.日程.陪伴延后说明 = '无'
+
+  next.生理周期.周期天数 = cycleDay
+  next.生理周期.周期阶段 = cyclePhase
+  next.生理周期.体感状态 = cycleSensation
+
+  next.关系.好感度 = 22
+  next.关系.阶段索引 = 1
+  next.关系.关系阶段 = STAGE_CONFIG[1].name
+  next.关系.阶段好感上限 = STAGE_CONFIG[1].cap
+  next.关系.林微心境 = '放松温和'
+  next.关系.当前阶段任务.好感达标 = false
+  next.关系.当前阶段任务.破冰谈心 = false
+  next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
+  next.关系.当前阶段任务.真诚安抚烦恼 = false
+  next.关系.当前阶段任务.正式告白回应 = false
+
+  next.记忆与扩展.最近事件 =
+    '合租第4天周四午后，陈言在公司工位忙完一阵小憩，林微在街角咖啡馆靠窗写生，刚发来一条微信。'
+  next.记忆与扩展.关键记忆 = [
+    '初见合租：第1天12:00在客厅画架旁初次对作息',
+    '日常熟络：合租前三天相处顺利，彼此加了微信常随手聊日常',
+  ]
+  next.记忆与扩展.预留扩展.当前衣着简述 = NORMAL_OUTFITS[1]
+  next.记忆与扩展.预留扩展.待办约定 = '无'
+
+  next.系统门控.时空注入计数 = 1
+  next.系统门控.应当注入时空 = true
+  next.系统门控.距上次时空注入轮数 = 0
+  next.系统门控.应当注入日程 = true
+  next.系统门控.应当注入地点 = true
+  next.系统门控.今日好感已涨 = 0
+  next.系统门控.今日好感统计日 = day
+
+  return next
 }
 
 export function createLinweiMvuController() {
