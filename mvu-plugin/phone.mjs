@@ -55,8 +55,8 @@ const FRIDAY_SCHEDULE_FALLBACK_STAT_DATA = Object.freeze({
     累计天数: 5,
     星期: '周五',
     当前时间: '11:35',
-    主角位置: '客厅沙发',
-    林微位置: '客厅沙发',
+    主角位置: '客厅画架',
+    林微位置: '客厅画架',
     是否同处一室: true,
   },
   日程: {

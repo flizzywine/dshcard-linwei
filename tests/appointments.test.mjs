@@ -320,6 +320,16 @@ test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read 
   assert.equal(turnSections.has('linwei-appointments-reminder'), true)
   assert.equal(handlers.has(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`), true)
 
+  // 校验所有前台工具（phone_wechat / phone_moment / schedule_read）均声明 modes: ['play', 'story'] 与 output/instruction，确保进入前台 request.tools
+  for (const fgName of ['phone_wechat', 'phone_moment', 'schedule_read']) {
+    const def = foregroundTools.get(fgName)
+    assert.ok(def, `前台工具 ${fgName} 应已注册`)
+    assert.ok(Array.isArray(def.modes) && def.modes.includes('play') && def.modes.includes('story'), `${fgName} 必须声明 modes: ['play', 'story'] 才能进入前台 request.tools`)
+    assert.equal(def.output?.schema?.type, 'string', `${fgName} 应声明 string output schema`)
+    assert.equal(typeof def.output?.render, 'function', `${fgName} 应声明 output.render`)
+    assert.ok(typeof def.instruction === 'string' && def.instruction.length > 0, `${fgName} 应声明 instruction`)
+  }
+
   const apptTool = settlementTools.get('schedule_appointment')
   const readTool = foregroundTools.get('schedule_read')
   const apptSettleSec = settlementSections.get('linwei-appointments-settlement')
@@ -345,8 +355,13 @@ test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read 
   assert.equal(apt1InT2.timing.label, '即将到点')
   assert.ok(stateAtT2.appointments.some(a => a.source === SCHEDULE_SOURCE_ROUTINE), '状态栏应统一展示日常与约定')
 
-  // 前台只读工具 schedule_read 可查到今日日常与 apt_1
-  const fgReadT2 = await readTool.execute({ gameId, turn: 2, arguments: { scope: 'today' } })
+  // 前台只读工具 schedule_read 可查到今日日常与 apt_1（使用真实 registerTool (args, execCtx) 签名并返回 JSON 字符串）
+  const fgReadT2Raw = await readTool.execute(
+    { scope: 'today' },
+    { agent: { session: { id: gameId }, phase: { turn: 2 } } },
+  )
+  assert.equal(typeof fgReadT2Raw, 'string', 'registerTool 返回值应为 JSON 字符串')
+  const fgReadT2 = JSON.parse(fgReadT2Raw)
   assert.equal(fgReadT2.ok, true)
   assert.ok(fgReadT2.items.some(i => i.id === 'apt_1'))
   assert.ok(fgReadT2.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE))
@@ -381,7 +396,11 @@ test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read 
   assert.ok(fgReminderRegen.includes('一起在厨房吃晚饭'))
   assert.equal(fgReminderRegen.includes('看插画展'), false)
 
-  const fgReadRegen = await readTool.execute({ gameId, turn: 4, storyTurn: 3, arguments: { scope: 'upcoming' } })
+  const fgReadRegenRaw = await readTool.execute(
+    { scope: 'upcoming' },
+    { agent: { session: { id: gameId }, phase: { turn: 4 } }, storyTurn: 3 },
+  )
+  const fgReadRegen = JSON.parse(fgReadRegenRaw)
   assert.equal(fgReadRegen.items.some(i => i.id === 'apt_2'), false, '重生成时前台只读工具绝不泄露旧版本 apt_2')
 
   const settleSecV3b = await apptSettleSec.text({ gameId, turn: 3 })

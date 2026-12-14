@@ -1047,6 +1047,15 @@ export function registerLinweiAppointmentsModule(ctx) {
     })
   }
 
+  const resolveToolGameId = (args, execCtx) =>
+    String(
+      execCtx?.agent?.session?.id ||
+        execCtx?.session?.id ||
+        execCtx?.gameId ||
+        args?.gameId ||
+        '',
+    ).trim()
+
   // 2. 前台正文 Agent 轻量只读查询工具（schedule_read，按需查阅，不常驻塞满前台上下文）
   if (typeof tavern.registerTool === 'function') {
     tavern.registerTool({
@@ -1074,11 +1083,30 @@ export function registerLinweiAppointmentsModule(ctx) {
         },
         additionalProperties: false,
       },
-      async execute({ gameId, turn, storyTurn, arguments: args }) {
-        if (!gameId) return { ok: false, error: '缺少 gameId' }
+      output: {
+        schema: { type: 'string' },
+        render: (_args, text) => [{ type: 'text', text: String(text || '') }],
+      },
+      modes: ['play', 'story'],
+      instruction: [
+        '【日程与约定查询工具 · schedule_read】',
+        '- 仅当陈言询问「今天/明天有什么安排」「几点有空」「之后有什么约定」或剧情需要确认今日/未来日程与约定时，按需调用 `schedule_read` 查询；平时不要调用。',
+      ].join('\n'),
+      async execute(rawArgs = {}, execCtx = {}) {
+        const gameId = resolveToolGameId(rawArgs, execCtx)
+        if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
+        const args =
+          rawArgs && typeof rawArgs === 'object' && rawArgs.arguments && typeof rawArgs.arguments === 'object'
+            ? rawArgs.arguments
+            : rawArgs || {}
+        const turn = execCtx?.turn ?? execCtx?.agent?.phase?.turn ?? rawArgs?.turn
+        const storyTurn = execCtx?.storyTurn ?? rawArgs?.storyTurn
         return withGameLock(gameId, async () => {
           const head = await readTurnHead(gameId)
-          const activeTurn = resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
+          const activeTurn =
+            head.settled && head.generating && !(Number(storyTurn) > 0)
+              ? head.turn + 1
+              : resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
           const baseTurn =
             head.generating || (Number(storyTurn) > 0 && Number(storyTurn) >= head.turn)
               ? Math.max(0, activeTurn - 1)
@@ -1089,7 +1117,7 @@ export function registerLinweiAppointmentsModule(ctx) {
             loadAppointmentsAtMost(gameId, baseTurn),
             readNowContext(gameId, baseTurn > 0 ? baseTurn : 1),
           ])
-          return queryScheduleRead(state, args || {}, nowContext)
+          return JSON.stringify(queryScheduleRead(state, args, nowContext))
         })
       },
     })

@@ -15,6 +15,7 @@ export const STAGE_CONFIG = Object.freeze({
 
 export const DEFAULT_TURN_MINUTES = 2
 export const INITIAL_CYCLE_DAY = 27
+export const KEY_MEMORY_MAX_ITEMS = 10
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
 export const DAILY_AFFECTION_GAIN_CAP = 5
@@ -302,7 +303,10 @@ export function advanceCycleAndDailyState({
   const baseCycleDay = Number.isFinite(Number(baseline?.生理周期?.周期天数))
     ? Math.max(1, Math.min(28, Math.floor(Number(baseline.生理周期.周期天数))))
     : computeCycleDay(baseline?.时空?.累计天数 || 1)
-  const nextCycleDay = daysAdded > 0 ? computeCycleDay(resolvedNextDay) : baseCycleDay
+  const nextCycleDay =
+    daysAdded > 0
+      ? ((((baseCycleDay - 1 + daysAdded) % 28) + 28) % 28) + 1
+      : baseCycleDay
   const isPeriod = nextCycleDay <= 5
 
   let scheduleSummary = String(state?.日程?.今日作息概要 || NORMAL_DAILY_SCHEDULES[0].summary)
@@ -554,8 +558,18 @@ export const LINWEI_MVU_DERIVED = Object.freeze({
   },
   '/生理周期/周期天数': {
     deps: ['/时空/累计天数'],
-    description: '由累计天数按 28 天周期循环推算（第 1 天对应周期第 27 天）',
-    compute: ({ get }) => computeCycleDay(get('/时空/累计天数')),
+    description: '由累计天数与前一轮周期天数按 28 天周期循环推算（同日保持、跨日递增取模）',
+    compute: ({ get, getPrevious }) => {
+      const nextDay = Math.max(1, Math.floor(Number(get('/时空/累计天数')) || 1))
+      const prevDayRaw = Number(getPrevious?.('/时空/累计天数'))
+      const prevCycleRaw = Number(getPrevious?.('/生理周期/周期天数'))
+      if (Number.isFinite(prevDayRaw) && prevDayRaw >= 1 && Number.isFinite(prevCycleRaw) && prevCycleRaw >= 1) {
+        const dayDelta = nextDay - Math.floor(prevDayRaw)
+        const baseCycle = Math.max(1, Math.min(28, Math.floor(prevCycleRaw)))
+        return ((((baseCycle - 1 + dayDelta) % 28) + 28) % 28) + 1
+      }
+      return computeCycleDay(nextDay)
+    },
   },
   '/生理周期/周期阶段': {
     deps: ['/生理周期/周期天数'],
@@ -875,14 +889,15 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
 
 /**
  * [第 3 号备选开场白「周五 11:35 · 时空日程约定测试」初始 MVU 变量构造器]
- * 对齐第 5 天・周五 11:35，已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅各自忙完一上午，
+ * 对齐第 5 天・周五 11:35，非经期卵泡期（第 10 天、精力充沛，与周五 14:00 咖啡馆写生完全自洽），
+ * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁刚收尾上午画稿与工作，
  * 所有派生字段（星期/时段/生理周期/林微当前去向/在场状态/阶段上限等）均与 DAG 严格自洽。
  */
 export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   const next = structuredClone(baseInitialVariables)
   const day = 5
   const clock = '11:35'
-  const cycleDay = computeCycleDay(day)
+  const cycleDay = 10
   const cyclePhase = resolveCyclePhase(cycleDay)
   const cycleSensation = resolveCycleSensation(cycleDay, cyclePhase)
   const isPeriod = cyclePhase === '生理期'
@@ -894,7 +909,7 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.时空.当前时间 = clock
   next.时空.本轮经过分钟 = 0
   next.时空.时段 = resolveTimeSlot(clock)
-  next.时空.主角位置 = '客厅沙发'
+  next.时空.主角位置 = slotInfo.location
   next.时空.林微位置 = slotInfo.location
   next.时空.是否同处一室 = next.时空.主角位置 === next.时空.林微位置
 
@@ -936,6 +951,161 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   return next
 }
 
+const KEY_MEMORY_PATH = '/记忆与扩展/关键记忆'
+
+function isKeyMemoryPath(path) {
+  const ptr = normalizePointer(path)
+  return ptr === KEY_MEMORY_PATH || ptr.startsWith(`${KEY_MEMORY_PATH}/`)
+}
+
+function flattenKeyMemoryValues(value, out = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) flattenKeyMemoryValues(item, out)
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed) out.push(trimmed)
+  }
+  return out
+}
+
+function cleanKeyMemoryList(list) {
+  const flat = flattenKeyMemoryValues(list)
+  const deduped = []
+  const seen = new Set()
+  for (const item of flat) {
+    if (seen.has(item)) continue
+    seen.add(item)
+    deduped.push(item)
+  }
+  return deduped.slice(-KEY_MEMORY_MAX_ITEMS)
+}
+
+function isSameStringArray(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (typeof a[i] !== 'string' || a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/**
+ * [关键记忆数组规范化]
+ * 优雅兼容并清洗 LLM 对 /记忆与扩展/关键记忆 的常见误写：
+ * - add /stat_data/记忆与扩展/关键记忆/-、add .../2、insert .../2、单字符串 replace、或误套二维数组 [["..."]]；
+ * - 统一折叠转换为合法的扁平字符串数组 replace（去重、去空、保留最新 10 条），
+ *   彻底避免数组语法细节触发分段回滚或二维数组结构畸变。
+ */
+export function normalizeKeyMemoryOperations({ state, operations = [] } = {}) {
+  if (!Array.isArray(operations) || !operations.some(op => isKeyMemoryPath(op?.path))) {
+    return Array.isArray(operations) ? operations : []
+  }
+
+  const rawCurrent = state?.记忆与扩展?.关键记忆
+  let working = cleanKeyMemoryList(rawCurrent)
+  const nonMemoryOps = []
+  let insertPos = -1
+
+  for (const op of operations) {
+    if (!isKeyMemoryPath(op?.path)) {
+      nonMemoryOps.push(op)
+      continue
+    }
+    if (insertPos === -1) insertPos = nonMemoryOps.length
+    const ptr = normalizePointer(op.path)
+    if (ptr === KEY_MEMORY_PATH) {
+      if (op.op === 'remove') {
+        working = []
+      } else if (op.op === 'replace') {
+        if (Array.isArray(op.value)) {
+          working = flattenKeyMemoryValues(op.value)
+        } else {
+          working.push(...flattenKeyMemoryValues(op.value))
+        }
+      } else {
+        working.push(...flattenKeyMemoryValues(op.value))
+      }
+      continue
+    }
+
+    const seg = ptr.slice(KEY_MEMORY_PATH.length + 1).split('/')[0]
+    if (op.op === 'remove') {
+      if (/^\d+$/.test(seg)) {
+        const idx = Number(seg)
+        if (idx >= 0 && idx < working.length) working.splice(idx, 1)
+      }
+      continue
+    }
+
+    const items = flattenKeyMemoryValues(op.value)
+    if (op.op === 'replace' && /^\d+$/.test(seg)) {
+      const idx = Number(seg)
+      if (idx >= 0 && idx < working.length) working.splice(idx, 1, ...items)
+      else working.push(...items)
+    } else if (/^\d+$/.test(seg)) {
+      const idx = Math.max(0, Math.min(working.length, Number(seg)))
+      working.splice(idx, 0, ...items)
+    } else {
+      working.push(...items)
+    }
+  }
+
+  const normalized = cleanKeyMemoryList(working)
+  if (!isSameStringArray(rawCurrent, normalized)) {
+    nonMemoryOps.splice(insertPos, 0, {
+      op: 'replace',
+      path: '/stat_data/记忆与扩展/关键记忆',
+      value: normalized,
+    })
+  }
+  return nonMemoryOps
+}
+
+/**
+ * [本轮经过分钟归一化与分段回滚保护]
+ * 将 LLM 提交的 /时空/本轮经过分钟（无论 replace / delta / 多条叠加）统一规整为单条合法 replace，
+ * 并附带 codeDeltas['/时空/本轮经过分钟'] = 0（向引擎声明该路径允许归零回落而不触发 no-effect）：
+ * 1) tick 消费完后归零时，auditMvuSettlement 不会因 0 -> 0 报错；
+ * 2) 同批其他字段触发 segmented: true 分段回滚时，本条合法耗时仍留在 kept 中绝不蒸发；
+ * 3) 依然从虚拟基线 0 解析并限幅 [0, 720]，杜绝脏存档滚雪球。
+ */
+export function normalizeElapsedMinutesOperations({ baseline, state, operations = [], toolOperations = [] } = {}) {
+  if (!Array.isArray(operations) || !operations.some(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')) {
+    return { operations: Array.isArray(operations) ? operations : [], codeDeltas: {} }
+  }
+
+  const elapsedOps = operations.filter(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')
+  const hasNumericOp = elapsedOps.some(op => op.op !== 'remove' && Number.isFinite(Number(op.value)))
+  const nonElapsedOps = []
+  let insertPos = -1
+  for (const op of operations) {
+    if (normalizePointer(op?.path) === '/时空/本轮经过分钟') {
+      if (insertPos === -1) insertPos = nonElapsedOps.length
+      continue
+    }
+    nonElapsedOps.push(op)
+  }
+
+  if (!hasNumericOp) {
+    return { operations: nonElapsedOps, codeDeltas: {} }
+  }
+
+  const elapsedMinutes = resolveTurnElapsedMinutes({
+    baseline,
+    state,
+    llmOperations: elapsedOps,
+    toolOperations,
+  })
+  nonElapsedOps.splice(insertPos, 0, {
+    op: 'replace',
+    path: '/stat_data/时空/本轮经过分钟',
+    value: elapsedMinutes,
+  })
+  return {
+    operations: nonElapsedOps,
+    codeDeltas: { '/时空/本轮经过分钟': 0 },
+  }
+}
+
 export function createLinweiMvuController() {
   return {
     name: 'linwei-mvu-controller',
@@ -945,10 +1115,24 @@ export function createLinweiMvuController() {
     hideAllUpdatesFromForeground: true,
     modulate(ctx) {
       const res = modulateAffectionProposal(ctx)
-      const ops = Array.isArray(res?.operations)
-        ? res.operations.filter(op => normalizePointer(op?.path) !== '/时空/本轮经过分钟')
-        : []
-      return { ...res, operations: ops }
+      const memNormalized = normalizeKeyMemoryOperations({
+        state: ctx?.state,
+        operations: Array.isArray(res?.operations) ? res.operations : [],
+      })
+      const elapsedNormalized = normalizeElapsedMinutesOperations({
+        baseline: ctx?.baseline,
+        state: ctx?.state,
+        operations: memNormalized,
+        toolOperations: ctx?.toolOperations,
+      })
+      return {
+        ...res,
+        operations: elapsedNormalized.operations,
+        codeDeltas: {
+          ...(res?.codeDeltas || {}),
+          ...elapsedNormalized.codeDeltas,
+        },
+      }
     },
     tick(ctx) {
       const set = {}

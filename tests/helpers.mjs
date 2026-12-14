@@ -28,6 +28,7 @@ export async function loadDshTavernDomainModules() {
     readVars,
     foregroundChanges,
     visibility,
+    limitsMod,
   ] = await Promise.all([
     import(pathToFileURL(resolveDshTavernDomainModule('mvu-derived-graph.js')).href),
     import(pathToFileURL(resolveDshTavernDomainModule('mvu-background-settlement.js')).href),
@@ -37,6 +38,7 @@ export async function loadDshTavernDomainModules() {
     import(pathToFileURL(resolveDshTavernDomainModule('read-variables.js')).href),
     import(pathToFileURL(resolveDshTavernDomainModule('foreground-variable-changes.js')).href),
     import(pathToFileURL(resolveDshTavernDomainModule('mvu-visibility.js')).href),
+    import(pathToFileURL(resolveDshTavernDomainModule('mvu-limits.js')).href),
   ])
   cachedDomainModules = {
     ...derivedGraph,
@@ -47,6 +49,7 @@ export async function loadDshTavernDomainModules() {
     ...readVars,
     ...foregroundChanges,
     ...visibility,
+    ...limitsMod,
   }
   return cachedDomainModules
 }
