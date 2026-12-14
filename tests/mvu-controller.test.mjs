@@ -728,11 +728,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (4)
+  // Ensure classification declaration separates non-derived codeOnly (7) + derived DAG (16) + coManaged (5)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
   assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 7)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 16)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 5)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与心境')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
   assert.ok(affectionRuleEntry.content.includes('-8 ~ +3'))
@@ -5107,4 +5107,132 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   await new Promise(resolve => setTimeout(resolve, 15))
   const rolledBack = await getState({ gameId })
   assert.equal(rolledBack.phone.messages.length, 2)
+})
+
+test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连续 5 轮 delta +2、set 5、及脏旧存档 16 跑 delta +2 均精确推进）', async () => {
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+
+  // 1) 连续 5 轮故意用 delta +2：每轮推进 +2（总计 +10，绝不滚雪球到 2+4+6+8+10=30），且每轮结算后本轮经过分钟均为 0
+  let cur = makeBaseline({ 时空: { 累计天数: 1, 当前时间: '12:00', 本轮经过分钟: 0 } })
+  const expectedClocks = ['12:02', '12:04', '12:06', '12:08', '12:10']
+  for (let i = 0; i < 5; i++) {
+    const res = await mod.resumeVariables({
+      operationId: `op-anti-snowball-delta-${i + 1}`,
+      chatId: 'c-anti-snowball',
+      branchId: 'main',
+      basedOnRevision: i + 1,
+      sessionId: 's-anti-snowball',
+      turn: i + 1,
+      messageId: i + 1,
+      swipeId: 0,
+      storyText: '两人简短聊了一句。',
+      currentVariables: { stat_data: cur },
+      mvuControllers: [engineCtrl],
+      submission: {
+        operations: [{ op: 'delta', path: '/stat_data/时空/本轮经过分钟', value: 2 }],
+      },
+    })
+    assert.equal(res.receipt.status, 'updated', `第 ${i + 1} 轮结算应成功（无 no-effect 报错）`)
+    assert.deepEqual(res.receipt.failures, [])
+    assert.equal(res.variables.stat_data.时空.当前时间, expectedClocks[i], `第 ${i + 1} 轮应精确推进 +2 分钟`)
+    assert.equal(res.variables.stat_data.时空.本轮经过分钟, 0, `第 ${i + 1} 轮结算后本轮经过分钟必须归零`)
+    cur = res.variables.stat_data
+  }
+
+  // 2) 第 6 轮用 replace (set 5)：精确推进 +5 分钟（12:10 -> 12:15），结算后本轮经过分钟归零
+  const resSet5 = await mod.resumeVariables({
+    operationId: 'op-anti-snowball-set-5',
+    chatId: 'c-anti-snowball',
+    branchId: 'main',
+    basedOnRevision: 6,
+    sessionId: 's-anti-snowball',
+    turn: 6,
+    messageId: 6,
+    swipeId: 0,
+    storyText: '两人坐下来多聊了五分钟。',
+    currentVariables: { stat_data: cur },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 5 }],
+    },
+  })
+  assert.equal(resSet5.receipt.status, 'updated')
+  assert.deepEqual(resSet5.receipt.failures, [])
+  assert.equal(resSet5.variables.stat_data.时空.当前时间, '12:15')
+  assert.equal(resSet5.variables.stat_data.时空.本轮经过分钟, 0)
+
+  // 3) 兼容旧存档脏值 16：当前时间 12:46、本轮经过分钟 16，下一轮 LLM 发 delta +2 只推进 +2 分钟（12:48，绝不是 13:04），并将本轮经过分钟自愈归零
+  const dirtySave = makeBaseline({ 时空: { 累计天数: 1, 当前时间: '12:46', 本轮经过分钟: 16 } })
+  const resDirtyDelta = await mod.resumeVariables({
+    operationId: 'op-dirty-save-delta-2',
+    chatId: 'c-dirty-save',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-dirty-save',
+    turn: 10,
+    messageId: 10,
+    swipeId: 0,
+    storyText: '随口回了一句话。',
+    currentVariables: { stat_data: dirtySave },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'delta', path: '/stat_data/时空/本轮经过分钟', value: 2 }],
+    },
+  })
+  assert.equal(resDirtyDelta.receipt.status, 'updated')
+  assert.deepEqual(resDirtyDelta.receipt.failures, [])
+  assert.equal(resDirtyDelta.variables.stat_data.时空.当前时间, '12:48', '脏旧存档 delta +2 只能推进 +2 分钟，绝不能跳 18 分钟到 13:04')
+  assert.equal(resDirtyDelta.variables.stat_data.时空.本轮经过分钟, 0, '脏旧存档结算后应自愈归零')
+
+  // 自愈后再跑一轮 delta +2，继续精确推进 +2 分钟（12:48 -> 12:50）
+  const resAfterHeal = await mod.resumeVariables({
+    operationId: 'op-dirty-save-next',
+    chatId: 'c-dirty-save',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-dirty-save',
+    turn: 11,
+    messageId: 11,
+    swipeId: 0,
+    storyText: '又回了一句。',
+    currentVariables: { stat_data: resDirtyDelta.variables.stat_data },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'delta', path: '/stat_data/时空/本轮经过分钟', value: 2 }],
+    },
+  })
+  assert.equal(resAfterHeal.receipt.status, 'updated')
+  assert.equal(resAfterHeal.variables.stat_data.时空.当前时间, '12:50')
+  assert.equal(resAfterHeal.variables.stat_data.时空.本轮经过分钟, 0)
+
+  // 4) 脏旧存档本轮未触碰本轮经过分钟时，也默认推进 +2 并自愈归零
+  const resDirtyUntouched = await mod.resumeVariables({
+    operationId: 'op-dirty-save-untouched',
+    chatId: 'c-dirty-save-2',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-dirty-save-2',
+    turn: 10,
+    messageId: 10,
+    swipeId: 0,
+    storyText: '简短搭话。',
+    currentVariables: { stat_data: dirtySave },
+    mvuControllers: [engineCtrl],
+    submission: { operations: [] },
+  })
+  assert.equal(resDirtyUntouched.receipt.status, 'updated')
+  assert.equal(resDirtyUntouched.variables.stat_data.时空.当前时间, '12:48')
+  assert.equal(resDirtyUntouched.variables.stat_data.时空.本轮经过分钟, 0)
+
+  // 5) 提示词规范校验：01_[mvu_update] 时空与移动 明确说明仅本轮、自动归零、用 set、严禁累加
+  const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
+  assert.ok(timeRuleEntry)
+  assert.match(timeRuleEntry.content, /仅表示本轮消耗的分钟数/)
+  assert.match(timeRuleEntry.content, /自动归零/)
+  assert.match(timeRuleEntry.content, /set/)
+  assert.match(timeRuleEntry.content, /严禁累加历史值/)
 })

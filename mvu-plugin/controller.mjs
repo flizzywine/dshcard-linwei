@@ -79,6 +79,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
     '/系统门控/今日好感统计日',
   ],
   coManaged: [
+    '/时空/本轮经过分钟',
     '/关系/好感度',
     '/时空/林微位置',
     '/日程/陪伴延后说明',
@@ -121,20 +122,45 @@ function hasDailyAffectionTracker(state) {
   )
 }
 
+/**
+ * 解析本轮实际消耗分钟数（防滚雪球 + 兼容脏旧存档）：
+ * - 以虚拟基线 0 依次折叠本轮针对 /时空/本轮经过分钟 的操作：
+ *   - delta（增量）视为在 0 基础上累加，即便旧存档 baseline 残留脏值（如 16），delta +2 也只算 2 分钟而非 18 分钟；
+ *   - replace / add / insert 直接取本轮提交值；
+ * - 若本轮未触碰该字段，则回退默认 +2 分钟。
+ */
+export function resolveTurnElapsedMinutes({ state, llmOperations, toolOperations }) {
+  const ops = [
+    ...(Array.isArray(toolOperations) ? toolOperations : []),
+    ...(Array.isArray(llmOperations) ? llmOperations : []),
+  ].filter(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')
+
+  if (!ops.length) return DEFAULT_TURN_MINUTES
+
+  let raw = 0
+  let hasNumericValue = false
+  for (const op of ops) {
+    if (op.op === 'remove') continue
+    const val = Number(op.value)
+    if (!Number.isFinite(val)) continue
+    if (op.op === 'delta') raw += val
+    else raw = val
+    hasNumericValue = true
+  }
+
+  if (!hasNumericValue) {
+    const fallback = Number(state?.时空?.本轮经过分钟)
+    if (!Number.isFinite(fallback)) return DEFAULT_TURN_MINUTES
+    raw = fallback
+  }
+
+  return Math.max(0, Math.min(720, Math.round(raw)))
+}
+
 function willTurnCrossDay({ baseline, state, llmOperations, toolOperations }) {
   const src = baseline || state
   const baseMinutes = parseClockMinutes(src?.时空?.当前时间)
-  const elapsedOp =
-    (Array.isArray(llmOperations) &&
-      llmOperations.find(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')) ||
-    (Array.isArray(toolOperations) &&
-      toolOperations.find(op => normalizePointer(op?.path) === '/时空/本轮经过分钟'))
-  let rawElapsed = DEFAULT_TURN_MINUTES
-  if (elapsedOp && typeof elapsedOp.value === 'number' && Number.isFinite(elapsedOp.value)) {
-    const curElapsed = Number(src?.时空?.本轮经过分钟) || 0
-    rawElapsed = elapsedOp.op === 'delta' ? curElapsed + elapsedOp.value : elapsedOp.value
-  }
-  const elapsedMinutes = Math.max(0, Math.min(720, Math.round(rawElapsed)))
+  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
   return Math.floor((baseMinutes + elapsedMinutes) / 1440) > 0
 }
 
@@ -234,17 +260,12 @@ export function resolveScheduleSlot(clockText, scheduleSummary, isPeriod) {
 /**
  * [时空推进与跨日级联]
  * 由 LLM 提交的 /时空/本轮经过分钟 驱动时钟推进并自动按 24:00 跨日进位；
+ * 消费后 tick 会将 /时空/本轮经过分钟 归零，且以虚拟基线 0 解析 delta 操作（兼容旧存档残留脏值，彻底杜绝滚雪球）；
  * 若本轮 LLM 未修改 本轮经过分钟，则默认推进 +2 分钟（彻底避免 LLM 算 60 进制）。
  */
 export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperations }) {
   const baseMinutes = parseClockMinutes(baseline?.时空?.当前时间)
-  const touchedElapsed =
-    hasOperationOn(llmOperations, '/时空/本轮经过分钟') ||
-    hasOperationOn(toolOperations, '/时空/本轮经过分钟')
-  const rawElapsed = touchedElapsed ? Number(state?.时空?.本轮经过分钟) : DEFAULT_TURN_MINUTES
-  const elapsedMinutes = Number.isFinite(rawElapsed)
-    ? Math.max(0, Math.min(720, Math.round(rawElapsed)))
-    : DEFAULT_TURN_MINUTES
+  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
 
   const nextTotal = baseMinutes + elapsedMinutes
   const daysAdded = Math.floor(nextTotal / 1440)
@@ -845,7 +866,11 @@ export function createLinweiMvuController() {
     foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],
     hideAllUpdatesFromForeground: true,
     modulate(ctx) {
-      return modulateAffectionProposal(ctx)
+      const res = modulateAffectionProposal(ctx)
+      const ops = Array.isArray(res?.operations)
+        ? res.operations.filter(op => normalizePointer(op?.path) !== '/时空/本轮经过分钟')
+        : []
+      return { ...res, operations: ops }
     },
     tick(ctx) {
       const set = {}
@@ -853,6 +878,7 @@ export function createLinweiMvuController() {
 
       const timeRes = advanceTimeAndDay(ctx)
       set['/时空/当前时间'] = timeRes.nextTime
+      set['/时空/本轮经过分钟'] = 0
       if (timeRes.daysAdded > 0) set['/时空/累计天数'] = timeRes.nextDay
 
       const dailyRes = advanceCycleAndDailyState({
