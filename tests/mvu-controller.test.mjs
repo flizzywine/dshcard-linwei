@@ -25,6 +25,10 @@ import {
   applyPlayerMomentAction,
   applyPlayerAlbumSnap,
   buildPhoneTurnReminder,
+  sanitizeWechatCandidateText,
+  sanitizeWechatCandidates,
+  buildWechatCandidateGuidance,
+  buildPhoneCandidateSection,
   parsePlayerPhoneInput,
 } from '../mvu-plugin/phone.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
@@ -3487,4 +3491,225 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
     variant: 'moment',
   })
   assert.equal(renderedCard.props.className, 'lw-polaroid')
+})
+
+test('随身手机微信候选项：phone:candidates 透传微信 guidance + transient:true、清洗前缀、失败兜底、candidateSection 与 client.js 胶囊校验', async () => {
+  // 1. 纯清洗逻辑校验：剥离 [手机微信] / 动作旁白 / 引号并去重
+  assert.equal(sanitizeWechatCandidateText('[手机微信] “晚饭想吃番茄牛腩面吗？”'), '晚饭想吃番茄牛腩面吗？')
+  assert.equal(sanitizeWechatCandidateText('我拿起手机发微信：「刚到楼下，马上上来～」'), '刚到楼下，马上上来～')
+  assert.equal(sanitizeWechatCandidateText('（低头打字）给林微发微信：今天画得顺不顺？'), '今天画得顺不顺？')
+  const cleanedList = sanitizeWechatCandidates([
+    { text: '[手机微信] 「刚下班，要不要顺路买杯热拿铁？」', routeTag: '温和关心' },
+    { text: '“刚下班，要不要顺路买杯热拿铁？”', label: '重复项应去重' },
+    { text: '我低头回消息：你这构图有点东西啊，晚上回来给我看看', label: '轻巧调侃' },
+    { text: '   ' },
+    { text: '【手机微信】七点左右到家，顺便去超市买点水果🍓' },
+  ], 3)
+  assert.equal(cleanedList.length, 3)
+  assert.deepEqual(cleanedList[0], { text: '刚下班，要不要顺路买杯热拿铁？', label: '温和关心' })
+  assert.deepEqual(cleanedList[1], { text: '你这构图有点东西啊，晚上回来给我看看', label: '轻巧调侃' })
+  assert.deepEqual(cleanedList[2], { text: '七点左右到家，顺便去超市买点水果🍓' })
+
+  // 2. guidance 与 candidateSection 纯函数校验
+  const emptyState = createInitialPhoneState()
+  const bathCtx = extractLinweiPhoneContext({
+    时空: { 累计天数: 2, 星期: '周二', 当前时间: '21:15', 主角位置: '客厅沙发', 林微位置: '卫生间' },
+    日程: { 林微在场状态: '洗浴中' },
+  })
+  assert.equal(buildPhoneCandidateSection(emptyState, bathCtx), '', '无微信记录时 candidateSection 应返回空字符串（0 Token）')
+
+  let st = createInitialPhoneState()
+  const awakeCtx = extractLinweiPhoneContext({
+    时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '公司楼下', 林微位置: '客厅画架', 是否同处一室: false },
+    日程: { 林微在场状态: '各自独处' },
+  })
+  st = applyLinweiWechatTool(st, {
+    text: '刚收完画笔，你什么时候回来呀',
+    photo: '客厅画架上刚铺完底色的晚霞插画',
+  }, awakeCtx, { markProactive: true, proactiveTurn: 3 }).state
+  st = applyPlayerWechatMessage(st, { text: '刚出地铁口，大概二十分钟到' }, awakeCtx).state
+
+  const guidance = buildWechatCandidateGuidance(st, bathCtx, 3)
+  assert.ok(guidance.includes('手机微信'), 'guidance 应明确说明是手机微信场景')
+  assert.ok(guidance.includes('[照片：客厅画架上刚铺完底色的晚霞插画]'), 'guidance 应包含照片描述')
+  assert.ok(guidance.includes('洗浴中'), 'guidance 应包含林微在场状态')
+  assert.ok(guidance.includes('3 条'), 'guidance 应包含目标生成条数')
+  assert.ok(guidance.includes('[手机微信]'), 'guidance 应明确禁止输出 [手机微信] 前缀')
+
+  const candSec = buildPhoneCandidateSection(st, awakeCtx)
+  assert.ok(candSec.includes('近期微信参考'), '有微信记录时 candidateSection 应返回简洁摘要')
+  assert.ok(candSec.includes('刚出地铁口'), 'candidateSection 应包含最新微信内容')
+
+  // 3. 宿主集成：phone:candidates 透传 guidance + transient:true，且与 candidateSection 并发调用无死锁
+  const gameDataStore = new Map()
+  const turnDataStore = new Map()
+  const handles = new Map()
+  const candidateSections = new Map()
+  const generateCalls = []
+  let nextGenerateImpl = async params => {
+    generateCalls.push(params)
+    // 模拟宿主 generateCandidates 内部同步/异步触发 candidateSection，验证不会与 phone:candidates 锁死锁
+    const sec = candidateSections.get('linwei-phone-recent')
+    const secText = sec ? await sec.text({ gameId: params.gameId, turn: 2 }) : ''
+    assert.ok(secText.includes('刚出地铁口'), 'generateCandidates 执行期间 candidateSection 应能正常读取手机状态不死锁')
+    return {
+      ok: true,
+      transient: true,
+      candidates: [
+        { text: '[手机微信] 「洗完澡别着凉，吹干头发再回我」', routeTag: '温和关心' },
+        { text: '“你这画进度挺快呀，今晚赏脸让我看看？”', routeTag: '轻巧调侃' },
+        { text: '我拿起手机发微信：顺路买了草莓，回客厅一起吃🍓', routeTag: '日常分享' },
+      ],
+    }
+  }
+
+  const makeHostCtx = (withGenerateCandidates = true) => {
+    const localHandles = new Map()
+    const localCandidateSections = new Map()
+    const tavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool() {},
+      turnSection() {},
+      candidateSection(spec) {
+        localCandidateSections.set(spec.name, spec)
+      },
+      on() {},
+      onTimelineChanged() {},
+      onGameRemoved() {},
+      onTurnSettled() {},
+      handle(name, fn) {
+        localHandles.set(name, fn)
+      },
+      async getTurnState() {
+        return { turn: 2, textVersion: 'v2' }
+      },
+      async getTurn({ turn }) {
+        return {
+          turn,
+          textVersion: `v${turn}`,
+          variables: {
+            stat_data: {
+              时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:25', 主角位置: '公司楼下', 林微位置: '客厅画架', 是否同处一室: false },
+              日程: { 林微在场状态: '各自独处' },
+            },
+          },
+        }
+      },
+      async readGameData({ gameId }) {
+        return gameDataStore.get(gameId) ?? null
+      },
+      async saveGameData({ gameId, data }) {
+        gameDataStore.set(gameId, structuredClone(data))
+      },
+      async readTurnData({ gameId, turn }) {
+        return turnDataStore.get(`${gameId}:${turn}`) ?? null
+      },
+      async saveTurnData({ gameId, turn, textVersion, data }) {
+        turnDataStore.set(`${gameId}:${turn}`, { turn, textVersion, data: structuredClone(data) })
+        return { turn, textVersion }
+      },
+      async publishState() {},
+      ...(withGenerateCandidates
+        ? {
+            async generateCandidates(params) {
+              return nextGenerateImpl(params)
+            },
+          }
+        : {}),
+    }
+    linweiPlugin.apply({ tavern })
+    return { handles: localHandles, candidateSections: localCandidateSections }
+  }
+
+  const gameId = 'game-wechat-candidates'
+  turnDataStore.set(`${gameId}:2`, { turn: 2, textVersion: 'v2', data: { phone: st } })
+  const mounted = makeHostCtx(true)
+  for (const [k, v] of mounted.handles) handles.set(k, v)
+  for (const [k, v] of mounted.candidateSections) candidateSections.set(k, v)
+
+  assert.ok(handles.has('linwei-mvu-controller/phone:candidates'), '应注册 phone:candidates handler')
+  assert.ok(candidateSections.has('linwei-phone-recent'), '应注册 linwei-phone-recent candidateSection')
+
+  const okRes = await handles.get('linwei-mvu-controller/phone:candidates')({ gameId, count: 3 })
+  assert.equal(okRes.ok, true)
+  assert.equal(okRes.candidates.length, 3)
+  assert.equal(okRes.candidates[0].text, '洗完澡别着凉，吹干头发再回我')
+  assert.equal(okRes.candidates[0].label, '温和关心')
+  assert.equal(okRes.candidates[1].text, '你这画进度挺快呀，今晚赏脸让我看看？')
+  assert.equal(okRes.candidates[2].text, '顺路买了草莓，回客厅一起吃🍓')
+  assert.equal(generateCalls.length, 1)
+  assert.equal(generateCalls[0].gameId, gameId)
+  assert.equal(generateCalls[0].count, 3)
+  assert.equal(generateCalls[0].transient, true)
+  assert.ok(generateCalls[0].guidance.includes('手机微信'))
+  assert.ok(generateCalls[0].guidance.includes('刚出地铁口'))
+
+  // 4. 调用异常兜底：不崩溃，返回 { ok: false, error }
+  nextGenerateImpl = async () => {
+    throw new Error('模型暂时繁忙')
+  }
+  const errRes = await handles.get('linwei-mvu-controller/phone:candidates')({ gameId })
+  assert.equal(errRes.ok, false)
+  assert.ok(errRes.error.includes('模型暂时繁忙'))
+
+  // 5. 空结果兜底
+  nextGenerateImpl = async () => ({ ok: true, candidates: [{ text: '   ' }] })
+  const emptyRes = await handles.get('linwei-mvu-controller/phone:candidates')({ gameId })
+  assert.equal(emptyRes.ok, false)
+  assert.ok(emptyRes.error.length > 0)
+
+  // 6. 宿主不支持 generateCandidates 兜底
+  const legacyMounted = makeHostCtx(false)
+  const unsupportedRes = await legacyMounted.handles.get('linwei-mvu-controller/phone:candidates')({ gameId })
+  assert.equal(unsupportedRes.ok, false)
+  assert.ok(unsupportedRes.error.includes('不支持'))
+
+  // 7. 无微信消息的新局：candidateSection 返回空字符串
+  const emptySecText = await candidateSections.get('linwei-phone-recent').text({ gameId: 'game-no-wechat', turn: 1 })
+  assert.equal(emptySecText, '')
+
+  // 8. client.js 语法与候选项按钮 / 悬浮胶囊类名校验
+  const clientCode = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  let loadedModule = null
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(spec) {
+          loadedModule = spec.factory(name => {
+            if (name === 'react') {
+              return {
+                Fragment: Symbol('Fragment'),
+                createElement: (type, props, ...children) => ({ type, props, children }),
+                useState: v => [v, () => {}],
+                useEffect: () => {},
+                useRef: v => ({ current: v }),
+              }
+            }
+            throw new Error(`unexpected require: ${name}`)
+          })
+        },
+      },
+    },
+    document: undefined,
+  }
+  vm.runInNewContext(clientCode, sandbox, { filename: 'mvu-plugin/client.js' })
+  assert.ok(loadedModule?.__test?.UNIFIED_CSS, 'client.js 应正常加载并导出 UNIFIED_CSS')
+  assert.ok(clientCode.includes("'phone:candidates'"), 'client.js 应调用 phone:candidates RPC')
+  assert.ok(clientCode.includes('✨ 候选项'), 'client.js 应包含「✨ 候选项」按钮文案')
+  assert.ok(clientCode.includes('✨ 生成中…'), 'client.js 应包含加载中文案')
+  const css = loadedModule.__test.UNIFIED_CSS
+  for (const cls of [
+    '.lw-cand-trigger',
+    '.lw-cand-panel',
+    '.lw-cand-head',
+    '.lw-cand-list',
+    '.lw-cand-row',
+    '.lw-cand-pill',
+    '.lw-cand-label',
+    '.lw-cand-text',
+    '.lw-cand-send',
+  ]) {
+    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含微信候选项样式类 ${cls}`)
+  }
 })

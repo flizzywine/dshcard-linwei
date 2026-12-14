@@ -846,8 +846,172 @@ window.__ModuleLoader__.load({
 }
 .lw-photo-input { font-size: 11.5px; }
 
-.lw-emoji-bar { display: flex; gap: 4px; padding: 4px 9px 2px; overflow-x: auto; border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); flex: none; }
+.lw-emoji-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 9px 3px; border-top: 1px solid var(--lp-topbar-border); background: var(--lp-topbar-bg); flex: none; }
+.lw-emoji-strip { display: flex; align-items: center; gap: 4px; overflow-x: auto; flex: 1 1 auto; min-width: 0; scrollbar-width: none; }
+.lw-emoji-strip::-webkit-scrollbar { display: none; }
 .lw-emoji-btn { appearance: none; border: 0; background: var(--lp-card-bg); border-radius: 7px; padding: 2px 6px; font-size: 12.5px; cursor: pointer; flex: none; }
+.lw-cand-trigger {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--rose) 42%, var(--lp-card-border));
+  background: color-mix(in srgb, var(--rose) 12%, var(--lp-card-bg));
+  color: var(--rose);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.lw-cand-trigger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rose) 20%, var(--lp-card-bg));
+  border-color: var(--rose);
+}
+.lw-cand-trigger.is-open {
+  background: linear-gradient(135deg, #d95b90, #7f6ae8);
+  border-color: transparent;
+  color: #fff;
+}
+.lw-cand-trigger:disabled { opacity: 0.56; cursor: not-allowed; }
+.lw-cand-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 9px 7px;
+  border-top: 1px solid var(--lp-topbar-border);
+  background: color-mix(in srgb, var(--lp-topbar-bg) 92%, var(--lp-card-bg));
+  backdrop-filter: blur(10px);
+}
+.lw-cand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--lp-screen-muted);
+}
+.lw-cand-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.lw-cand-mini-btn {
+  appearance: none;
+  border: 1px solid var(--lp-card-border);
+  background: var(--lp-card-bg);
+  color: var(--lp-screen-muted);
+  border-radius: 999px;
+  padding: 1.5px 7px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lw-cand-mini-btn:hover:not(:disabled) { color: var(--lp-screen-ink); border-color: var(--rose); }
+.lw-cand-mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lw-cand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 158px;
+  overflow-y: auto;
+}
+.lw-cand-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+.lw-cand-pill {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--lp-card-border);
+  background: var(--lp-card-bg);
+  color: var(--lp-screen-ink);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.42;
+  text-align: left;
+  cursor: pointer;
+  white-space: normal;
+  word-break: break-word;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.lw-cand-pill:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--rose) 65%, transparent);
+  background: color-mix(in srgb, var(--rose) 8%, var(--lp-card-bg));
+}
+.lw-cand-pill.is-selected {
+  border-color: var(--rose);
+  background: color-mix(in srgb, var(--rose) 14%, var(--lp-card-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--rose) 28%, transparent);
+}
+.lw-cand-pill:disabled { opacity: 0.5; cursor: not-allowed; }
+.lw-cand-label {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--rose);
+  background: color-mix(in srgb, var(--rose) 13%, transparent);
+  line-height: 1.45;
+}
+.lw-cand-text {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  word-break: break-word;
+}
+.lw-cand-send {
+  appearance: none;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, #1fb148 45%, var(--lp-card-border));
+  background: color-mix(in srgb, #34c759 14%, var(--lp-card-bg));
+  color: var(--lp-ok);
+  font-size: 12px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.lw-cand-send:hover:not(:disabled) {
+  background: linear-gradient(135deg, #34c759, #1fb148);
+  border-color: transparent;
+  color: #fff;
+}
+.lw-cand-send:disabled { opacity: 0.42; cursor: not-allowed; }
+.lw-cand-state {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px dashed var(--lp-card-border);
+  background: var(--lp-card-bg);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--lp-screen-muted);
+  text-align: center;
+}
+.lw-cand-state.is-err {
+  color: var(--lp-err);
+  border-color: color-mix(in srgb, var(--lp-err) 40%, transparent);
+  background: color-mix(in srgb, var(--lp-err) 10%, var(--lp-card-bg));
+}
 .lw-composer { display: flex; align-items: center; gap: 6px; padding: 5px 9px 7px; background: var(--lp-topbar-bg); flex: none; }
 .lw-pill-input { flex: 1 1 auto; min-width: 0; border-radius: 999px; border: 1px solid var(--lp-input-border); background: var(--lp-input-bg); color: var(--lp-screen-ink); font: inherit; font-size: 12px; padding: 6px 11px; outline: none; }
 .lw-pill-input:focus-visible { border-color: var(--rose); }
@@ -1113,7 +1277,13 @@ window.__ModuleLoader__.load({
       const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
       const [snapDraft, setSnapDraft] = useState('')
       const [selectedAlbumId, setSelectedAlbumId] = useState('')
+      const [candidates, setCandidates] = useState([])
+      const [candOpen, setCandOpen] = useState(false)
+      const [candLoading, setCandLoading] = useState(false)
+      const [candError, setCandError] = useState('')
+      const [selectedCandIdx, setSelectedCandIdx] = useState(-1)
       const listRef = useRef(null)
+      const chatInputRef = useRef(null)
 
       const [posting, setPosting] = useState(false)
       const [postText, setPostText] = useState('')
@@ -1141,6 +1311,13 @@ window.__ModuleLoader__.load({
         }
       }, [app, phone?.messages?.length])
 
+      useEffect(() => {
+        setCandidates([])
+        setCandOpen(false)
+        setCandError('')
+        setSelectedCandIdx(-1)
+      }, [gameId])
+
       const status = presenceMeta(context)
       const unread = phone?.unreadFromLinwei || 0
       const clockShort = String(context?.clock || '12:00').slice(0, 5)
@@ -1162,6 +1339,10 @@ window.__ModuleLoader__.load({
           setSnapDraft('')
           setSelectedAlbumId('')
           setPlusView('')
+          setCandidates([])
+          setCandOpen(false)
+          setCandError('')
+          setSelectedCandIdx(-1)
           if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.held && res?.notice) {
             setNotice({ type: 'warn', text: res.notice })
@@ -1176,6 +1357,52 @@ window.__ModuleLoader__.load({
       }
 
       const handleSendWechat = () => sendWechatPayload(chatDraft, chatPhoto)
+
+      const handleGenerateCandidates = async () => {
+        if (candLoading || busy || !isLatest || !gameId) return
+        setCandOpen(true)
+        setCandLoading(true)
+        setCandError('')
+        setSelectedCandIdx(-1)
+        try {
+          const res = await call(ui, 'phone:candidates', { gameId, count: 3 })
+          if (res?.ok && Array.isArray(res.candidates) && res.candidates.length > 0) {
+            setCandidates(res.candidates)
+            setCandError('')
+          } else {
+            setCandidates([])
+            setCandError(String(res?.error || '未能生成微信候选项，请重试'))
+          }
+        } catch (err) {
+          setCandidates([])
+          setCandError(String(err?.message || err || '生成微信候选项失败'))
+        } finally {
+          setCandLoading(false)
+        }
+      }
+
+      const handleToggleCandidates = () => {
+        if (candLoading) return
+        if (candOpen) {
+          setCandOpen(false)
+          return
+        }
+        if (candidates.length > 0 && !candError) {
+          setCandOpen(true)
+          return
+        }
+        handleGenerateCandidates()
+      }
+
+      const handlePickCandidate = (cand, idx) => {
+        if (!cand?.text || busy) return
+        setChatDraft(cand.text)
+        setSelectedCandIdx(idx)
+        setCandOpen(false)
+        if (chatInputRef.current && typeof chatInputRef.current.focus === 'function') {
+          chatInputRef.current.focus()
+        }
+      }
 
       const handleAlbumSnapOnly = async () => {
         const caption = snapDraft.trim()
@@ -1326,11 +1553,58 @@ window.__ModuleLoader__.load({
 
                     isLatest
                       ? h(React.Fragment, null,
+                          candOpen
+                            ? h('div', { className: 'lw-cand-panel', role: 'region', 'aria-label': '微信候选项' },
+                                h('div', { className: 'lw-cand-head' },
+                                  h('span', null, candLoading ? '✨ 正在生成微信候选项…' : '✨ 微信候选项（点击填入）'),
+                                  h('div', { className: 'lw-cand-ops' },
+                                    h('button', {
+                                      type: 'button',
+                                      className: 'lw-cand-mini-btn',
+                                      disabled: candLoading || busy,
+                                      onClick: handleGenerateCandidates,
+                                    }, '↻ 换一批'),
+                                    h('button', {
+                                      type: 'button',
+                                      className: 'lw-cand-mini-btn',
+                                      onClick: () => setCandOpen(false),
+                                    }, '收起'))),
+                                candLoading
+                                  ? h('div', { className: 'lw-cand-state' }, '结合当前剧情与最近微信生成中…')
+                                  : candError
+                                    ? h('div', { className: 'lw-cand-state is-err' }, candError)
+                                    : h('div', { className: 'lw-cand-list' },
+                                        candidates.map((cand, idx) => h('div', { key: `cand-${idx}`, className: 'lw-cand-row' },
+                                          h('button', {
+                                            type: 'button',
+                                            className: 'lw-cand-pill' + (selectedCandIdx === idx ? ' is-selected' : ''),
+                                            disabled: busy,
+                                            title: '点击填入微信输入框',
+                                            onClick: () => handlePickCandidate(cand, idx),
+                                          },
+                                            cand.label ? h('span', { className: 'lw-cand-label' }, cand.label) : null,
+                                            h('span', { className: 'lw-cand-text' }, cand.text)),
+                                          h('button', {
+                                            type: 'button',
+                                            className: 'lw-cand-send',
+                                            disabled: busy,
+                                            title: '直接发送这条微信',
+                                            onClick: () => sendWechatPayload(cand.text, chatPhoto),
+                                          }, '↑')))))
+                            : null,
                           h('div', { className: 'lw-emoji-bar' },
-                            QUICK_EMOJIS.map(em => h('button', {
-                              key: em, type: 'button', className: 'lw-emoji-btn', disabled: busy,
-                              onClick: () => setChatDraft(prev => prev + em),
-                            }, em))),
+                            h('div', { className: 'lw-emoji-strip' },
+                              QUICK_EMOJIS.map(em => h('button', {
+                                key: em, type: 'button', className: 'lw-emoji-btn', disabled: busy,
+                                onClick: () => setChatDraft(prev => prev + em),
+                              }, em))),
+                            h('button', {
+                              type: 'button',
+                              className: 'lw-cand-trigger' + (candOpen ? ' is-open' : ''),
+                              disabled: busy || candLoading,
+                              title: candOpen ? '收起微信候选项' : '结合当前剧情与微信记录生成 3 条口语回复',
+                              onClick: handleToggleCandidates,
+                            }, candLoading ? '✨ 生成中…' : '✨ 候选项')),
                           chatPhoto.trim()
                             ? h('div', { className: 'lw-photo-chip' },
                                 h('span', { className: 'lw-photo-chip-txt' }, `📷 已选照片：${chatPhoto.trim()}`),
@@ -1341,6 +1615,7 @@ window.__ModuleLoader__.load({
                             : null,
                           h('div', { className: 'lw-composer' },
                             h('input', {
+                              ref: chatInputRef,
                               type: 'text', className: 'lw-pill-input',
                               placeholder: context.unavailableReason
                                 ? `林微${context.unavailableReason}（发后留作未读）…`

@@ -699,6 +699,131 @@ export function buildPhoneTurnReminder(
   return blocks.join('\n\n')
 }
 
+export function sanitizeWechatCandidateText(raw) {
+  let text = String(raw ?? '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return ''
+
+  const quotePairs = [
+    ['「', '」'],
+    ['『', '』'],
+    ['“', '”'],
+    ['"', '"'],
+    ['‘', '’'],
+    ["'", "'"],
+  ]
+
+  for (let pass = 0; pass < 4; pass++) {
+    const before = text
+    text = text
+      .replace(/^[\[【]\s*手机微信\s*[\]】]\s*/i, '')
+      .replace(/^(?:（[^）]{1,18}）|\([^)]{1,18}\))\s*/, '')
+      .replace(
+        /^(?:我?(?:拿起|掏出|打开|点开|低头看|低头刷|低头)?(?:手机)?(?:给林微)?(?:发了?条?微信|发消息|回微信|回消息|回复(?:林微)?)|(?:陈言|我))\s*[:：]\s*/,
+        '',
+      )
+      .trim()
+
+    for (const [open, close] of quotePairs) {
+      if (text.length >= 2 && text.startsWith(open) && text.endsWith(close)) {
+        text = text.slice(open.length, text.length - close.length).trim()
+      }
+    }
+    if (text === before) break
+  }
+
+  return cleanText(text, 120)
+}
+
+export function sanitizeWechatCandidates(rawList, maxCount = 3) {
+  const list = Array.isArray(rawList) ? rawList : []
+  const limit = Math.min(6, Math.max(1, Math.floor(Number(maxCount) || 3)))
+  const seen = new Set()
+  const out = []
+  for (const item of list) {
+    const rawText = typeof item === 'string' ? item : item?.text
+    const text = sanitizeWechatCandidateText(rawText)
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    const label = cleanText(typeof item === 'object' && item ? item.label || item.routeTag || '' : '', 24)
+    out.push(label ? { text, label } : { text })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+function formatWechatHistoryLines(messages, unreadFromLinwei = 0, limit = 8) {
+  const list = Array.isArray(messages) ? messages : []
+  if (!list.length) return []
+  const recent = list.slice(-limit)
+  let unreadLeft = Math.max(0, Math.floor(Number(unreadFromLinwei) || 0))
+  const unreadLinweiIds = new Set()
+  for (let i = list.length - 1; i >= 0 && unreadLeft > 0; i--) {
+    if (list[i]?.sender === 'linwei') {
+      unreadLinweiIds.add(list[i].id)
+      unreadLeft--
+    }
+  }
+  return recent.map(msg => {
+    const who = msg.sender === 'linwei' ? '林微' : '陈言'
+    const parts = []
+    if (msg.photo) parts.push(`[照片：${msg.photo}]`)
+    if (msg.text) parts.push(msg.text)
+    if (msg.emoji) parts.push(msg.emoji)
+    const content = parts.join(' ').trim() || '（空消息）'
+    let statusTag = ''
+    if (msg.sender === 'chenyan') {
+      statusTag = msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读'
+    } else if (unreadLinweiIds.has(msg.id)) {
+      statusTag = '未读'
+    } else {
+      statusTag = '已读'
+    }
+    return `- [${msg.gameTime || ''}] ${who}（${statusTag}）：${content}`
+  })
+}
+
+export function buildWechatCandidateGuidance(phoneState, context, count = 3) {
+  const state = sanitizePhoneState(phoneState)
+  const ctxInfo = context || extractLinweiPhoneContext(null)
+  const targetCount = Math.min(6, Math.max(1, Math.floor(Number(count) || 3)))
+  const historyLines = formatWechatHistoryLines(state.messages, state.unreadFromLinwei, 8)
+  const presenceDesc = ctxInfo.unavailableReason
+    ? `${ctxInfo.presence}（她此刻暂时看不到手机，发出的消息会先留作未读，等她回来/醒来再看）`
+    : `${ctxInfo.presence}（可随时看到并回复微信）`
+
+  const lines = [
+    '【手机微信候选项任务】',
+    `当前场景：玩家（陈言）正在手机微信界面里给林微发消息，而不是面对面写大段旁白。`,
+    `当前状态：${ctxInfo.gameTime}（${ctxInfo.weekday}）｜陈言在「${ctxInfo.heroLocation}」，林微在「${ctxInfo.linweiLocation}」｜林微在场状态：${presenceDesc}。`,
+    historyLines.length
+      ? `最近微信记录（按时间顺序，共 ${historyLines.length} 条）：\n${historyLines.join('\n')}`
+      : '最近微信记录：暂无历史微信，这是本局发出的第一条微信消息。',
+    '',
+    `请结合完整剧情脉络与上述微信上下文，为玩家生成 ${targetCount} 条不同风格（例如：温和关心 / 轻巧调侃 / 顺手约时间或日常分享）的简短自然微信口语回复：`,
+    '1. 每条候选项都必须是可以直接发出的纯微信对话原文，长度以 10~45 字为宜，可自然带 0~1 个 emoji；',
+    '2. 严格禁止包含「我拿起手机」「低头打字」「给林微发微信：」「[手机微信]」等旁白、动作描写或标签前缀，也不要在外层套引号；',
+    '3. 贴合当前两人的关系阶段、时间地点与林微在场状态（如她在洗浴中或已入睡，可自然叮嘱洗完/醒了再回）。',
+  ]
+  return lines.join('\n')
+}
+
+export function buildPhoneCandidateSection(phoneState, context) {
+  const state = sanitizePhoneState(phoneState)
+  if (!state.messages.length) return ''
+  const ctxInfo = context || extractLinweiPhoneContext(null)
+  const recentLines = formatWechatHistoryLines(state.messages, state.unreadFromLinwei, 3)
+  if (!recentLines.length) return ''
+  const unreadHint =
+    state.unreadFromLinwei > 0 ? `（林微有 ${state.unreadFromLinwei} 条未读微信）` : ''
+  return [
+    `[随身手机 · 近期微信参考] 林微当前${ctxInfo.presence}${unreadHint}，最近微信：`,
+    ...recentLines,
+  ].join('\n')
+}
+
 export function parsePlayerPhoneInput(input) {
   const trimmed = String(input || '').trim()
   if (!trimmed) return null
@@ -1539,6 +1664,25 @@ export function registerLinweiPhoneModule(ctx) {
     })
   }
 
+  // 2.5 主对话原生候选项的极简微信参考（无微信时 0 Token 返回空字符串）
+  if (typeof tavern.candidateSection === 'function') {
+    try {
+      tavern.candidateSection({
+        name: 'linwei-phone-recent',
+        async text({ gameId, turn } = {}) {
+          if (!gameId) return ''
+          return withGameLock(gameId, async () => {
+            const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
+            const { state, head } = await loadPhoneState(gameId, requestedTurn, { allowAutoCommit: false })
+            if (!state?.messages?.length) return ''
+            const context = await readCurrentContext(gameId, requestedTurn || head.turn)
+            return buildPhoneCandidateSection(state, context)
+          })
+        },
+      })
+    } catch {}
+  }
+
   // 3. 时间线回退 / 重生成 / 切版本 / 结算同步
   const invalidateGame = async gameId => {
     if (!gameId) return
@@ -1746,6 +1890,39 @@ export function registerLinweiPhoneModule(ctx) {
         await persistPhoneState(gameId, next, context, { head, reason: 'wechat-read' })
         return { ok: true, phone: next, context }
       })
+    })
+
+    reg('phone:candidates', async ({ gameId, count = 3 } = {}) => {
+      if (!gameId) return { ok: false, error: '缺少 gameId' }
+      if (typeof tavern.generateCandidates !== 'function') {
+        return { ok: false, error: '当前宿主版本暂不支持原生候选项生成接口' }
+      }
+      const targetCount = Math.min(6, Math.max(1, Math.floor(Number(count) || 3)))
+      try {
+        // 先持锁读取最新手机状态与上下文，随后立即释放锁再发起耗时的候选项生成（避免与 candidateSection 重入死锁）
+        const { state, context } = await withGameLock(gameId, async () => {
+          const loaded = await loadPhoneState(gameId, null, { allowAutoCommit: false })
+          const ctxInfo = await readCurrentContext(gameId, loaded.head.turn)
+          return { state: loaded.state, context: ctxInfo }
+        })
+        const guidance = buildWechatCandidateGuidance(state, context, targetCount)
+        const raw = await tavern.generateCandidates({
+          gameId,
+          guidance,
+          count: targetCount,
+          transient: true,
+        })
+        const candidates = sanitizeWechatCandidates(raw?.candidates || raw?.choices, targetCount)
+        if (!candidates.length) {
+          return { ok: false, error: '未能生成有效的微信候选项，请稍后重试' }
+        }
+        return { ok: true, candidates }
+      } catch (err) {
+        return {
+          ok: false,
+          error: String(err?.message || err || '生成微信候选项失败'),
+        }
+      }
     })
 
     reg('phone:wechat-send', async ({ gameId, text, photo } = {}) => {
