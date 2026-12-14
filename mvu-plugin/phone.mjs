@@ -180,6 +180,11 @@ function cleanText(value, maxLen) {
     .slice(0, maxLen)
 }
 
+function normalizeToolSender(rawSender) {
+  const s = String(rawSender ?? '').trim().toLowerCase()
+  return s === 'player' || s === 'chenyan' ? 'player' : 'linwei'
+}
+
 function joinPhotoText(photo, text, quoteText = true) {
   const p = photo ? `[照片：${photo}]` : ''
   const t = text ? (quoteText ? `「${text}」` : text) : ''
@@ -279,7 +284,7 @@ export function sanitizePhoneState(raw) {
     .slice(-PHONE_MAX_MESSAGES)
     .map((item, idx) => ({
       id: cleanText(item.id, 64) || `msg_${idx + 1}`,
-      sender: item.sender === 'chenyan' ? 'chenyan' : 'linwei',
+      sender: item.sender === 'chenyan' || item.sender === 'player' ? 'chenyan' : 'linwei',
       text: cleanText(item.text, 800),
       photo: cleanText(item.photo, 200),
       emoji: cleanText(item.emoji, 16),
@@ -295,7 +300,7 @@ export function sanitizePhoneState(raw) {
     .filter(item => item && typeof item === 'object' && (cleanText(item.text, 600) || cleanText(item.photo, 200)))
     .slice(0, PHONE_MAX_MOMENTS)
     .map((item, idx) => {
-      const author = item.author === 'chenyan' ? 'chenyan' : 'linwei'
+      const author = item.author === 'chenyan' || item.author === 'player' ? 'chenyan' : 'linwei'
       const likes = Array.isArray(item.likes)
         ? [...new Set(item.likes.map(v => cleanText(v, 24)).filter(Boolean))].slice(0, 20)
         : []
@@ -304,7 +309,7 @@ export function sanitizePhoneState(raw) {
             .filter(c => c && typeof c === 'object' && cleanText(c.text, 300))
             .slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
             .map((c, cIdx) => {
-              const cAuthor = c.author === 'chenyan' ? 'chenyan' : 'linwei'
+              const cAuthor = c.author === 'chenyan' || c.author === 'player' ? 'chenyan' : 'linwei'
               return {
                 id: cleanText(c.id, 64) || `cmt_${idx + 1}_${cIdx + 1}`,
                 author: cAuthor,
@@ -371,85 +376,96 @@ export function sanitizePhoneState(raw) {
   return { version: 1, messages, moments, album, unreadFromLinwei, lastProactiveTurn }
 }
 
-/**
- * [前台工具：phone_wechat]
- * 林微通过微信给陈言发/回一条消息（支持单轮连发）：
- * - 若林微处于洗浴中/已入睡且未显式 force，则温和拦截，避免脏数据；
- * - 正常发送时自动附带当前游戏内时间，并把此前未读的陈言微信全部标为已读。
- */
+/** [前台工具：phone_wechat] 支持 sender: "linwei" | "player"（默认 "linwei"），林微洗浴/入睡拦截，陈言不受拦截并可被同轮林微回复标为已读 */
 export function applyLinweiWechatTool(
   currentState,
   args = {},
   ctxInfo = extractLinweiPhoneContext(null),
   options = {},
 ) {
+  const toolSender = normalizeToolSender(args?.sender)
+  const isPlayer = toolSender === 'player'
   const text = cleanText(args?.text, 800)
   const photo = cleanText(args?.photo, 200)
   const emoji = cleanText(args?.emoji, 16)
   if (!text && !photo) {
     return { ok: false, error: '消息内容 text 与照片描述 photo 不能同时为空。', state: sanitizePhoneState(currentState) }
   }
-  if (ctxInfo.unavailableReason && args?.force !== true) {
+  if (!isPlayer && ctxInfo.unavailableReason && args?.force !== true) {
     return blockedPhoneResult(currentState, ctxInfo, '暂时不便看手机或回复微信。请等她忙完/睡醒后再处理未读消息。')
   }
 
   const next = sanitizePhoneState(currentState)
   let markedReadCount = 0
-  for (const msg of next.messages) {
-    if (msg.sender === 'chenyan' && msg.status === 'unread') {
-      msg.status = 'read'
-      msg.heldReason = ''
-      markedReadCount += 1
+  if (!isPlayer) {
+    for (const msg of next.messages) {
+      if (msg.sender === 'chenyan' && msg.status === 'unread') {
+        msg.status = 'read'
+        msg.heldReason = ''
+        markedReadCount += 1
+      }
     }
   }
 
   const message = {
     id: makeId('msg'),
-    sender: 'linwei',
+    sender: isPlayer ? 'chenyan' : 'linwei',
     text,
     photo,
     emoji,
     gameTime: ctxInfo.gameTime,
     day: ctxInfo.day,
     clock: ctxInfo.clock,
-    status: 'read',
-    heldReason: '',
+    status: isPlayer ? 'unread' : 'read',
+    heldReason: isPlayer ? ctxInfo.unavailableReason || '' : '',
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
-  if (photo) appendAlbumPhoto(next, { caption: photo, time: ctxInfo.gameTime, location: ctxInfo.linweiLocation, source: 'linwei' })
+  if (photo) {
+    appendAlbumPhoto(next, {
+      caption: photo,
+      time: ctxInfo.gameTime,
+      location: isPlayer ? ctxInfo.heroLocation : ctxInfo.linweiLocation,
+      source: isPlayer ? 'player' : 'linwei',
+    })
+  }
+  if (isPlayer) {
+    next.unreadFromLinwei = 0
+    return {
+      ok: true,
+      sender: 'player',
+      state: next,
+      message,
+      markedReadCount: 0,
+      held: Boolean(ctxInfo.unavailableReason),
+      heldReason: ctxInfo.unavailableReason || '',
+    }
+  }
   next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
   markProactiveState(next, options, false)
-
-  return {
-    ok: true,
-    state: next,
-    message,
-    markedReadCount,
-  }
+  return { ok: true, sender: 'linwei', state: next, message, markedReadCount }
 }
 
-/**
- * [前台工具：phone_moment]
- * 林微的朋友圈统一工具（post / like / comment）：
- * - 若林微处于洗浴中/已入睡且未显式 force，则温和拦截，避免脏数据；
- * - 支持发新朋友圈、给指定朋友圈点赞（幂等）、或评论指定朋友圈，并同步标为林微已查看。
- */
+/** [前台工具：phone_moment] 支持 post/like/comment 与 sender: "linwei" | "player"（默认 "linwei"） */
 export function applyLinweiMomentTool(
   currentState,
   args = {},
   ctxInfo = extractLinweiPhoneContext(null),
   options = {},
 ) {
+  const toolSender = normalizeToolSender(args?.sender)
+  const isPlayer = toolSender === 'player'
   const action = cleanText(args?.action, 16)
   if (!['post', 'like', 'comment'].includes(action)) {
     return { ok: false, error: 'action 只能是 post、like 或 comment。', state: sanitizePhoneState(currentState) }
   }
-  if (ctxInfo.unavailableReason && args?.force !== true) {
+  if (!isPlayer && ctxInfo.unavailableReason && args?.force !== true) {
     return blockedPhoneResult(currentState, ctxInfo, '暂时不便刷或发朋友圈。')
   }
 
   const next = sanitizePhoneState(currentState)
+  const actorAuthor = isPlayer ? 'chenyan' : 'linwei'
+  const actorName = isPlayer ? '陈言' : '林微'
 
   if (action === 'post') {
     const text = cleanText(args?.text, 600)
@@ -458,8 +474,8 @@ export function applyLinweiMomentTool(
     const location = cleanText(args?.location, 40)
     const moment = {
       id: makeId('mom'),
-      author: 'linwei',
-      authorName: '林微',
+      author: actorAuthor,
+      authorName: actorName,
       text,
       photo,
       location,
@@ -468,43 +484,42 @@ export function applyLinweiMomentTool(
       clock: ctxInfo.clock,
       likes: [],
       comments: [],
-      seenByLinwei: true,
+      seenByLinwei: !isPlayer,
       createdAt: new Date().toISOString(),
     }
     next.moments = [moment, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
-    if (photo) appendAlbumPhoto(next, { caption: photo, time: ctxInfo.gameTime, location: location || ctxInfo.linweiLocation, source: 'linwei' })
-    markProactiveState(next, options, true)
-    return { ok: true, action: 'post', state: next, moment }
+    if (photo) {
+      appendAlbumPhoto(next, {
+        caption: photo,
+        time: ctxInfo.gameTime,
+        location: location || (isPlayer ? ctxInfo.heroLocation : ctxInfo.linweiLocation),
+        source: isPlayer ? 'player' : 'linwei',
+      })
+    }
+    if (!isPlayer) markProactiveState(next, options, true)
+    return { ok: true, sender: toolSender, action: 'post', state: next, moment }
   }
 
   const momentId = cleanText(args?.momentId, 64)
   const target = next.moments.find(item => item.id === momentId)
-  if (!target) {
-    return { ok: false, error: `找不到编号为 ${momentId || '(空)'} 的朋友圈动态。`, state: next }
-  }
+  if (!target) return { ok: false, error: `找不到编号为 ${momentId || '(空)'} 的朋友圈动态。`, state: next }
 
   if (action === 'like') {
-    if (!target.likes.includes('林微')) {
-      target.likes = [...target.likes, '林微']
+    if (!target.likes.includes(actorName)) target.likes = [...target.likes, actorName]
+    if (!isPlayer) {
+      target.seenByLinwei = true
+      markProactiveState(next, options, true)
     }
-    target.seenByLinwei = true
-    markProactiveState(next, options, true)
-    return { ok: true, action: 'like', state: next, moment: target }
+    return { ok: true, sender: toolSender, action: 'like', state: next, moment: target }
   }
 
   const text = cleanText(args?.text, 300)
   if (!text) return { ok: false, error: '评论朋友圈时 text 不能为空。', state: next }
-  const comment = {
-    id: makeId('cmt'),
-    author: 'linwei',
-    authorName: '林微',
-    text,
-    gameTime: ctxInfo.gameTime,
-  }
+  const comment = { id: makeId('cmt'), author: actorAuthor, authorName: actorName, text, gameTime: ctxInfo.gameTime }
   target.comments = [...target.comments, comment].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
-  target.seenByLinwei = true
-  markProactiveState(next, options, true)
-  return { ok: true, action: 'comment', state: next, moment: target, comment }
+  target.seenByLinwei = !isPlayer
+  if (!isPlayer) markProactiveState(next, options, true)
+  return { ok: true, sender: toolSender, action: 'comment', state: next, moment: target, comment }
 }
 
 /**
@@ -699,12 +714,51 @@ export function applyPlayerAlbumSnap(
   }
 }
 
+const PHONE_WECHAT_TURN_GUIDE = [
+  '【手机微信互动模式 · 二选一分支指令】',
+  '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
+  '- 分支 A · 通过手机回复（最常见）：',
+  '  1. 必须实际调用 `phone_wechat` 工具发送微信消息（默认 `sender: "linwei"`，只有调用工具才会真正发到玩家手机并消除未读状态）——完全根据当下情境与情绪，模仿真实人类的微信聊天习惯，可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
+  '  2. 系统会自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片，按工具调用发生的精确位置就地内嵌渲染在正文里，并同步到玩家随身手机；**严禁在正文里手写复述、抄录或用引用块写出微信消息原文或照片描述**；',
+  '  3. 正文只需自然写出 1~3 句简短的现场动作、神态或场景续写（可在调用工具前先写一句她拿起手机/低头打字的动作，也可在调用工具后顺手补一句发完消息后的神态或现实场景衔接，让手机聊天与现实画面丝滑衔接，不铺陈冗长环境散文）。',
+  '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
+  '  1. 不调用 phone_wechat；',
+  '  2. 改为输出正常正文，生动描写她看到消息后为何不回、或直接抬头开口回应你的真实反应。',
+  '- 防重复与防抢控制权：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机微信]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送，也严禁擅自替陈言编造玩家未表达过的微信内容。',
+].join('\n')
+
+const PHONE_MOMENT_TURN_GUIDE = [
+  '【手机朋友圈互动模式 · 二选一分支指令】',
+  '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
+  '- 分支 A · 通过手机互动（最常见）：',
+  '  1. 必须实际调用 `phone_moment`（like / comment / post）或 `phone_wechat` 工具回应（默认 `sender: "linwei"`，条数与长短不限；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片），只有真正调用工具才会同步到玩家手机；',
+  '  2. 系统会自动把你通过工具发出的朋友圈动态、评论、点赞、拍立得照片或微信消息，按调用位置就地内嵌渲染在正文里；**严禁在正文里手写复述或用引用块抄录朋友圈文案、评论或微信原文**；',
+  '  3. 正文只需自然衔接 1~3 句简短的现场动作、神态或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）。',
+  '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
+  '  1. 不调用 phone_moment / phone_wechat；',
+  '  2. 改为输出正常正文，生动描写她刷到这条动态后的真实神态或当面反应。',
+  '- 防重复与防抢控制权：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机朋友圈]` 前缀），该动态/评论已写入手机，**严禁**再传 `sender: "player"` 重复发送，也严禁擅自替陈言编造玩家未表达过的朋友圈互动。',
+].join('\n')
+
+const PHONE_NATURAL_PLAYER_REGEX =
+  /(?:(?:发|回|给林微发|给她发).{0,8}(?:微信|消息|照片)|(?:微信|手机).{0,6}(?:问|说|发|回)|发.{0,6}朋友圈|朋友圈.{0,6}(?:点赞|评论|发))/i
+
+function buildNaturalPlayerSyncGuide(ctxInfo) {
+  const unavailableTip = ctxInfo.unavailableReason
+    ? `林微此刻${ctxInfo.unavailableReason}不便看手机，陈言发出的消息会保持未读，切勿以 \`sender: "linwei"\` 回复。`
+    : '若林微随后要通过手机回复或互动，可再以默认 `sender: "linwei"` 调用 `phone_wechat` / `phone_moment`（会自动将陈言刚才的未读消息标为已读）。'
+  return [
+    '【随身手机 · 玩家自然语言同步指引】',
+    '- 玩家本轮在主输入框用自然语言描述了陈言发微信/照片或发朋友圈/点赞/评论：请先调用 `phone_wechat` 或 `phone_moment` 并传 `sender: "player"`，忠实按玩家表达的内容帮陈言同步写入手机并就地渲染内嵌卡片（严禁擅自替陈言编造玩家从未表达过的内容，不抢玩家控制权）。',
+    `- ${unavailableTip}`,
+  ].join('\n')
+}
+
 /**
  * [动态上下文提醒（0 Token 静默门控）]
- * 1. 若本轮输入以 `[手机微信]` 或 `[手机朋友圈]` 开头，动态注入「手机互动模式 · 二选一分支指令」；
- * 2. 当林微清醒（非洗浴/非入睡），且手机里有陈言的未读微信或未查看的朋友圈新动态/评论时，追加未读提醒；
- * 3. 普通剧情轮次无未读时，若林微清醒、距上次主动互动满 3 轮冷却、且处于「各自独处」或「新时段/日程生活节点」，
- *    轻柔注入「自主互动」提示；其余情况返回空串（0 Token 静默）。
+ * 1. `[手机微信]` / `[手机朋友圈]` 注入二选一分支与防重复约束；主输入框自然语言发手机行为注入 player 同步指引；
+ * 2. 林微清醒且有未读消息/未看朋友圈时追加提醒；
+ * 3. 普通轮次满 3 轮冷却且各自独处/生活节点时轻柔注入自主互动提示；其余 0 Token 静默。
  */
 export function buildPhoneTurnReminder(
   currentState,
@@ -718,33 +772,11 @@ export function buildPhoneTurnReminder(
   const blocks = []
 
   if (isWechatTurn) {
-    blocks.push(
-      [
-        '【手机微信互动模式 · 二选一分支指令】',
-        '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
-        '- 分支 A · 通过手机回复（最常见）：',
-        '  1. 必须实际调用 `phone_wechat` 工具发送微信消息（只有调用工具才会真正发到玩家手机并消除未读状态）——完全根据当下情境与情绪，模仿真实人类的微信聊天习惯，可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
-        '  2. 系统会自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片，按工具调用发生的精确位置就地内嵌渲染在正文里，并同步到玩家随身手机；**严禁在正文里手写复述、抄录或用引用块写出微信消息原文或照片描述**；',
-        '  3. 正文只需自然写出 1~3 句简短的现场动作、神态或场景续写（可在调用工具前先写一句她拿起手机/低头打字的动作，也可在调用工具后顺手补一句发完消息后的神态或现实场景衔接，让手机聊天与现实画面丝滑衔接，不铺陈冗长环境散文）。',
-        '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
-        '  1. 不调用 phone_wechat；',
-        '  2. 改为输出正常正文，生动描写她看到消息后为何不回、或直接抬头开口回应你的真实反应。',
-      ].join('\n'),
-    )
+    blocks.push(PHONE_WECHAT_TURN_GUIDE)
   } else if (isMomentTurn) {
-    blocks.push(
-      [
-        '【手机朋友圈互动模式 · 二选一分支指令】',
-        '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
-        '- 分支 A · 通过手机互动（最常见）：',
-        '  1. 必须实际调用 `phone_moment`（like / comment / post）或 `phone_wechat` 工具回应（条数与长短不限；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片），只有真正调用工具才会同步到玩家手机；',
-        '  2. 系统会自动把你通过工具发出的朋友圈动态、评论、点赞、拍立得照片或微信消息，按调用位置就地内嵌渲染在正文里；**严禁在正文里手写复述或用引用块抄录朋友圈文案、评论或微信原文**；',
-        '  3. 正文只需自然衔接 1~3 句简短的现场动作、神态或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）。',
-        '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
-        '  1. 不调用 phone_moment / phone_wechat；',
-        '  2. 改为输出正常正文，生动描写她刷到这条动态后的真实神态或当面反应。',
-      ].join('\n'),
-    )
+    blocks.push(PHONE_MOMENT_TURN_GUIDE)
+  } else if (PHONE_NATURAL_PLAYER_REGEX.test(trimmedInput)) {
+    blocks.push(buildNaturalPlayerSyncGuide(ctxInfo))
   }
 
   if (!ctxInfo.unavailableReason) {
@@ -782,7 +814,7 @@ export function buildPhoneTurnReminder(
       const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
       if (cooldownOk && sceneTrigger) {
         blocks.push(
-          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述）；若当下没什么想发，完全不必勉强，照常写正文即可。',
+          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动以林微身份（默认 `sender: "linwei"`）调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述；严禁擅自传 `sender: "player"` 替陈言编造玩家未表达的消息或动态）；若当下没什么想发，完全不必勉强，照常写正文即可。',
         )
       }
     }
@@ -1111,6 +1143,7 @@ export function buildInlineAnchorFromPrefix(replyPrefix = '') {
 }
 
 export function buildWechatMediaItem(message, { anchor = '', anchorPoint = { para: 0, end: 0 } } = {}) {
+  const isPlayer = message?.sender === 'chenyan' || message?.sender === 'player'
   return {
     kind: PHONE_MEDIA_WECHAT_KIND,
     status: 'ready',
@@ -1118,8 +1151,8 @@ export function buildWechatMediaItem(message, { anchor = '', anchorPoint = { par
     anchorPoint,
     data: {
       id: String(message?.id || ''),
-      sender: 'linwei',
-      senderName: '林微',
+      sender: isPlayer ? 'player' : 'linwei',
+      senderName: isPlayer ? '陈言' : '林微',
       text: String(message?.text || ''),
       photo: String(message?.photo || ''),
       emoji: String(message?.emoji || ''),
@@ -1134,6 +1167,13 @@ export function buildMomentMediaItem(res, ctxInfo = {}, { anchor = '', anchorPoi
   const action = String(res?.action || 'post')
   const moment = res?.moment || {}
   const comment = res?.comment || {}
+  const isPlayer =
+    res?.sender === 'player' ||
+    res?.sender === 'chenyan' ||
+    (action === 'post' && (moment.author === 'chenyan' || moment.author === 'player')) ||
+    (action === 'comment' && (comment.author === 'chenyan' || comment.author === 'player'))
+  const actor = isPlayer ? 'player' : 'linwei'
+  const actorName = isPlayer ? '陈言' : '林微'
   return {
     kind: PHONE_MEDIA_MOMENT_KIND,
     status: 'ready',
@@ -1141,8 +1181,9 @@ export function buildMomentMediaItem(res, ctxInfo = {}, { anchor = '', anchorPoi
     anchorPoint,
     data: {
       action,
-      actor: 'linwei',
-      actorName: '林微',
+      sender: actor,
+      actor,
+      actorName,
       momentId: String(moment.id || ''),
       momentAuthorName: String(moment.authorName || ''),
       momentText: cleanText(moment.text, 160),
@@ -1701,14 +1742,20 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_wechat',
       description:
-        '林微通过手机微信给陈言发或回一条消息（支持单轮连发、纯文字模拟发照片，自动附带当前游戏时间并把陈言此前未读微信标为已读）。',
+        '通过手机微信发送或回复一条消息（默认以林微身份发给陈言；仅当玩家在主输入框用自然语言描述陈言发微信/照片时，可传 sender: "player" 帮陈言同步到手机；支持单轮连发、纯文字模拟发照片，林微回复时自动把陈言此前未读微信标为已读）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
+          sender: {
+            type: 'string',
+            enum: ['linwei', 'player'],
+            description:
+              '发送方身份，默认 "linwei"（林微）。仅当玩家在主输入框用自然语言描述了陈言发微信/照片时，才可传 "player"（陈言）同步到手机；若本轮输入已带 [手机微信] 前缀则严禁再传 "player"。',
+          },
           text: {
             type: 'string',
-            description: '微信消息正文（贴合林微日常口吻，可短可长，最多 800 字；若已填 photo 可留空）',
+            description: '微信消息正文（贴合发送方日常口吻，可短可长，最多 800 字；若已填 photo 可留空）',
           },
           photo: {
             type: 'string',
@@ -1725,9 +1772,11 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_wechat】',
-        '- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。',
+        '- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（默认 sender="linwei"，可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。',
+        '- 仅当玩家在主输入框用自然语言描述了陈言发微信/照片（例如「我给林微发微信问她晚上吃什么」）时，才可传 `sender: "player"` 帮陈言同步写入手机并在正文就地渲染内嵌卡片。',
+        '- 防重复与防抢控制权：若玩家本轮已经通过右侧手机 UI 直接发送（输入带有 `[手机微信]` / `[手机朋友圈]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送；严禁擅自替陈言编造玩家从未表达过的微信内容（不抢玩家控制权）。',
         '- 工具发出的微信消息与拍立得照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。',
-        '- 若林微此刻正在洗浴中或已入睡，切勿调用手机工具；若收到手机未读提醒且剧情自然，可顺手回复。',
+        '- 若林微此刻正在洗浴中或已入睡，切勿以 `sender: "linwei"` 调用手机工具；若玩家在主输入框描述陈言给林微发微信，仍可传 `sender: "player"` 写入未读消息，等林微忙完/醒后再回。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
@@ -1738,8 +1787,9 @@ export function registerLinweiPhoneModule(ctx) {
           const context = await readCurrentContext(gameId, activeTurn)
           const state = await loadActiveTurnWorkingState(gameId, head, activeTurn, context)
           const meta = turnInputMeta.get(gameId)
+          const isPlayerSender = normalizeToolSender(args?.sender) === 'player'
           const hasUnread = state.messages.some(m => m.sender === 'chenyan' && m.status === 'unread')
-          const markProactive = !meta?.isPhoneTurn && !hasUnread
+          const markProactive = !isPlayerSender && !meta?.isPhoneTurn && !hasUnread
           const res = applyLinweiWechatTool(state, args, context, {
             markProactive,
             proactiveTurn: activeTurn,
@@ -1764,9 +1814,11 @@ export function registerLinweiPhoneModule(ctx) {
           await publishStreamingMediaSafe(gameId, activeTurn, mediaItem)
           return JSON.stringify({
             ok: true,
+            sender: res.sender || 'linwei',
             gameTime: context.gameTime,
             messageId: res.message.id,
             markedReadCount: res.markedReadCount,
+            ...(res.held ? { held: true, heldReason: res.heldReason } : {}),
           })
         })
       },
@@ -1775,12 +1827,18 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_moment',
       description:
-        '林微操作手机朋友圈的统一工具：支持发朋友圈（post，可附带纯文字照片描述 photo）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）。',
+        '操作手机朋友圈的统一工具：支持发朋友圈（post，可附带纯文字照片描述 photo）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）；默认以林微身份操作，仅当玩家在主输入框用自然语言描述陈言发朋友圈/点赞/评论时可传 sender: "player" 同步。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['action'],
         properties: {
+          sender: {
+            type: 'string',
+            enum: ['linwei', 'player'],
+            description:
+              '操作方身份，默认 "linwei"（林微）。仅当玩家在主输入框用自然语言描述了陈言发朋友圈/点赞/评论时，才可传 "player"（陈言）同步到手机；若本轮输入已带 [手机朋友圈] 前缀则严禁再传 "player"。',
+          },
           action: {
             type: 'string',
             enum: ['post', 'like', 'comment'],
@@ -1802,7 +1860,9 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_moment】',
-        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时，必须实际调用 phone_moment（发动态时可按需附带 photo 模拟配图）；工具结果会自动内嵌渲染在正文对应位置，严禁在正文里手写复述朋友圈内容；无相关剧情时无需主动调用。',
+        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时，必须实际调用 phone_moment（默认 sender="linwei"，发动态时可按需附带 photo 模拟配图）；工具结果会自动内嵌渲染在正文对应位置，严禁在正文里手写复述朋友圈内容；无相关剧情时无需主动调用。',
+        '- 仅当玩家在主输入框用自然语言描述了陈言发朋友圈、点赞或评论时，才可传 `sender: "player"` 帮陈言同步到手机并渲染内嵌卡片。',
+        '- 防重复与防抢控制权：若玩家本轮输入带有 `[手机朋友圈]` / `[手机微信]` 前缀（已通过右侧手机 UI 直接发送），**严禁**再传 `sender: "player"` 重复发送；严禁擅自替陈言编造玩家从未表达过的朋友圈动态、点赞或评论（不抢玩家控制权）。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
@@ -1813,7 +1873,8 @@ export function registerLinweiPhoneModule(ctx) {
           const context = await readCurrentContext(gameId, activeTurn)
           const state = await loadActiveTurnWorkingState(gameId, head, activeTurn, context)
           const meta = turnInputMeta.get(gameId)
-          const markProactive = !meta?.isPhoneTurn
+          const isPlayerSender = normalizeToolSender(args?.sender) === 'player'
+          const markProactive = !isPlayerSender && !meta?.isPhoneTurn
           const res = applyLinweiMomentTool(state, args, context, {
             markProactive,
             proactiveTurn: activeTurn,
@@ -1838,6 +1899,7 @@ export function registerLinweiPhoneModule(ctx) {
           await publishStreamingMediaSafe(gameId, activeTurn, mediaItem)
           return JSON.stringify({
             ok: true,
+            sender: res.sender || 'linwei',
             action: res.action,
             momentId: res.moment?.id || '',
             gameTime: context.gameTime,

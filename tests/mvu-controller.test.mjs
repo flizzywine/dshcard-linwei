@@ -4470,3 +4470,414 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
   assert.equal(backTo1.context.day, 1)
   assert.equal(backTo1.context.heroLocation, '客厅画架')
 })
+
+test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同轮已读联动、洗浴未读保持、内嵌锚点流式+结算与重生成/回退对齐、client.js 绿色卡片渲染）', async () => {
+  const awakeCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '公司', 林微位置: '开放厨房' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  })
+  const bathCtx = extractLinweiPhoneContext({
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '22:10', 主角位置: '客厅沙发', 林微位置: '浴室' },
+      日程: { 林微在场状态: '洗浴中' },
+    }),
+  })
+
+  // 1. 纯逻辑：phone_wechat({ sender: 'player' }) 含照片入相册与按 caption 去重 + 同轮林微回复自动标已读
+  const init = createInitialPhoneState()
+  const initAlbumCount = init.album.length
+  const pWechat1 = applyLinweiWechatTool(
+    init,
+    {
+      sender: 'player',
+      text: '晚上想吃什么？我顺路买菜',
+      photo: '公司楼下晚霞映在玻璃幕墙上的橘色倒影',
+      emoji: '🌇',
+    },
+    awakeCtx,
+  )
+  assert.equal(pWechat1.ok, true)
+  assert.equal(pWechat1.sender, 'player')
+  assert.equal(pWechat1.message.sender, 'chenyan')
+  assert.equal(pWechat1.message.status, 'unread')
+  assert.equal(pWechat1.message.photo, '公司楼下晚霞映在玻璃幕墙上的橘色倒影')
+  assert.equal(pWechat1.state.album.length, initAlbumCount + 1)
+  assert.equal(pWechat1.state.album[0].source, 'player')
+  assert.equal(pWechat1.state.album[0].location, '公司')
+
+  // 重复发同一张照片（纯图不配文字）→ 相册按 caption 去重不重复入库
+  const pWechat2 = applyLinweiWechatTool(
+    pWechat1.state,
+    { sender: 'player', photo: '公司楼下晚霞映在玻璃幕墙上的橘色倒影' },
+    awakeCtx,
+  )
+  assert.equal(pWechat2.ok, true)
+  assert.equal(pWechat2.state.album.length, initAlbumCount + 1, '相同 caption 照片应去重')
+  assert.equal(pWechat2.state.messages.filter(m => m.sender === 'chenyan' && m.status === 'unread').length, 2)
+
+  // 同轮后续林微调用 phone_wechat({ sender: 'linwei' }) 回复 → 自动把前面陈言未读消息全部标为已读
+  const lReply = applyLinweiWechatTool(
+    pWechat2.state,
+    { sender: 'linwei', text: '想吃番茄牛腩！晚霞真好看' },
+    awakeCtx,
+  )
+  assert.equal(lReply.ok, true)
+  assert.equal(lReply.sender, 'linwei')
+  assert.equal(lReply.markedReadCount, 2)
+  assert.equal(lReply.state.messages.filter(m => m.sender === 'chenyan' && m.status === 'unread').length, 0)
+
+  // 林微处于洗浴中时：陈言仍可发微信并保持未读，林微回复仍被温和拦截
+  const pBathWechat = applyLinweiWechatTool(
+    lReply.state,
+    { sender: 'player', text: '我先去阳台收衣服，你洗完澡喊我' },
+    bathCtx,
+  )
+  assert.equal(pBathWechat.ok, true)
+  assert.equal(pBathWechat.held, true)
+  assert.equal(pBathWechat.heldReason, '洗浴中')
+  assert.equal(pBathWechat.message.status, 'unread')
+  assert.equal(pBathWechat.message.heldReason, '洗浴中')
+  const lBathBlocked = applyLinweiWechatTool(
+    pBathWechat.state,
+    { sender: 'linwei', text: '好' },
+    bathCtx,
+  )
+  assert.equal(lBathBlocked.ok, false)
+  assert.equal(lBathBlocked.blocked, true)
+  assert.equal(pBathWechat.state.messages.at(-1).status, 'unread', '林微不便看手机时陈言消息应保持未读')
+
+  // 2. 纯逻辑：phone_moment({ sender: 'player' }) 支持发动态（含配图入相册）、点赞与评论
+  const pMomPost = applyLinweiMomentTool(
+    init,
+    {
+      sender: 'player',
+      action: 'post',
+      text: '终于下班了，去买点热乎的夜宵',
+      photo: '傍晚街角暖黄路灯下的热气腾腾小吃摊',
+      location: '街区商店',
+    },
+    awakeCtx,
+  )
+  assert.equal(pMomPost.ok, true)
+  assert.equal(pMomPost.sender, 'player')
+  assert.equal(pMomPost.moment.author, 'chenyan')
+  assert.equal(pMomPost.moment.authorName, '陈言')
+  assert.equal(pMomPost.moment.seenByLinwei, false)
+  assert.equal(pMomPost.state.album[0].caption, '傍晚街角暖黄路灯下的热气腾腾小吃摊')
+  assert.equal(pMomPost.state.album[0].source, 'player')
+
+  // 陈言给林微朋友圈点赞（幂等）与评论，即使林微在洗浴中也可正常写入
+  const pMomLike = applyLinweiMomentTool(
+    pMomPost.state,
+    { sender: 'player', action: 'like', momentId: 'mom_init_2' },
+    bathCtx,
+  )
+  assert.equal(pMomLike.ok, true)
+  assert.equal(pMomLike.sender, 'player')
+  assert.ok(pMomLike.moment.likes.includes('陈言'))
+  const pMomComment = applyLinweiMomentTool(
+    pMomLike.state,
+    { sender: 'player', action: 'comment', momentId: 'mom_init_2', text: '周末带我一起去尝尝手冲' },
+    bathCtx,
+  )
+  assert.equal(pMomComment.ok, true)
+  assert.equal(pMomComment.sender, 'player')
+  assert.equal(pMomComment.comment.author, 'chenyan')
+  assert.equal(pMomComment.comment.authorName, '陈言')
+  assert.equal(pMomComment.moment.seenByLinwei, false)
+
+  // 3. 提示词防重复与自然语言同步指引校验
+  const naturalReminder = buildPhoneTurnReminder(init, awakeCtx, '我掏出手机给林微发微信问她晚上吃什么', 2)
+  assert.ok(naturalReminder.includes('sender: "player"'))
+  assert.ok(naturalReminder.includes('不抢玩家控制权'))
+  const bathNaturalReminder = buildPhoneTurnReminder(init, bathCtx, '我给林微发微信说先睡了', 2)
+  assert.ok(bathNaturalReminder.includes('洗浴中'))
+  assert.ok(bathNaturalReminder.includes('保持未读'))
+  const uiWechatReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上吃什么」', 2)
+  assert.ok(uiWechatReminder.includes('严禁') && uiWechatReminder.includes('sender: "player"'))
+  const uiMomentReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机朋友圈] 我发了条新朋友圈：「下班了」', 2)
+  assert.ok(uiMomentReminder.includes('严禁') && uiMomentReminder.includes('sender: "player"'))
+
+  // 4. 宿主集成：自然语言输入 → 同轮 player+linwei 微信与 player 朋友圈流式锚点 + 结算绑定 + 重生成/回退对齐
+  const gameId = 'game_player_sender_01'
+  const baseStat = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:20', 主角位置: '公司', 林微位置: '开放厨房' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  }
+  const tools = new Map()
+  const handlers = new Map()
+  const events = new Map()
+  let turnSectionFn = null
+  let onTurnSettledFn = null
+  const turnDataByVersion = new Map()
+  let gameDataStore = null
+  let currentTurn = 1
+  let currentTextVersion = 'v1'
+  let generating = false
+  let settled = true
+  let livePrefix = ''
+  const streamingCalls = []
+  const clearCalls = []
+  const attachedCalls = []
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(def) {
+      tools.set(def.name, def)
+    },
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    turnSection(def) {
+      turnSectionFn = def.text
+    },
+    on(event, fn) {
+      events.set(event, fn)
+    },
+    onTurnSettled(fn) {
+      onTurnSettledFn = fn
+    },
+    async getTurnState() {
+      return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
+    },
+    async getTurn() {
+      return { turn: currentTurn, variables: baseStat }
+    },
+    async readGameData() {
+      return gameDataStore ? structuredClone(gameDataStore) : null
+    },
+    async saveGameData({ data }) {
+      gameDataStore = structuredClone(data)
+    },
+    async readTurnData({ turn }) {
+      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
+    },
+    async saveTurnData({ turn, textVersion, data }) {
+      const ver = textVersion || currentTextVersion
+      const rec = { turn, textVersion: ver, data: structuredClone(data) }
+      turnDataByVersion.set(`${turn}:${ver}`, rec)
+      return rec
+    },
+    async publishState() {},
+    async getReplyPrefix() {
+      return livePrefix
+    },
+    async publishStreamingMedia({ gameId: gid, turn, item }) {
+      streamingCalls.push({ gameId: gid, turn, item: structuredClone(item) })
+      return { id: `stream:${streamingCalls.length}`, turn, item }
+    },
+    async clearStreamingMedia({ gameId: gid, turn }) {
+      clearCalls.push({ gameId: gid, turn })
+      return { removed: 1 }
+    },
+    async attach({ gameId: gid, turn, textVersion, item }) {
+      attachedCalls.push({ gameId: gid, turn, textVersion, item: structuredClone(item) })
+      return { id: `media:${attachedCalls.length}` }
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+  const wechatTool = tools.get('phone_wechat')
+  const momentTool = tools.get('phone_moment')
+  assert.deepEqual(wechatTool.parameters.properties.sender.enum, ['linwei', 'player'])
+  assert.deepEqual(momentTool.parameters.properties.sender.enum, ['linwei', 'player'])
+  assert.ok(wechatTool.instruction.includes('sender: "player"'))
+  assert.ok(wechatTool.instruction.includes('不抢玩家控制权'))
+  assert.ok(momentTool.instruction.includes('sender: "player"'))
+  assert.ok(momentTool.instruction.includes('不抢玩家控制权'))
+
+  // 先落盘 Turn 1 空基线
+  await onTurnSettledFn({ gameId, turn: 1, textVersion: 'v1', variables: baseStat })
+
+  // Turn 2（版本 v2a）：玩家主输入框自然语言触发 → 陈言发微信(含照片) → 林微微信回复 → 陈言发朋友圈
+  currentTurn = 2
+  currentTextVersion = 'v2a'
+  generating = true
+  settled = false
+  const turnPrompt = await turnSectionFn({
+    gameId,
+    turn: 2,
+    input: '我给林微发微信问她晚上吃什么并拍了张晚霞，又顺手发了条下班朋友圈',
+  })
+  assert.ok(turnPrompt.includes('玩家自然语言同步指引'))
+
+  livePrefix = '你站在公司楼下对着晚霞按下快门，顺手给林微发了条微信。'
+  const rPlayerMsg = JSON.parse(
+    await wechatTool.execute(
+      { sender: 'player', text: '晚上吃什么呀？', photo: '写字楼外的橘粉色晚霞' },
+      { gameId },
+    ),
+  )
+  assert.equal(rPlayerMsg.ok, true)
+  assert.equal(rPlayerMsg.sender, 'player')
+
+  livePrefix = '你站在公司楼下对着晚霞按下快门，顺手给林微发了条微信。\n\n几乎没过十秒，厨房里的手机屏幕就亮了起来。'
+  const rLinweiMsg = JSON.parse(
+    await wechatTool.execute({ sender: 'linwei', text: '想喝玉米排骨汤～' }, { gameId }),
+  )
+  assert.equal(rLinweiMsg.ok, true)
+  assert.equal(rLinweiMsg.sender, 'linwei')
+  assert.equal(rLinweiMsg.markedReadCount, 1, '同轮林微回复应自动把陈言刚发的未读微信标为已读')
+
+  const rPlayerMom = JSON.parse(
+    await momentTool.execute(
+      { sender: 'player', action: 'post', text: '下班路上的晚霞', photo: '写字楼外的橘粉色晚霞', location: '公司' },
+      { gameId },
+    ),
+  )
+  assert.equal(rPlayerMom.ok, true)
+  assert.equal(rPlayerMom.sender, 'player')
+
+  assert.equal(streamingCalls.length, 3)
+  assert.equal(streamingCalls[0].item.data.sender, 'player')
+  assert.equal(streamingCalls[0].item.data.senderName, '陈言')
+  assert.deepEqual(streamingCalls[0].item.anchorPoint, { para: 1 })
+  assert.equal(streamingCalls[1].item.data.sender, 'linwei')
+  assert.equal(streamingCalls[1].item.data.senderName, '林微')
+  assert.deepEqual(streamingCalls[1].item.anchorPoint, { para: 2 })
+  assert.equal(streamingCalls[2].item.data.sender, 'player')
+  assert.equal(streamingCalls[2].item.data.actorName, '陈言')
+
+  generating = false
+  settled = true
+  await onTurnSettledFn({ gameId, turn: 2, textVersion: 'v2a', variables: baseStat })
+  assert.equal(attachedCalls.length, 3)
+  assert.deepEqual(
+    attachedCalls.map(c => ({ turn: c.turn, ver: c.textVersion, kind: c.item.kind, sender: c.item.data.sender })),
+    [
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_WECHAT_KIND, sender: 'player' },
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_WECHAT_KIND, sender: 'linwei' },
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_MOMENT_KIND, sender: 'player' },
+    ],
+  )
+  const settledV2a = await handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(settledV2a.phone.messages.length, 2)
+  assert.equal(settledV2a.phone.messages[0].sender, 'chenyan')
+  assert.equal(settledV2a.phone.messages[0].status, 'read')
+  assert.equal(settledV2a.phone.messages[1].sender, 'linwei')
+  assert.equal(settledV2a.phone.album.filter(a => a.caption === '写字楼外的橘粉色晚霞').length, 1, '微信与朋友圈同图应去重')
+
+  // 重生成 Turn 2（版本 v2b，不调工具）→ 干净回到 Turn 1 基线，不残留 v2a 的陈言消息/朋友圈/内嵌卡片
+  currentTextVersion = 'v2b'
+  generating = true
+  settled = false
+  await turnSectionFn({ gameId, turn: 2, input: '我决定直接回家当面问她' })
+  generating = false
+  settled = true
+  await onTurnSettledFn({ gameId, turn: 2, textVersion: 'v2b', variables: baseStat })
+  assert.equal(attachedCalls.length, 3)
+  const settledV2b = await handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(settledV2b.phone.messages.length, 0)
+
+  // 回退到 Turn 1 → 清理流式媒体且状态干净
+  currentTurn = 1
+  currentTextVersion = 'v1'
+  const clearsBefore = clearCalls.length
+  events.get('story-rewound')({ gameId })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(clearCalls.length, clearsBefore + 1)
+  const afterRewind = await handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterRewind.phone.messages.length, 0)
+
+  // 5. client.js 渲染 sender: "player" vs "linwei" 内嵌卡片视觉区分校验
+  const clientCode = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  let loadedDef = null
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(def) {
+          loadedDef = def
+        },
+      },
+    },
+  }
+  vm.runInNewContext(clientCode, sandbox)
+  const fakeReact = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children: children.flat() }
+    },
+    useState(init) {
+      return [typeof init === 'function' ? init() : init, () => {}]
+    },
+    useEffect() {},
+    useRef(init) {
+      return { current: init }
+    },
+  }
+  const mod = loadedDef.factory(() => fakeReact)
+  const { InlineWechatMediaCard, InlineMomentMediaCard, UNIFIED_CSS } = mod.__test
+  const collectText = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(collectText).join(' ')
+    if (typeof node.type === 'function') return collectText(node.type(node.props))
+    return collectText(node.children)
+  }
+
+  const playerWechatEl = InlineWechatMediaCard({
+    item: buildWechatMediaItem({
+      id: 'msg_p1',
+      sender: 'chenyan',
+      text: '晚上想吃番茄牛腩还是玉米排骨汤？'.repeat(3),
+      photo: '写字楼外的橘粉色晚霞',
+      emoji: '🌇',
+      gameTime: '第2天 18:20',
+    }),
+  })
+  assert.equal(playerWechatEl.props['data-sender'], 'player')
+  assert.ok(playerWechatEl.props.className.includes('is-player'))
+  assert.equal(playerWechatEl.props['aria-label'], '陈言的微信消息')
+  const pWechatText = collectText(playerWechatEl)
+  assert.ok(pWechatText.includes('陈言 · 微信'))
+  assert.ok(pWechatText.includes('写字楼外的橘粉色晚霞'))
+  assert.ok(pWechatText.includes('🌇'))
+
+  const linweiWechatEl = InlineWechatMediaCard({
+    item: buildWechatMediaItem({
+      id: 'msg_l1',
+      sender: 'linwei',
+      text: '想喝玉米排骨汤～',
+      gameTime: '第2天 18:21',
+    }),
+  })
+  assert.equal(linweiWechatEl.props['data-sender'], 'linwei')
+  assert.ok(linweiWechatEl.props.className.includes('is-linwei'))
+  assert.ok(collectText(linweiWechatEl).includes('林微 · 微信'))
+
+  const playerMomentPostEl = InlineMomentMediaCard({
+    item: buildMomentMediaItem(pMomPost, awakeCtx),
+  })
+  assert.equal(playerMomentPostEl.props['data-sender'], 'player')
+  assert.ok(playerMomentPostEl.props.className.includes('is-player'))
+  const pMomPostText = collectText(playerMomentPostEl)
+  assert.ok(pMomPostText.includes('陈言 · 朋友圈'))
+  assert.ok(pMomPostText.includes('傍晚街角暖黄路灯下的热气腾腾小吃摊'))
+  assert.ok(pMomPostText.includes('街区商店'))
+
+  const playerMomentLikeEl = InlineMomentMediaCard({
+    item: buildMomentMediaItem(pMomLike, bathCtx),
+  })
+  assert.equal(playerMomentLikeEl.props['data-sender'], 'player')
+  assert.ok(playerMomentLikeEl.props.className.includes('is-player'))
+  assert.ok(collectText(playerMomentLikeEl).includes('陈言 · 朋友圈点赞'))
+
+  const playerMomentCommentEl = InlineMomentMediaCard({
+    item: buildMomentMediaItem(pMomComment, bathCtx),
+  })
+  assert.equal(playerMomentCommentEl.props['data-sender'], 'player')
+  assert.ok(playerMomentCommentEl.props.className.includes('is-player'))
+  const pMomCmtText = collectText(playerMomentCommentEl)
+  assert.ok(pMomCmtText.includes('陈言 · 朋友圈评论'))
+  assert.ok(pMomCmtText.includes('周末带我一起去尝尝手冲'))
+
+  assert.ok(UNIFIED_CSS.includes('.lw-inline-card.is-player'))
+  assert.ok(UNIFIED_CSS.includes('.lw-inline-badge.is-player'))
+  assert.ok(UNIFIED_CSS.includes('.lw-inline-dot.is-player'))
+  assert.ok(UNIFIED_CSS.includes('.lw-inline-card.lw-inline-wechat.is-linwei'))
+})

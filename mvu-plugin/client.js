@@ -1137,15 +1137,30 @@ window.__ModuleLoader__.load({
   padding: 9px 12px 10px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-left: 3px solid #22c55e;
+  border-left: 3px solid #8b7ae8;
   background: color-mix(in srgb, currentColor 4%, transparent);
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-family: inherit;
 }
+.lw-inline-card.lw-inline-wechat.is-linwei {
+  border-color: color-mix(in srgb, #8b7ae8 24%, transparent);
+  border-left-color: #8b7ae8;
+  background: color-mix(in srgb, #8b7ae8 6%, transparent);
+}
 .lw-inline-card.lw-inline-moment {
   border-left-color: #ec4899;
+}
+.lw-inline-card.lw-inline-moment.is-linwei {
+  border-color: color-mix(in srgb, #ec4899 24%, transparent);
+  border-left-color: #ec4899;
+  background: color-mix(in srgb, #ec4899 5%, transparent);
+}
+.lw-inline-card.is-player {
+  border-color: color-mix(in srgb, #22c55e 28%, transparent);
+  border-left-color: #22c55e;
+  background: color-mix(in srgb, #22c55e 8%, transparent);
 }
 .lw-inline-card.is-streaming {
   border-style: dashed;
@@ -1158,7 +1173,7 @@ window.__ModuleLoader__.load({
   gap: 8px;
   font-size: 11.5px;
   line-height: 1.3;
-  opacity: 0.82;
+  opacity: 0.88;
 }
 .lw-inline-badge {
   display: inline-flex;
@@ -1167,15 +1182,27 @@ window.__ModuleLoader__.load({
   font-weight: 700;
   letter-spacing: 0.1px;
 }
+.lw-inline-badge.is-linwei {
+  color: #6d5ce7;
+}
+.lw-inline-card.lw-inline-moment .lw-inline-badge.is-linwei {
+  color: #d6568c;
+}
+.lw-inline-badge.is-player {
+  color: #15803d;
+}
 .lw-inline-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
   flex: none;
-  background: #22c55e;
+  background: linear-gradient(135deg, #f48fb8, #8b7ae8);
 }
 .lw-inline-dot.is-moment {
   background: #ec4899;
+}
+.lw-inline-dot.is-player {
+  background: linear-gradient(135deg, #34c759, #1fb148);
 }
 .lw-inline-time {
   font-size: 10.5px;
@@ -1224,6 +1251,9 @@ window.__ModuleLoader__.load({
     --lp-photo-ink: #f3e8ee;
     --lp-photo-meta: #bcaab5;
   }
+  .lw-inline-badge.is-linwei { color: #c4b5fd; }
+  .lw-inline-card.lw-inline-moment .lw-inline-badge.is-linwei { color: #f9a8d4; }
+  .lw-inline-badge.is-player { color: #6ee7b7; }
 }
 :is(.dark, [data-theme="dark"], [data-color-scheme="dark"]) .lw-inline-card {
   --lp-photo-frame-bg: linear-gradient(180deg, #272226 0%, #1e1a1e 100%);
@@ -1236,6 +1266,9 @@ window.__ModuleLoader__.load({
   --lp-photo-ink: #f3e8ee;
   --lp-photo-meta: #bcaab5;
 }
+:is(.dark, [data-theme="dark"], [data-color-scheme="dark"]) .lw-inline-badge.is-linwei { color: #c4b5fd; }
+:is(.dark, [data-theme="dark"], [data-color-scheme="dark"]) .lw-inline-card.lw-inline-moment .lw-inline-badge.is-linwei { color: #f9a8d4; }
+:is(.dark, [data-theme="dark"], [data-color-scheme="dark"]) .lw-inline-badge.is-player { color: #6ee7b7; }
 `
 
     function ensureStyles() {
@@ -2424,7 +2457,10 @@ window.__ModuleLoader__.load({
 
     function InlineWechatMediaCard({ item }) {
       const data = item && typeof item.data === 'object' ? item.data : {}
-      const senderName = String(data.senderName || '林微').trim() || '林微'
+      const isPlayer = data.sender === 'player' || data.sender === 'chenyan'
+      const senderKey = isPlayer ? 'player' : 'linwei'
+      const defaultName = isPlayer ? '陈言' : '林微'
+      const senderName = String(data.senderName || defaultName).trim() || defaultName
       const text = String(data.text || '').trim()
       const photo = String(data.photo || '').trim()
       const emoji = String(data.emoji || '').trim()
@@ -2434,13 +2470,17 @@ window.__ModuleLoader__.load({
         : emoji
       if (!displayText && !photo) return null
       return h('div', {
-        className: 'lw-inline-card lw-inline-wechat' + (item?.streaming ? ' is-streaming' : ''),
+        className:
+          'lw-inline-card lw-inline-wechat ' +
+          (isPlayer ? 'is-player' : 'is-linwei') +
+          (item?.streaming ? ' is-streaming' : ''),
+        'data-sender': senderKey,
         role: 'group',
         'aria-label': `${senderName}的微信消息`,
       },
         h('div', { className: 'lw-inline-hd' },
-          h('span', { className: 'lw-inline-badge' },
-            h('span', { className: 'lw-inline-dot is-wechat', 'aria-hidden': true }),
+          h('span', { className: 'lw-inline-badge ' + (isPlayer ? 'is-player' : 'is-linwei') },
+            h('span', { className: 'lw-inline-dot is-wechat ' + (isPlayer ? 'is-player' : 'is-linwei'), 'aria-hidden': true }),
             h('span', null, `${senderName} · 微信`)),
           gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
         h('div', { className: 'lw-inline-body' },
@@ -2454,7 +2494,14 @@ window.__ModuleLoader__.load({
     function InlineMomentMediaCard({ item }) {
       const data = item && typeof item.data === 'object' ? item.data : {}
       const action = String(data.action || 'post')
-      const actorName = String(data.actorName || '林微').trim() || '林微'
+      const isPlayer =
+        data.sender === 'player' ||
+        data.sender === 'chenyan' ||
+        data.actor === 'player' ||
+        data.actor === 'chenyan'
+      const senderKey = isPlayer ? 'player' : 'linwei'
+      const defaultName = isPlayer ? '陈言' : '林微'
+      const actorName = String(data.actorName || data.senderName || defaultName).trim() || defaultName
       const text = String(data.text || '').trim()
       const photo = String(data.photo || '').trim()
       const location = String(data.location || '').trim()
@@ -2469,13 +2516,17 @@ window.__ModuleLoader__.load({
       if (action === 'post' && !text && !photo) return null
       if (action === 'comment' && !text) return null
       return h('div', {
-        className: 'lw-inline-card lw-inline-moment' + (item?.streaming ? ' is-streaming' : ''),
+        className:
+          'lw-inline-card lw-inline-moment ' +
+          (isPlayer ? 'is-player' : 'is-linwei') +
+          (item?.streaming ? ' is-streaming' : ''),
+        'data-sender': senderKey,
         role: 'group',
         'aria-label': `${actorName}的${actionLabel}`,
       },
         h('div', { className: 'lw-inline-hd' },
-          h('span', { className: 'lw-inline-badge' },
-            h('span', { className: 'lw-inline-dot is-moment', 'aria-hidden': true }),
+          h('span', { className: 'lw-inline-badge ' + (isPlayer ? 'is-player' : 'is-linwei') },
+            h('span', { className: 'lw-inline-dot is-moment ' + (isPlayer ? 'is-player' : 'is-linwei'), 'aria-hidden': true }),
             h('span', null, `${actorName} · ${actionLabel}`)),
           gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
         h('div', { className: 'lw-inline-body' },
