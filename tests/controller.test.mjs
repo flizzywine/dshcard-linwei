@@ -1760,6 +1760,66 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   )
 })
 
+test('全部开场白 <initvar> 与初始变量递归校验：所有字段均严格落在 $meta.limits 合法枚举/数值范围内且与时段派生一致', () => {
+  const card = buildMvuCard()
+
+  function assertNodeLimits(node, pathPrefix = '') {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return
+    const limits = node.$meta?.limits
+    if (limits && typeof limits === 'object') {
+      const wildcard = limits['*']
+      for (const [key, value] of Object.entries(node)) {
+        if (key === '$meta') continue
+        const rule = Object.hasOwn(limits, key) ? limits[key] : wildcard
+        if (!rule || typeof rule !== 'object') continue
+        const fullPath = `${pathPrefix}/${key}`
+        if (Array.isArray(rule.values)) {
+          assert.ok(
+            rule.values.includes(value),
+            `${fullPath} 的值 ${JSON.stringify(value)} 不在合法枚举 ${JSON.stringify(rule.values)} 内`,
+          )
+        }
+        if (rule.integer) {
+          assert.equal(Number.isInteger(value), true, `${fullPath} 必须为整数，实际为 ${JSON.stringify(value)}`)
+        }
+        if (typeof rule.min === 'number') {
+          assert.ok(value >= rule.min, `${fullPath} 的值 ${value} 小于下限 ${rule.min}`)
+        }
+        if (typeof rule.max === 'number') {
+          assert.ok(value <= rule.max, `${fullPath} 的值 ${value} 大于上限 ${rule.max}`)
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === '$meta') continue
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        assertNodeLimits(value, `${pathPrefix}/${key}`)
+      }
+    }
+  }
+
+  // 1) 主开场白（使用世界书 [initvar] initialVariables）
+  assertNodeLimits(initialVariables, '[primary]')
+  assert.equal(
+    initialVariables.时空.时段,
+    LINWEI_MVU_DERIVED['/时空/时段'].compute({ get: () => initialVariables.时空.当前时间 }),
+  )
+
+  // 2) 遍历所有备选开场白（alternate_greetings）的 <initvar>
+  const allGreetings = [card.data.first_mes, ...(card.data.alternate_greetings || [])]
+  for (let i = 0; i < allGreetings.length; i += 1) {
+    const match = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(String(allGreetings[i] || ''))
+    if (!match) continue
+    const parsed = JSON.parse(match[1])
+    assertNodeLimits(parsed, `[greeting:${i}]`)
+    assert.equal(
+      parsed.时空.时段,
+      LINWEI_MVU_DERIVED['/时空/时段'].compute({ get: () => parsed.时空.当前时间 }),
+      `[greeting:${i}] 时段必须与 LINWEI_MVU_DERIVED['/时空/时段'] 精确一致`,
+    )
+  }
+})
+
 test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连续 5 轮 delta +2、set 5、及脏旧存档 16 跑 delta +2 均精确推进）', async () => {
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({

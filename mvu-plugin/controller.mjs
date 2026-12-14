@@ -911,7 +911,7 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.关系.阶段索引 = 2
   next.关系.关系阶段 = STAGE_CONFIG[2].name
   next.关系.阶段好感上限 = STAGE_CONFIG[2].cap
-  next.关系.林微心境 = '放松亲近'
+  next.关系.林微心境 = '放松温和'
   next.关系.当前阶段任务.好感达标 = false
   next.关系.当前阶段任务.破冰谈心 = false
   next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
