@@ -6,6 +6,8 @@ import { resolvePresenceStatus } from './controller.mjs'
 
 export const PHONE_PLUGIN_NAME = 'linwei-mvu-controller'
 export const PHONE_STATE_CHANNEL = 'phone'
+export const PHONE_MEDIA_WECHAT_KIND = `${PHONE_PLUGIN_NAME}/wechat`
+export const PHONE_MEDIA_MOMENT_KIND = `${PHONE_PLUGIN_NAME}/moment`
 export const PHONE_MAX_MESSAGES = 80
 export const PHONE_MAX_MOMENTS = 40
 export const PHONE_MAX_COMMENTS_PER_MOMENT = 30
@@ -628,12 +630,9 @@ export function buildPhoneTurnReminder(
         '【手机微信互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机回复（最常见）：',
-        '  1. 完全根据当下情境与情绪，模仿真实人类的微信聊天习惯调用 phone_wechat——可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
-        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条微信消息（格式：`> **林微**（微信）：消息原文`；若附带了照片，简洁标注 `> **林微**（微信 · 照片）：[照片画面描述]`，配了文字则紧接文字或另起一行独立引用块），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（例如发完「我马上出来」后，顺手补一句门锁轻响、她擦着手走出来的画面；不铺陈冗长环境散文，让手机聊天与现实场景丝滑衔接）；',
-        '  3. 重要排版：每条微信消息单独作为一个独立引用块，两条之间必须空一行（双换行），否则 Markdown 会把相邻的 `>` 合并粘连成同一行。多条示例：',
-        '     > **林微**（微信）：好呀，正好我也还没吃 😊',
-        '',
-        '     > **林微**（微信）：不过我下午一点半要去咖啡馆写生，可能吃不了太久哦，介意吗？',
+        '  1. 必须实际调用 `phone_wechat` 工具发送微信消息（只有调用工具才会真正发到玩家手机并消除未读状态）——完全根据当下情境与情绪，模仿真实人类的微信聊天习惯，可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
+        '  2. 系统会自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片，按工具调用发生的精确位置就地内嵌渲染在正文里，并同步到玩家随身手机；**严禁在正文里手写复述、抄录或用引用块写出微信消息原文或照片描述**；',
+        '  3. 正文只需自然写出 1~3 句简短的现场动作、神态或场景续写（可在调用工具前先写一句她拿起手机/低头打字的动作，也可在调用工具后顺手补一句发完消息后的神态或现实场景衔接，让手机聊天与现实画面丝滑衔接，不铺陈冗长环境散文）。',
         '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
         '  1. 不调用 phone_wechat；',
         '  2. 改为输出正常正文，生动描写她看到消息后为何不回、或直接抬头开口回应你的真实反应。',
@@ -645,9 +644,9 @@ export function buildPhoneTurnReminder(
         '【手机朋友圈互动模式 · 二选一分支指令】',
         '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
         '- 分支 A · 通过手机互动（最常见）：',
-        '  1. 完全根据当下情境与情绪，模仿真实人类习惯调用 phone_moment（like / comment / post）或 phone_wechat 回应（条数与长短不限）；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片；',
-        '  2. 正文以简洁的 Markdown 引用块逐条原样列出刚刚通过工具发出的每一条朋友圈动态/评论（或微信消息）（例如 `> **林微**（朋友圈）：动态/评论内容`，微信消息用 `> **林微**（微信）：消息原文`；若附带了照片，简洁标注 `> **林微**（微信 · 照片）：[照片画面描述]` 或 `> **林微**（朋友圈 · 照片）：[照片画面描述]`，配了文字则紧接文字或另起一行独立引用块），并在引用块前后自然衔接 1~3 句简短的现场动作或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）；',
-        '  3. 重要排版：每条动态/评论/微信消息单独作为一个独立引用块，多条之间必须空一行（双换行），避免相邻 `>` 合并粘连。',
+        '  1. 必须实际调用 `phone_moment`（like / comment / post）或 `phone_wechat` 工具回应（条数与长短不限；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片），只有真正调用工具才会同步到玩家手机；',
+        '  2. 系统会自动把你通过工具发出的朋友圈动态、评论、点赞、拍立得照片或微信消息，按调用位置就地内嵌渲染在正文里；**严禁在正文里手写复述或用引用块抄录朋友圈文案、评论或微信原文**；',
+        '  3. 正文只需自然衔接 1~3 句简短的现场动作、神态或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）。',
         '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
         '  1. 不调用 phone_moment / phone_wechat；',
         '  2. 改为输出正常正文，生动描写她刷到这条动态后的真实神态或当面反应。',
@@ -668,7 +667,7 @@ export function buildPhoneTurnReminder(
           const heldTag = msg.heldReason ? `（发于林微${msg.heldReason}时）` : ''
           lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
         }
-        lines.push('  → 如剧情自然，可用 phone_wechat 回复（支持单轮连发与可选 photo 模拟发照片，回复后会自动标为已读）。')
+        lines.push('  → 如剧情自然要回复微信，必须实际调用 phone_wechat 工具（支持单轮连发与可选 photo 模拟发照片；消息会自动内嵌显示在正文对应位置并同步标为已读，请勿在正文里手写复述微信内容）。')
       }
       if (unseenMoments.length) {
         lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
@@ -681,7 +680,7 @@ export function buildPhoneTurnReminder(
             lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
           }
         }
-        lines.push('  → 如剧情自然，可用 phone_moment（like / comment / post，发动态可附带 photo 配图描述）互动。')
+        lines.push('  → 如剧情自然要互动，必须实际调用 phone_moment（like / comment / post，发动态可附带 photo 配图描述；互动卡片会自动内嵌显示在正文对应位置，请勿在正文里手写复述）。')
       }
       blocks.push(lines.join('\n'))
     } else if (!isWechatTurn && !isMomentTurn) {
@@ -690,7 +689,7 @@ export function buildPhoneTurnReminder(
       const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
       if (cooldownOk && sceneTrigger) {
         blocks.push(
-          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片）；若当下没什么想发，完全不必勉强，照常写正文即可。',
+          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述）；若当下没什么想发，完全不必勉强，照常写正文即可。',
         )
       }
     }
@@ -982,6 +981,86 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
   return next
 }
 
+/**
+ * 根据截至当前工具调用前已输出的正文前缀，构造内嵌媒体卡片的锚点：
+ * - 前缀为空（Step 1 无前缀文本直接调工具）：使用开头锚点 { para: 0, end: 0 }，anchor 为空串；
+ * - 前缀非空（写了一段再调工具）：提取末段末尾稳健片段作为 anchor，并附带段号 { para }。
+ */
+export function buildInlineAnchorFromPrefix(replyPrefix = '') {
+  const normalized = String(replyPrefix || '').replace(/\r\n?/g, '\n').trim()
+  if (!normalized) {
+    return { anchor: '', anchorPoint: { para: 0, end: 0 } }
+  }
+  const paragraphs = normalized
+    .split(/\n[ \t]*\n+/)
+    .map(p => p.trim())
+    .filter(Boolean)
+  const para = Math.max(1, paragraphs.length)
+  const lastPara = paragraphs.at(-1) || normalized
+  let snippet = lastPara
+  if (snippet.length > 80) {
+    const tail = snippet.slice(-80)
+    const boundary = tail.search(/[。！？!?…\n]/)
+    snippet = boundary >= 0 && tail.length - (boundary + 1) >= 8 ? tail.slice(boundary + 1).trim() : tail.trim()
+  }
+  const strippedLen = snippet.replace(/[\s*_~`#>|\u200b]/g, '').length
+  if (strippedLen < 2) {
+    const fallback = normalized.slice(-80).trim()
+    if (fallback.replace(/[\s*_~`#>|\u200b]/g, '').length < 2) {
+      return { anchor: '', anchorPoint: { para: 0, end: 0 } }
+    }
+    snippet = fallback
+  }
+  return {
+    anchor: snippet.slice(0, 500),
+    anchorPoint: { para },
+  }
+}
+
+export function buildWechatMediaItem(message, { anchor = '', anchorPoint = { para: 0, end: 0 } } = {}) {
+  return {
+    kind: PHONE_MEDIA_WECHAT_KIND,
+    status: 'ready',
+    anchor: String(anchor || ''),
+    anchorPoint,
+    data: {
+      id: String(message?.id || ''),
+      sender: 'linwei',
+      senderName: '林微',
+      text: String(message?.text || ''),
+      photo: String(message?.photo || ''),
+      emoji: String(message?.emoji || ''),
+      gameTime: String(message?.gameTime || ''),
+      day: Number(message?.day) || 1,
+      clock: String(message?.clock || ''),
+    },
+  }
+}
+
+export function buildMomentMediaItem(res, ctxInfo = {}, { anchor = '', anchorPoint = { para: 0, end: 0 } } = {}) {
+  const action = String(res?.action || 'post')
+  const moment = res?.moment || {}
+  const comment = res?.comment || {}
+  return {
+    kind: PHONE_MEDIA_MOMENT_KIND,
+    status: 'ready',
+    anchor: String(anchor || ''),
+    anchorPoint,
+    data: {
+      action,
+      actor: 'linwei',
+      actorName: '林微',
+      momentId: String(moment.id || ''),
+      momentAuthorName: String(moment.authorName || ''),
+      momentText: cleanText(moment.text, 160),
+      text: action === 'comment' ? String(comment.text || '') : String(moment.text || ''),
+      photo: action === 'post' ? String(moment.photo || '') : '',
+      location: action === 'post' ? String(moment.location || '') : '',
+      gameTime: String((action === 'comment' ? comment.gameTime : moment.gameTime) || ctxInfo?.gameTime || ''),
+    },
+  }
+}
+
 export function registerLinweiPhoneModule(ctx) {
   const tavern = ctx?.tavern
   if (!tavern) return
@@ -1134,6 +1213,7 @@ export function registerLinweiPhoneModule(ctx) {
         stagedAtTurn: Math.max(0, Math.floor(Number(gauge.pending.stagedAtTurn) || 0)),
         stagedAtKey: typeof gauge.pending.stagedAtKey === 'string' ? gauge.pending.stagedAtKey : null,
         fromTurnSection: gauge.pending.fromTurnSection === true,
+        inlineMedia: Array.isArray(gauge.pending.inlineMedia) ? gauge.pending.inlineMedia : [],
         state: sanitizePhoneState(gauge.pending.phone),
         at: String(gauge.pending.at || new Date().toISOString()),
       }
@@ -1252,7 +1332,9 @@ export function registerLinweiPhoneModule(ctx) {
         // 自愈刷盘：若热重载/事件错过导致 onTurnSettled 未刷盘，此时锚定到最终已结算的 saveTurnData
         const commitTurn = head.turn > pending.targetTurn ? pending.targetTurn : head.turn
         const commitTextVersion = head.turn > pending.targetTurn ? undefined : head.textVersion
+        const stagedMedia = Array.isArray(pending.inlineMedia) ? pending.inlineMedia : []
         await commitTurnSnapshot(gameId, pending.state, { turn: commitTurn, textVersion: commitTextVersion })
+        await finalizeInlineMedia(gameId, commitTurn, commitTextVersion, stagedMedia)
         return { state: pending.state, turn: commitTurn, head }
       }
       return { state: pending.state, turn: Math.max(targetTurn, pending.baseTurn), head }
@@ -1331,11 +1413,74 @@ export function registerLinweiPhoneModule(ctx) {
     } catch {}
   }
 
+  async function readReplyPrefixSafe(gameId, activeTurn) {
+    if (typeof tavern.getReplyPrefix !== 'function') return ''
+    try {
+      const value = await tavern.getReplyPrefix({ gameId, turn: activeTurn })
+      return String(value ?? '')
+    } catch {
+      try {
+        const value = await tavern.getReplyPrefix({ gameId })
+        return String(value ?? '')
+      } catch {
+        return ''
+      }
+    }
+  }
+
+  async function clearStreamingMediaSafe(gameId, turn = undefined) {
+    if (typeof tavern.clearStreamingMedia !== 'function') return
+    try {
+      await tavern.clearStreamingMedia({
+        gameId,
+        ...(Number.isSafeInteger(turn) && turn >= 1 ? { turn } : {}),
+      })
+    } catch {}
+  }
+
+  async function publishStreamingMediaSafe(gameId, turn, item) {
+    if (typeof tavern.publishStreamingMedia !== 'function' || !item) return
+    try {
+      await tavern.publishStreamingMedia({
+        gameId,
+        ...(Number.isSafeInteger(turn) && turn >= 1 ? { turn } : {}),
+        item,
+      })
+    } catch {}
+  }
+
+  async function finalizeInlineMedia(gameId, turn, textVersion, items = []) {
+    const list = Array.isArray(items) ? items.filter(Boolean) : []
+    if (!list.length || !Number.isSafeInteger(turn) || turn < 1 || typeof textVersion !== 'string' || !textVersion || typeof tavern.attach !== 'function') {
+      await clearStreamingMediaSafe(gameId, Number.isSafeInteger(turn) && turn >= 1 ? turn : undefined)
+      return
+    }
+    let attachedAny = false
+    try {
+      for (const item of list) {
+        await tavern.attach({ gameId, turn, textVersion, item })
+        attachedAny = true
+      }
+    } catch {
+      if (!attachedAny) {
+        await clearStreamingMediaSafe(gameId, turn)
+      }
+    }
+  }
+
   async function persistPhoneState(
     gameId,
     nextState,
     context,
-    { head, fromTool = false, stageForNextTurn = false, targetTurn: explicitTargetTurn = null, userAction = null, reason = 'update' } = {},
+    {
+      head,
+      fromTool = false,
+      stageForNextTurn = false,
+      targetTurn: explicitTargetTurn = null,
+      userAction = null,
+      inlineMediaItem = null,
+      reason = 'update',
+    } = {},
   ) {
     const clean = sanitizePhoneState(nextState)
     const liveHead = head || (await readTurnHead(gameId))
@@ -1374,12 +1519,18 @@ export function registerLinweiPhoneModule(ctx) {
       const baseTurn = Math.max(0, targetTurn - 1)
       const stagedAtTurn = liveHead.turn
       const stagedAtKey = liveHead.textVersion || existing?.stagedAtKey || null
+      const prevInlineMedia =
+        existing && existing.targetTurn === targetTurn && !stageForNextTurn && Array.isArray(existing.inlineMedia)
+          ? existing.inlineMedia
+          : []
+      const inlineMedia = inlineMediaItem ? [...prevInlineMedia, inlineMediaItem] : prevInlineMedia
       const pendingEntry = {
         baseTurn,
         targetTurn,
         stagedAtTurn,
         stagedAtKey,
         fromTurnSection: false,
+        inlineMedia,
         state: clean,
         at: now,
       }
@@ -1391,6 +1542,7 @@ export function registerLinweiPhoneModule(ctx) {
         stagedAtTurn,
         stagedAtKey,
         fromTurnSection: false,
+        inlineMedia,
         phone: clean,
         at: now,
       }
@@ -1454,7 +1606,8 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_wechat】',
-        '- 当两人通过手机微信聊天、或林微回复陈言发来的微信时，调用 phone_wechat 发送微信消息（可单轮连发多条短消息；适合分享画面时可附带可选 photo 参数模拟发照片）。',
+        '- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。',
+        '- 工具发出的微信消息与拍立得照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。',
         '- 若林微此刻正在洗浴中或已入睡，切勿调用手机工具；若收到手机未读提醒且剧情自然，可顺手回复。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
@@ -1479,12 +1632,17 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
+          const replyPrefix = await readReplyPrefixSafe(gameId, activeTurn)
+          const anchorInfo = buildInlineAnchorFromPrefix(replyPrefix)
+          const mediaItem = buildWechatMediaItem(res.message, anchorInfo)
           await persistPhoneState(gameId, res.state, context, {
             head,
             fromTool: true,
             targetTurn: activeTurn,
+            inlineMediaItem: mediaItem,
             reason: 'phone_wechat',
           })
+          await publishStreamingMediaSafe(gameId, activeTurn, mediaItem)
           return JSON.stringify({
             ok: true,
             gameTime: context.gameTime,
@@ -1525,7 +1683,7 @@ export function registerLinweiPhoneModule(ctx) {
       modes: ['play', 'story'],
       instruction: [
         '【随身手机工具 · phone_moment】',
-        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时调用 phone_moment（发动态时可按需附带 photo 模拟配图）；无相关剧情时无需主动调用。',
+        '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时，必须实际调用 phone_moment（发动态时可按需附带 photo 模拟配图）；工具结果会自动内嵌渲染在正文对应位置，严禁在正文里手写复述朋友圈内容；无相关剧情时无需主动调用。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
@@ -1548,12 +1706,17 @@ export function registerLinweiPhoneModule(ctx) {
               message: res.message || res.error,
             })
           }
+          const replyPrefix = await readReplyPrefixSafe(gameId, activeTurn)
+          const anchorInfo = buildInlineAnchorFromPrefix(replyPrefix)
+          const mediaItem = buildMomentMediaItem(res, context, anchorInfo)
           await persistPhoneState(gameId, res.state, context, {
             head,
             fromTool: true,
             targetTurn: activeTurn,
+            inlineMediaItem: mediaItem,
             reason: 'phone_moment',
           })
+          await publishStreamingMediaSafe(gameId, activeTurn, mediaItem)
           return JSON.stringify({
             ok: true,
             action: res.action,
@@ -1633,6 +1796,7 @@ export function registerLinweiPhoneModule(ctx) {
           }
 
           // 为本轮（新生成或重生成）重置全新未锚定 pending 草稿，彻底隔离旧版本残留
+          await clearStreamingMediaSafe(gameId, activeTurn)
           const now = new Date().toISOString()
           const pendingEntry = {
             baseTurn: Math.max(0, activeTurn - 1),
@@ -1640,6 +1804,7 @@ export function registerLinweiPhoneModule(ctx) {
             stagedAtTurn: head.turn,
             stagedAtKey: head.textVersion || null,
             fromTurnSection: true,
+            inlineMedia: [],
             state: turnStartState,
             at: now,
           }
@@ -1650,6 +1815,7 @@ export function registerLinweiPhoneModule(ctx) {
             stagedAtTurn: pendingEntry.stagedAtTurn,
             stagedAtKey: pendingEntry.stagedAtKey,
             fromTurnSection: true,
+            inlineMedia: [],
             phone: turnStartState,
             at: now,
           }
@@ -1690,6 +1856,7 @@ export function registerLinweiPhoneModule(ctx) {
       pendingByGame.delete(gameId)
       cache.delete(gameId)
       turnInputMeta.delete(gameId)
+      await clearStreamingMediaSafe(gameId)
 
       const head = await readTurnHead(gameId)
       const gauge = await readGauge(gameId).catch(() => null)
@@ -1753,10 +1920,12 @@ export function registerLinweiPhoneModule(ctx) {
       const pending = await resolvePendingFor(gameId)
       if (pending && (!settledTurn || settledTurn >= pending.targetTurn)) {
         const commitTurn = settledTurn > 0 ? settledTurn : pending.targetTurn
+        const stagedMedia = Array.isArray(pending.inlineMedia) ? pending.inlineMedia : []
         await commitTurnSnapshot(gameId, pending.state, {
           turn: commitTurn,
           textVersion: resolvedTextVersion,
         })
+        await finalizeInlineMedia(gameId, commitTurn, resolvedTextVersion, stagedMedia)
         await publishPhone(gameId, pending.state, context, 'turn-settled', commitTurn)
         return
       }
@@ -1788,6 +1957,7 @@ export function registerLinweiPhoneModule(ctx) {
           turn: settledTurn,
           textVersion: resolvedTextVersion,
         })
+        await clearStreamingMediaSafe(gameId, settledTurn)
         await publishPhone(gameId, finalState, context, 'turn-settled', settledTurn)
         return
       }

@@ -30,6 +30,11 @@ import {
   buildWechatCandidateGuidance,
   buildPhoneCandidateSection,
   parsePlayerPhoneInput,
+  PHONE_MEDIA_WECHAT_KIND,
+  PHONE_MEDIA_MOMENT_KIND,
+  buildInlineAnchorFromPrefix,
+  buildWechatMediaItem,
+  buildMomentMediaItem,
 } from '../mvu-plugin/phone.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -1958,20 +1963,17 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx, '早安，今天想吃什么？'), '', '普通非手机轮次且无未读时应 0 Token 静默')
 
-  // [手机微信] / [手机朋友圈] 轮次：动态注入二选一分支指令（分支 A 模仿真实人类不限条数与长短+独立 Markdown 引用块空行分隔+1~3 句简短场景衔接；分支 B 不回手机改为输出正文）
+  // [手机微信] / [手机朋友圈] 轮次：动态注入二选一分支指令（分支 A 必须真实调用工具，禁止正文复述引用块，由引擎自动就地内嵌渲染；分支 B 不回手机改为输出正文）
   const wechatModePrompt = buildPhoneTurnReminder(afterLike.state, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上买点草莓？」')
   assert.ok(wechatModePrompt.includes('分支 A'))
   assert.ok(wechatModePrompt.includes('条数与长短不限'))
   assert.equal(wechatModePrompt.includes('1~3 次'), false, '不应硬性限制回复条数为 1~3 次')
-  assert.ok(wechatModePrompt.includes('自然衔接 1~3 句简短的现场动作或场景续写'))
+  assert.ok(wechatModePrompt.includes('1~3 句简短的现场动作、神态或场景续写'))
   assert.equal(wechatModePrompt.includes('不写多余环境描写或故事剧情推进'), false, '不应再死板禁止场景衔接描写')
-  assert.ok(wechatModePrompt.includes('Markdown 引用块'))
-  assert.ok(wechatModePrompt.includes('> **林微**（微信）：消息原文'))
-  assert.ok(wechatModePrompt.includes('两条之间必须空一行'))
-  assert.ok(
-    wechatModePrompt.includes('> **林微**（微信）：好呀，正好我也还没吃 😊\n\n     > **林微**（微信）：不过我下午一点半要去咖啡馆写生'),
-    '应包含多条独立引用块之间空一行的示范',
-  )
+  assert.ok(wechatModePrompt.includes('严禁在正文里手写复述'))
+  assert.ok(wechatModePrompt.includes('自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片'))
+  assert.equal(wechatModePrompt.includes('Markdown 引用块'), false, '不应再要求模型手写 Markdown 引用块复述微信')
+  assert.equal(wechatModePrompt.includes('> **林微**（微信）'), false, '不应再包含 > **林微**（微信）正文复述示例')
   assert.equal(wechatModePrompt.includes('📱 林微回复了微信。'), false, '不应再要求输出机械的「📱 林微回复了微信。」占位')
   assert.ok(wechatModePrompt.includes('分支 B'))
   assert.ok(wechatModePrompt.includes('不调用 phone_wechat'))
@@ -1985,11 +1987,11 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   const momentModePrompt = buildPhoneTurnReminder(afterLike.state, awakeCtx, '[手机朋友圈] 我发了条新朋友圈：「楼下花开了」')
   assert.ok(momentModePrompt.includes('分支 A'))
   assert.ok(momentModePrompt.includes('phone_moment'))
-  assert.ok(momentModePrompt.includes('自然衔接 1~3 句简短的现场动作或场景续写'))
+  assert.ok(momentModePrompt.includes('1~3 句简短的现场动作、神态或场景续写'))
+  assert.ok(momentModePrompt.includes('严禁在正文里手写复述'))
+  assert.equal(momentModePrompt.includes('> **林微**（朋友圈）'), false, '不应再包含 > **林微**（朋友圈）正文复述示例')
   assert.equal(momentModePrompt.includes('不写多余环境描写或故事剧情推进'), false, '不应再死板禁止场景衔接描写')
-  assert.ok(momentModePrompt.includes('Markdown 引用块'))
-  assert.ok(momentModePrompt.includes('> **林微**（朋友圈）：动态/评论内容'))
-  assert.ok(momentModePrompt.includes('多条之间必须空一行'))
+  assert.equal(momentModePrompt.includes('Markdown 引用块'), false, '朋友圈提示不应再要求手写 Markdown 引用块')
   assert.equal(momentModePrompt.includes('📱 林微互动了朋友圈。'), false, '不应再要求输出机械的「📱 林微互动了朋友圈。」占位')
   assert.ok(momentModePrompt.includes('分支 B'))
 })
@@ -3202,12 +3204,14 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
     mainChatText: playerMom.mainChatText,
   })
 
-  // 5. buildPhoneTurnReminder 包含 photo 引导、引用块照片标注与未读照片提醒
+  // 5. buildPhoneTurnReminder 包含 photo 引导、自动内嵌提示（无引用块复述）与未读照片提醒
   const wechatReminder = buildPhoneTurnReminder(pCombo.state, awakeCtx, pCombo.mainChatText, 2)
   assert.ok(wechatReminder.includes('photo'), '微信互动提示应引导可选 photo 参数')
-  assert.ok(
-    wechatReminder.includes('> **林微**（微信 · 照片）：[照片画面描述]'),
-    '微信互动提示应包含照片 Markdown 引用块格式',
+  assert.ok(wechatReminder.includes('拍立得照片'), '微信互动提示应说明拍立得照片自动内嵌渲染')
+  assert.equal(
+    wechatReminder.includes('> **林微**（微信 · 照片）'),
+    false,
+    '微信互动提示不应再要求模型手写照片 Markdown 引用块格式',
   )
   assert.ok(wechatReminder.includes('[照片：餐桌上刚端上来的番茄牛腩面]'), '未读提醒应清晰带上玩家发来的照片描述')
 
@@ -3921,4 +3925,293 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
     const invalidatedTrigger = findNodes(invalidatedTree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
     assert.equal(nodeText(invalidatedTrigger), '✨ 生成候选项', '轮次/版本/消息数变化后旧缓存应自动失效并回到未生成态')
   }
+})
+
+test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStreamingMedia → 结算 attach 接管、重生成/回退清理与 client.js registerMediaRenderer 校验', async () => {
+  // 1. 纯锚点构造：空前缀 → 开头锚点 { para: 0, end: 0 }；非空前缀 → 末段稳健尾句锚点
+  assert.deepEqual(buildInlineAnchorFromPrefix(''), { anchor: '', anchorPoint: { para: 0, end: 0 } })
+  assert.deepEqual(buildInlineAnchorFromPrefix('   \n\t '), { anchor: '', anchorPoint: { para: 0, end: 0 } })
+  assert.deepEqual(buildInlineAnchorFromPrefix('林微点开手机屏幕，指尖轻点了几下。'), {
+    anchor: '林微点开手机屏幕，指尖轻点了几下。',
+    anchorPoint: { para: 1 },
+  })
+  assert.deepEqual(
+    buildInlineAnchorFromPrefix('第一段午后阳光洒在画纸上。\n\n发完第一条，她顿了顿又补了一句。'),
+    {
+      anchor: '发完第一条，她顿了顿又补了一句。',
+      anchorPoint: { para: 2 },
+    },
+  )
+  const longPara = '窗外的梧桐叶被晚风吹得沙沙作响，'.repeat(8) + '她低头把最后几个字发了出去。'
+  const longAnchor = buildInlineAnchorFromPrefix(longPara)
+  assert.equal(longAnchor.anchorPoint.para, 1)
+  assert.ok(longAnchor.anchor.length <= 80 && longAnchor.anchor.includes('她低头把最后几个字发了出去。'))
+
+  // 2. 宿主集成：getReplyPrefix → publishStreamingMedia → onTurnSettled → attach 持久化接管 & 重生成/回退清理
+  const gameId = 'game_inline_media_01'
+  const baseStat = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 1, 星期: '周一', 当前时间: '14:50', 主角位置: '公司', 林微位置: '街角咖啡馆' },
+      日程: { 林微在场状态: '各自独处' },
+    }),
+  }
+  const tools = new Map()
+  const handlers = new Map()
+  const events = new Map()
+  let turnSectionFn = null
+  let onTurnSettledFn = null
+  const turnDataByVersion = new Map()
+  let gameDataStore = null
+  let currentTurn = 1
+  let currentTextVersion = 'v0'
+  let generating = false
+  let settled = true
+  let livePrefix = ''
+  const streamingCalls = []
+  const clearCalls = []
+  const attachedCalls = []
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(def) {
+      tools.set(def.name, def)
+    },
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    turnSection(def) {
+      turnSectionFn = def.text
+    },
+    on(event, fn) {
+      events.set(event, fn)
+    },
+    onTurnSettled(fn) {
+      onTurnSettledFn = fn
+    },
+    async getTurnState() {
+      return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
+    },
+    async getTurn() {
+      return { turn: currentTurn, variables: baseStat }
+    },
+    async readGameData() {
+      return gameDataStore ? structuredClone(gameDataStore) : null
+    },
+    async saveGameData({ data }) {
+      gameDataStore = structuredClone(data)
+    },
+    async readTurnData({ turn }) {
+      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
+    },
+    async saveTurnData({ turn, textVersion, data }) {
+      const ver = textVersion || currentTextVersion
+      const rec = { turn, textVersion: ver, data: structuredClone(data) }
+      turnDataByVersion.set(`${turn}:${ver}`, rec)
+      return rec
+    },
+    async publishState() {},
+    async getReplyPrefix() {
+      return livePrefix
+    },
+    async publishStreamingMedia({ gameId: gid, turn, item }) {
+      streamingCalls.push({ gameId: gid, turn, item: structuredClone(item) })
+      return { id: `stream:${streamingCalls.length}`, turn, item }
+    },
+    async clearStreamingMedia({ gameId: gid, turn }) {
+      clearCalls.push({ gameId: gid, turn })
+      return { removed: 1 }
+    },
+    async attach({ gameId: gid, turn, textVersion, item }) {
+      attachedCalls.push({ gameId: gid, turn, textVersion, item: structuredClone(item) })
+      return { id: `media:${attachedCalls.length}` }
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+  const wechatTool = tools.get('phone_wechat')
+  const momentTool = tools.get('phone_moment')
+  assert.ok(wechatTool.instruction.includes('严禁在正文里手写复述微信原文'))
+  assert.ok(momentTool.instruction.includes('严禁在正文里手写复述朋友圈内容'))
+
+  // 玩家发微信触发 Turn 2
+  const sendRes = await handlers.get('linwei-mvu-controller/phone:wechat-send')({
+    gameId,
+    text: '有空教教我，晚上要顺路带点什么吗',
+  })
+  assert.equal(sendRes.ok, true)
+
+  // Turn 2 开始生成
+  currentTurn = 2
+  currentTextVersion = 'v2a'
+  generating = true
+  settled = false
+  const turnPrompt = await turnSectionFn({ gameId, turn: 2, input: sendRes.mainChatText })
+  assert.ok(turnPrompt.includes('严禁在正文里手写复述'))
+  assert.equal(turnPrompt.includes('> **林微**（微信）'), false)
+  assert.equal(clearCalls.length, 1, 'turnSection 应先清理可能残留的流式卡片')
+
+  // Step 1 开头无前缀文本直接调 phone_wechat → 锚点应为 { para: 0, end: 0 }
+  livePrefix = ''
+  const w1 = JSON.parse(await wechatTool.execute({ text: '教我画画呀？行啊 😄' }, { gameId }))
+  assert.equal(w1.ok, true)
+  assert.equal(streamingCalls.length, 1)
+  assert.equal(streamingCalls[0].item.kind, PHONE_MEDIA_WECHAT_KIND)
+  assert.deepEqual(streamingCalls[0].item.anchorPoint, { para: 0, end: 0 })
+  assert.equal(streamingCalls[0].item.anchor, '')
+
+  // Step 2 写了一句动作再调 phone_wechat（带拍立得照片）+ phone_moment（发动态）→ 中段锚点
+  livePrefix = '发完第一条，她顿了顿，顺手拍下窗边的速写本。'
+  const w2 = JSON.parse(
+    await wechatTool.execute(
+      { text: '顺路帮我带瓶常温矿泉水就好', photo: '咖啡馆木桌上摊开的旧窗速写本与半杯拿铁' },
+      { gameId },
+    ),
+  )
+  assert.equal(w2.ok, true)
+  const m1 = JSON.parse(
+    await momentTool.execute(
+      { action: 'post', text: '午后写生收工', photo: '阳光斜照在街角咖啡馆的木窗框上', location: '街角咖啡馆' },
+      { gameId },
+    ),
+  )
+  assert.equal(m1.ok, true)
+  assert.equal(streamingCalls.length, 3)
+  assert.equal(streamingCalls[1].item.anchor, '发完第一条，她顿了顿，顺手拍下窗边的速写本。')
+  assert.deepEqual(streamingCalls[1].item.anchorPoint, { para: 1 })
+  assert.equal(streamingCalls[1].item.data.photo, '咖啡馆木桌上摊开的旧窗速写本与半杯拿铁')
+  assert.equal(streamingCalls[2].item.kind, PHONE_MEDIA_MOMENT_KIND)
+  assert.equal(streamingCalls[2].item.data.action, 'post')
+  assert.equal(streamingCalls[2].item.data.location, '街角咖啡馆')
+
+  // Turn 2 结算：按顺序 attach 全部 3 条卡片并严格绑定 (turn=2, textVersion='v2a')
+  generating = false
+  settled = true
+  await onTurnSettledFn({ gameId, turn: 2, textVersion: 'v2a', variables: baseStat })
+  assert.equal(attachedCalls.length, 3)
+  assert.deepEqual(
+    attachedCalls.map(c => ({ turn: c.turn, ver: c.textVersion, kind: c.item.kind, para: c.item.anchorPoint.para })),
+    [
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_WECHAT_KIND, para: 0 },
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_WECHAT_KIND, para: 1 },
+      { turn: 2, ver: 'v2a', kind: PHONE_MEDIA_MOMENT_KIND, para: 1 },
+    ],
+  )
+
+  // 重生成 Turn 2（版本 v2b，分支 B 不调任何工具）：不应重复 attach，且安全清理流式媒体
+  currentTextVersion = 'v2b'
+  generating = true
+  settled = false
+  await turnSectionFn({ gameId, turn: 2, input: sendRes.mainChatText })
+  generating = false
+  settled = true
+  await onTurnSettledFn({ gameId, turn: 2, textVersion: 'v2b', variables: baseStat })
+  assert.equal(attachedCalls.length, 3, '重生成无工具调用版本绝不应重复 attach 旧版本卡片')
+  assert.ok(clearCalls.length >= 3, '重生成无卡片结算应调用 clearStreamingMedia 安全兜底')
+
+  // 时间线回退：清理流式媒体
+  const clearBeforeRewind = clearCalls.length
+  events.get('story-rewound')({ gameId })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(clearCalls.length, clearBeforeRewind + 1, 'story-rewound 应清理残留流式媒体')
+
+  // 3. client.js registerMediaRenderer 注册与纯文字内嵌卡片渲染校验
+  const clientCode = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  let loadedDef = null
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(def) {
+          loadedDef = def
+        },
+      },
+    },
+  }
+  vm.runInNewContext(clientCode, sandbox)
+  const fakeReact = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children: children.flat() }
+    },
+    useState(init) {
+      return [typeof init === 'function' ? init() : init, () => {}]
+    },
+    useEffect() {},
+    useRef(init) {
+      return { current: init }
+    },
+  }
+  const mod = loadedDef.factory(() => fakeReact)
+  const registeredMedia = new Map()
+  mod.apply({
+    tavernUi: {
+      registerStatusSection() {},
+      registerMediaRenderer(kind, render) {
+        registeredMedia.set(kind, render)
+      },
+    },
+  })
+  assert.ok(registeredMedia.has(PHONE_MEDIA_WECHAT_KIND), 'client.js 应注册微信内嵌媒体渲染器')
+  assert.ok(registeredMedia.has(PHONE_MEDIA_MOMENT_KIND), 'client.js 应注册朋友圈内嵌媒体渲染器')
+
+  const collectText = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(collectText).join(' ')
+    if (typeof node.type === 'function') return collectText(node.type(node.props))
+    return collectText(node.children)
+  }
+
+  const wechatEl = registeredMedia.get(PHONE_MEDIA_WECHAT_KIND)({
+    item: buildWechatMediaItem(
+      {
+        id: 'm_inline_1',
+        text: '顺路帮我带瓶常温矿泉水就好',
+        photo: '咖啡馆木桌上摊开的旧窗速写本',
+        emoji: '😄',
+        gameTime: '第1天 14:50',
+      },
+      { anchor: '', anchorPoint: { para: 0, end: 0 } },
+    ),
+  })
+  const wechatRenderedText = collectText(wechatEl)
+  assert.ok(wechatRenderedText.includes('林微 · 微信'))
+  assert.ok(wechatRenderedText.includes('第1天 14:50'))
+  assert.ok(wechatRenderedText.includes('顺路帮我带瓶常温矿泉水就好 😄'))
+  assert.ok(wechatRenderedText.includes('咖啡馆木桌上摊开的旧窗速写本'))
+
+  const momentPostEl = registeredMedia.get(PHONE_MEDIA_MOMENT_KIND)({
+    item: buildMomentMediaItem(
+      {
+        action: 'post',
+        moment: {
+          id: 'mom_1',
+          text: '午后写生收工',
+          photo: '阳光斜照在街角咖啡馆的木窗框上',
+          location: '街角咖啡馆',
+          gameTime: '第1天 14:52',
+        },
+      },
+      {},
+    ),
+  })
+  const momentPostText = collectText(momentPostEl)
+  assert.ok(momentPostText.includes('林微 · 朋友圈'))
+  assert.ok(momentPostText.includes('午后写生收工'))
+  assert.ok(momentPostText.includes('阳光斜照在街角咖啡馆的木窗框上'))
+  assert.ok(momentPostText.includes('街角咖啡馆'))
+
+  const momentLikeEl = registeredMedia.get(PHONE_MEDIA_MOMENT_KIND)({
+    item: buildMomentMediaItem(
+      {
+        action: 'like',
+        moment: { id: 'mom_2', authorName: '陈言', text: '今天下班早', gameTime: '第1天 18:10' },
+      },
+      {},
+    ),
+  })
+  assert.ok(collectText(momentLikeEl).includes('林微 · 朋友圈点赞'))
+  assert.ok(collectText(momentLikeEl).includes('陈言'))
+
+  assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-inline-text') && mod.__test.UNIFIED_CSS.includes('overflow-wrap: anywhere'))
 })

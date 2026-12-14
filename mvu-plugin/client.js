@@ -11,6 +11,8 @@ window.__ModuleLoader__.load({
     const PLUGIN = 'linwei-mvu-controller'
     const VIEW_ID = 'linwei-status-bar'
     const STYLE_ID = 'linwei-unified-status-styles'
+    const MEDIA_WECHAT_KIND = `${PLUGIN}/wechat`
+    const MEDIA_MOMENT_KIND = `${PLUGIN}/moment`
 
     const HOME_ROOMS = ['客厅沙发', '客厅画架', '开放厨房', '我的卧室', '林微卧室', '洗手间', '浴室']
     const OUT_ROOMS = ['街角咖啡馆', '街区商店', '公司', '晚风游乐场']
@@ -1107,6 +1109,132 @@ window.__ModuleLoader__.load({
   .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lw-ov-loc { grid-template-columns: 1fr; }
   .lw-tab-btn { font-size: 10.5px; }
+}
+
+/* 正文就地内嵌手机消息卡（微信 / 朋友圈 + 纯文字拍立得） */
+.dsh-tavern-plugin-media[data-owner="linwei-mvu-controller"] {
+  margin: 8px 0;
+  padding: 0;
+  max-width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.lw-inline-card {
+  --lp-photo-frame-bg: linear-gradient(180deg, #fffdf9 0%, #f6efe7 100%);
+  --lp-photo-frame-border: rgba(180, 142, 114, 0.28);
+  --lp-photo-frame-shadow: 0 2px 8px rgba(30, 20, 12, 0.08);
+  --lp-photo-canvas-bg: linear-gradient(145deg, rgba(255, 245, 238, 0.92), rgba(244, 240, 252, 0.88));
+  --lp-photo-canvas-border: rgba(180, 142, 114, 0.24);
+  --lp-photo-corner: rgba(180, 130, 110, 0.55);
+  --lp-photo-tag-bg: rgba(255, 255, 255, 0.82);
+  --lp-photo-ink: #3c2f2f;
+  --lp-photo-meta: #7c6760;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  padding: 9px 12px 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-left: 3px solid #22c55e;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: inherit;
+}
+.lw-inline-card.lw-inline-moment {
+  border-left-color: #ec4899;
+}
+.lw-inline-card.is-streaming {
+  border-style: dashed;
+  border-left-style: solid;
+}
+.lw-inline-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  opacity: 0.82;
+}
+.lw-inline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  letter-spacing: 0.1px;
+}
+.lw-inline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: #22c55e;
+}
+.lw-inline-dot.is-moment {
+  background: #ec4899;
+}
+.lw-inline-time {
+  font-size: 10.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lw-inline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.lw-inline-text {
+  font-size: 0.96em;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.lw-inline-quote {
+  font-size: 0.86em;
+  line-height: 1.5;
+  opacity: 0.76;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.lw-inline-loc {
+  font-size: 11px;
+  opacity: 0.74;
+}
+.lw-inline-polaroid {
+  max-width: 340px;
+}
+@media (prefers-color-scheme: dark) {
+  .lw-inline-card {
+    --lp-photo-frame-bg: linear-gradient(180deg, #272226 0%, #1e1a1e 100%);
+    --lp-photo-frame-border: rgba(244, 180, 198, 0.22);
+    --lp-photo-frame-shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
+    --lp-photo-canvas-bg: linear-gradient(145deg, rgba(48, 38, 46, 0.92), rgba(34, 34, 48, 0.9));
+    --lp-photo-canvas-border: rgba(244, 180, 198, 0.18);
+    --lp-photo-corner: rgba(244, 180, 198, 0.48);
+    --lp-photo-tag-bg: rgba(20, 18, 24, 0.72);
+    --lp-photo-ink: #f3e8ee;
+    --lp-photo-meta: #bcaab5;
+  }
+}
+:is(.dark, [data-theme="dark"], [data-color-scheme="dark"]) .lw-inline-card {
+  --lp-photo-frame-bg: linear-gradient(180deg, #272226 0%, #1e1a1e 100%);
+  --lp-photo-frame-border: rgba(244, 180, 198, 0.22);
+  --lp-photo-frame-shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
+  --lp-photo-canvas-bg: linear-gradient(145deg, rgba(48, 38, 46, 0.92), rgba(34, 34, 48, 0.9));
+  --lp-photo-canvas-border: rgba(244, 180, 198, 0.18);
+  --lp-photo-corner: rgba(244, 180, 198, 0.48);
+  --lp-photo-tag-bg: rgba(20, 18, 24, 0.72);
+  --lp-photo-ink: #f3e8ee;
+  --lp-photo-meta: #bcaab5;
 }
 `
 
@@ -2294,32 +2422,124 @@ window.__ModuleLoader__.load({
               : h('span', null, '一体化 MVU 状态面板'))))
     }
 
+    function InlineWechatMediaCard({ item }) {
+      const data = item && typeof item.data === 'object' ? item.data : {}
+      const senderName = String(data.senderName || '林微').trim() || '林微'
+      const text = String(data.text || '').trim()
+      const photo = String(data.photo || '').trim()
+      const emoji = String(data.emoji || '').trim()
+      const gameTime = String(data.gameTime || '').trim()
+      const displayText = text
+        ? (emoji && !text.includes(emoji) ? `${text} ${emoji}` : text)
+        : emoji
+      if (!displayText && !photo) return null
+      return h('div', {
+        className: 'lw-inline-card lw-inline-wechat' + (item?.streaming ? ' is-streaming' : ''),
+        role: 'group',
+        'aria-label': `${senderName}的微信消息`,
+      },
+        h('div', { className: 'lw-inline-hd' },
+          h('span', { className: 'lw-inline-badge' },
+            h('span', { className: 'lw-inline-dot is-wechat', 'aria-hidden': true }),
+            h('span', null, `${senderName} · 微信`)),
+          gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
+        h('div', { className: 'lw-inline-body' },
+          photo
+            ? h('div', { className: 'lw-inline-polaroid' },
+                h(PolaroidPhotoCard, { photo, gameTime, variant: 'wechat' }))
+            : null,
+          displayText ? h('div', { className: 'lw-inline-text' }, displayText) : null))
+    }
+
+    function InlineMomentMediaCard({ item }) {
+      const data = item && typeof item.data === 'object' ? item.data : {}
+      const action = String(data.action || 'post')
+      const actorName = String(data.actorName || '林微').trim() || '林微'
+      const text = String(data.text || '').trim()
+      const photo = String(data.photo || '').trim()
+      const location = String(data.location || '').trim()
+      const momentAuthorName = String(data.momentAuthorName || '').trim()
+      const momentText = String(data.momentText || '').trim()
+      const gameTime = String(data.gameTime || '').trim()
+      const actionLabel = action === 'comment'
+        ? '朋友圈评论'
+        : action === 'like'
+          ? '朋友圈点赞'
+          : '朋友圈'
+      if (action === 'post' && !text && !photo) return null
+      if (action === 'comment' && !text) return null
+      return h('div', {
+        className: 'lw-inline-card lw-inline-moment' + (item?.streaming ? ' is-streaming' : ''),
+        role: 'group',
+        'aria-label': `${actorName}的${actionLabel}`,
+      },
+        h('div', { className: 'lw-inline-hd' },
+          h('span', { className: 'lw-inline-badge' },
+            h('span', { className: 'lw-inline-dot is-moment', 'aria-hidden': true }),
+            h('span', null, `${actorName} · ${actionLabel}`)),
+          gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
+        h('div', { className: 'lw-inline-body' },
+          action === 'like'
+            ? h(React.Fragment, null,
+                h('div', { className: 'lw-inline-text' },
+                  `赞了${momentAuthorName ? ` ${momentAuthorName} 的` : ''}朋友圈动态`),
+                momentText ? h('div', { className: 'lw-inline-quote' }, momentText) : null)
+            : action === 'comment'
+              ? h(React.Fragment, null,
+                  momentText
+                    ? h('div', { className: 'lw-inline-quote' },
+                        `${momentAuthorName ? `${momentAuthorName}：` : ''}${momentText}`)
+                    : null,
+                  h('div', { className: 'lw-inline-text' }, text))
+              : h(React.Fragment, null,
+                  text ? h('div', { className: 'lw-inline-text' }, text) : null,
+                  photo
+                    ? h('div', { className: 'lw-inline-polaroid' },
+                        h(PolaroidPhotoCard, { photo, gameTime, location, variant: 'moment' }))
+                    : null,
+                  !photo && location ? h('div', { className: 'lw-inline-loc' }, `📍 ${location}`) : null)))
+    }
+
     return {
       name: PLUGIN,
       inject: ['tavernUi'],
       apply(ctx) {
         const ui = ctx.tavernUi
-        if (!ui || typeof ui.registerStatusSection !== 'function') return
+        if (!ui) return
         ensureStyles()
-        try {
-          ui.registerStatusSection({
-            id: VIEW_ID,
-            title: '林微状态与手机',
-            render({ gameId }) {
-              if (!gameId) return null
-              return h(UnifiedStatusBar, { ui, gameId })
-            },
-          })
-        } catch {}
+        if (typeof ui.registerStatusSection === 'function') {
+          try {
+            ui.registerStatusSection({
+              id: VIEW_ID,
+              title: '林微状态与手机',
+              render({ gameId }) {
+                if (!gameId) return null
+                return h(UnifiedStatusBar, { ui, gameId })
+              },
+            })
+          } catch {}
+        }
+        if (typeof ui.registerMediaRenderer === 'function') {
+          try {
+            ui.registerMediaRenderer(MEDIA_WECHAT_KIND, InlineWechatMediaCard)
+          } catch {}
+          try {
+            ui.registerMediaRenderer(MEDIA_MOMENT_KIND, InlineMomentMediaCard)
+          } catch {}
+        }
       },
       __test: {
         PLUGIN,
         VIEW_ID,
         STYLE_ID,
+        MEDIA_WECHAT_KIND,
+        MEDIA_MOMENT_KIND,
         UNIFIED_CSS,
         UnifiedStatusBar,
         SlenderPhone,
         PolaroidPhotoCard,
+        InlineWechatMediaCard,
+        InlineMomentMediaCard,
         wechatCandidateCache,
         buildWechatCandidateCacheKey,
         readWechatCandidateCache,
