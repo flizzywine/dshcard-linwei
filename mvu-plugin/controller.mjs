@@ -91,7 +91,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
  * 前台 LLM 隐藏路径声明（foregroundHidden）：
  * 仅声明非 codeOnly 的内部/剧透 LLM 变量（所有 codeOnly 基础变量与 derived 派生节点已由引擎默认对前台隐身，无需重复列入）。
  * 配合 hideAllUpdatesFromForeground: true 彻底关闭前台变量变更 diff 回灌，全交由动态世界书按需注入，
- * 前台 <variable_directory> + tavern_read_variables 仅保留 9 个纯生活资料字段供按需查阅；
+ * 前台 <variable_directory> + tavern_read_variables 仅保留 8 个纯生活资料字段供按需查阅；
  * 不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
@@ -838,8 +838,6 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   next.关系.当前阶段任务.真诚安抚烦恼 = false
   next.关系.当前阶段任务.正式告白回应 = false
 
-  next.记忆与扩展.最近事件 =
-    '合租第4天周四午后，陈言在公司工位忙完一阵小憩，林微在街角咖啡馆靠窗写生，刚发来一条微信。'
   next.记忆与扩展.关键记忆 = [
     '初见合租：第1天12:00在客厅画架旁初次对作息',
     '日常熟络：合租前三天相处顺利，彼此加了微信常随手聊日常',

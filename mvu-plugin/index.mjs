@@ -4,6 +4,7 @@ import {
   resolveLinweiWorldbookGate,
 } from './controller.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
+import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
@@ -18,4 +19,5 @@ export function apply(ctx) {
     ctx.tavern.registerWorldbookGate(resolveLinweiWorldbookGate)
   }
   registerLinweiPhoneModule(ctx)
+  registerLinweiAppointmentsModule(ctx)
 }

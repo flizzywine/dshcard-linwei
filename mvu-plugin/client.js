@@ -405,8 +405,22 @@ window.__ModuleLoader__.load({
 .lw-cycle-note { font-size: 11.5px; padding: 6px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border-soft); color: var(--ink-2); }
 .lw-cycle-note.quiet { color: var(--ink-3); font-size: 11px; }
 
-/* Memory & Outfit */
-.lw-event-text { font-size: 12px; line-height: 1.55; color: var(--ink); margin: 0; }
+/* Memory, Appointments & Outfit */
+.lw-appt-empty { font-size: 11.5px; color: var(--ink-3); padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--bg-card); }
+.lw-appt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lw-appt-item { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); }
+.lw-appt-item.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); }
+.lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
+.lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
+.lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lw-appt-badge { font-size: 10px; line-height: 1.25; padding: 2px 6px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-2); }
+.lw-appt-badge.is-upcoming { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
+.lw-appt-badge.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
+.lw-appt-badge.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); color: var(--emerald); }
+.lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
+.lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.lw-appt-loc { font-size: 11px; color: var(--ink-3); }
 .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
 .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
@@ -1453,6 +1467,40 @@ window.__ModuleLoader__.load({
         list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
     }
 
+    function parseApptClockMins(clockText) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
+      if (!m) return 12 * 60
+      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
+    }
+
+    function computeAppointmentTiming(item, nowDay, nowClock) {
+      const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
+      const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
+      const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
+      if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
+      if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
+      if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
+      return { status: 'overdue', diffMinutes: diff, label: '已超时' }
+    }
+
+    function AppointmentList({ list, nowDay, nowClock }) {
+      const items = Array.isArray(list) ? list.filter(Boolean) : []
+      if (items.length === 0) {
+        return h('div', { className: 'lw-appt-empty' }, '暂无待履行约定')
+      }
+      return h('ul', { className: 'lw-appt-list' },
+        items.map((item, idx) => {
+          const timing = computeAppointmentTiming(item, nowDay, nowClock)
+          const st = timing.status || 'upcoming'
+          return h('li', { key: item.id || `apt_${idx}`, className: `lw-appt-item is-${st}` },
+            h('div', { className: 'lw-appt-row' },
+              h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
+              h('span', { className: `lw-appt-badge is-${st}` }, timing.label)),
+            h('div', { className: 'lw-appt-title' }, String(item.title || '')),
+            item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+        }))
+    }
+
     const WECHAT_CAND_CACHE_MAX = 30
     const wechatCandidateCache = new Map()
 
@@ -2201,23 +2249,34 @@ window.__ModuleLoader__.load({
     function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       const [tab, setTab] = useState('overview')
       const [payload, setPayload] = useState(null)
+      const [apptPayload, setApptPayload] = useState(null)
       const [histOpen, setHistOpen] = useState(false)
 
       useEffect(() => {
         if (!gameId) return
         let alive = true
-        const safeLoad = () => {
+        const safeLoadPhone = () => {
           if (!gameId || !alive) return
           call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
             .then(res => { if (alive && res) setPayload(res) })
             .catch(() => {})
         }
-        safeLoad()
-        let stop = null
-        try { stop = ui.watchState?.(gameId, 'phone', safeLoad) } catch {}
+        const safeLoadAppts = () => {
+          if (!gameId || !alive) return
+          call(ui, 'appointments:state', { gameId, ...(turn ? { turn } : {}) })
+            .then(res => { if (alive && res) setApptPayload(res) })
+            .catch(() => {})
+        }
+        safeLoadPhone()
+        safeLoadAppts()
+        let stopPhone = null
+        let stopAppts = null
+        try { stopPhone = ui.watchState?.(gameId, 'phone', safeLoadPhone) } catch {}
+        try { stopAppts = ui.watchState?.(gameId, 'appointments', safeLoadAppts) } catch {}
         return () => {
           alive = false
-          try { stop?.() } catch {}
+          try { stopPhone?.() } catch {}
+          try { stopAppts?.() } catch {}
         }
       }, [ui, gameId, turn, settled])
 
@@ -2249,7 +2308,7 @@ window.__ModuleLoader__.load({
       const delayNote = sch.陪伴延后说明 && sch.陪伴延后说明 !== '无' ? String(sch.陪伴延后说明) : ''
       const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
       const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
-      const eventText = str(mem.最近事件, '第1天正午刚搬进合租公寓，林微正在客厅画架旁收拢画笔，两人初见还有些拘谨。')
+      const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
       const doneCount = tasks.filter(x => x.done).length
       const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
@@ -2341,11 +2400,11 @@ window.__ModuleLoader__.load({
 
                   h('div', { className: 'lw-card' },
                     h('div', { className: 'lw-card-hd' },
-                      h('span', null, '最近进展 · 衣着与约定'),
-                      h('span', { className: 'lw-card-sub' }, `关键记忆 ${memories.length} 条`)),
-                    h('p', { className: 'lw-event-text' }, eventText),
+                      h('span', null, '📅 待履行约定'),
+                      h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : '暂无待履行')),
+                    h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock }),
                     h(OutfitTags, { text: ext.当前衣着简述 }),
-                    apptText ? h('div', { className: 'lw-appt-box has-appt' }, `待办约定：${apptText}`) : null))
+                    apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
               : tab === 'space'
                 ? h(React.Fragment, null,
                     h('div', { className: 'lw-card' },
@@ -2407,17 +2466,18 @@ window.__ModuleLoader__.load({
                     ? h(React.Fragment, null,
                         h('div', { className: 'lw-card' },
                           h('div', { className: 'lw-card-hd' },
-                            h('span', null, '最近事件'),
-                            h('span', { className: 'lw-card-sub' }, `第 ${day} 天 ${clock}`)),
-                          h('p', { className: 'lw-event-text' }, eventText)),
+                            h('span', null, '📅 待履行约定'),
+                            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待履行` : `第 ${day} 天 ${clock}`)),
+                          h(AppointmentList, { list: pendingAppointments, nowDay: Number(day) || 1, nowClock: clock })),
 
                         h('div', { className: 'lw-card' },
                           h('div', { className: 'lw-card-hd' },
-                            h('span', null, '当前衣着与待办约定'),
+                            h('span', null, '当前衣着'),
                             h('span', { className: 'lw-card-sub' }, '跨日自动换装 / 剧情覆写')),
                           h(OutfitTags, { text: ext.当前衣着简述 }),
-                          h('div', { className: 'lw-appt-box' + (apptText ? ' has-appt' : '') },
-                            apptText ? `待办约定：${apptText}` : '待办约定：暂无')),
+                          apptText && pendingAppointments.length === 0
+                            ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
+                            : null),
 
                         h('div', { className: 'lw-card' },
                           h('details', { className: 'lw-mem-details', open: true },
@@ -2445,7 +2505,7 @@ window.__ModuleLoader__.load({
 
           // Footer
           h('div', { className: 'lw-foot' },
-            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机'),
+            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 待履行约定'),
             !isLatest
               ? h('button', {
                   type: 'button',

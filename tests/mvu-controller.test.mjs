@@ -40,6 +40,19 @@ import {
   buildWechatMediaItem,
   buildMomentMediaItem,
 } from '../mvu-plugin/phone.mjs'
+import {
+  createInitialAppointmentsState,
+  sanitizeAppointmentsState,
+  normalizeClockTime,
+  toTotalMinutes,
+  evaluateAppointmentTiming,
+  applyAppointmentTool,
+  buildAppointmentTurnReminder,
+  buildAppointmentSettlementSection,
+  APPOINTMENTS_PLUGIN_NAME,
+  APPOINTMENTS_OUTPUT_NAME,
+  APPOINTMENTS_STATE_CHANNEL,
+} from '../mvu-plugin/appointments.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
   buildMvuCard,
@@ -635,13 +648,13 @@ test('共同管理：林微位置默认跟随作息表、剧情覆写优先；�
   assert.equal(separated.state.时空.林微位置, '街角咖啡馆')
 })
 
-test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 5 条只读 [mvu_code]', () => {
+test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控条目、2 条极简插值条目与 6 条只读 [mvu_code]', () => {
   const card = buildMvuCard()
   const entries = card.data.character_book.entries
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(entries.length, 23)
+  assert.equal(entries.length, 24)
   assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
 
   assert.equal(updateList.length, 6)
@@ -695,7 +708,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     assert.equal(entry.content.includes('应当注入'), false, `${comment} 不应包含外层 if 门控判断`)
   }
 
-  assert.equal(codeList.length, 5)
+  assert.equal(codeList.length, 6)
   assert.deepEqual(
     codeList.map(e => e.comment),
     [
@@ -704,6 +717,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
       '05_[mvu_code] 随身手机模块',
+      '06_[mvu_code] 约定提醒模块',
     ],
   )
 
@@ -759,11 +773,15 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     assert.ok(entry.content.length < 15000, `${entry.comment} should stay compact (got ${entry.content.length})`)
   }
   assert.equal(mvuUpdateEntries.length, 6)
-  assert.equal(buildMvuCodeEntries().length, 5)
+  assert.equal(buildMvuCodeEntries().length, 6)
   const phoneCodeEntry = codeList.find(e => e.comment === '05_[mvu_code] 随身手机模块')
   assert.ok(phoneCodeEntry.content.includes('applyLinweiWechatTool'))
   assert.ok(phoneCodeEntry.content.includes('applyLinweiMomentTool'))
   assert.ok(phoneCodeEntry.content.includes('buildPhoneTurnReminder'))
+  const apptCodeEntry = codeList.find(e => e.comment === '06_[mvu_code] 约定提醒模块')
+  assert.ok(apptCodeEntry.content.includes('applyAppointmentTool'))
+  assert.ok(apptCodeEntry.content.includes('buildAppointmentTurnReminder'))
+  assert.ok(apptCodeEntry.content.includes('buildAppointmentSettlementSection'))
   assert.equal(
     entries.some(e => e.comment === '世界观与四阶段关系设定'),
     false,
@@ -1497,7 +1515,7 @@ test('真实引擎 /force 唯一权威推导：仅解锁基础变量，直改 de
   }
 })
 
-test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + codeOnly/derived 默认隐身 + 2 条 foregroundHidden + /force 隐藏 unlisted）：目录仅 9 生活资料、diff 回灌为 0 且不影响状态栏与后台结算', async () => {
+test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + codeOnly/derived 默认隐身 + 2 条 foregroundHidden + /force 隐藏 unlisted）：目录仅 8 生活资料、diff 回灌为 0 且不影响状态栏与后台结算', async () => {
   // 1) 插件注册项校验：hideAllUpdatesFromForeground: true，foregroundHidden 仅保留 2 条非 codeOnly 路径
   let registeredCtrl = null
   let registeredGate = null
@@ -1544,7 +1562,7 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
     assert.equal(isPathHiddenFromForeground(policy, hiddenAutoPath, statData), true, `${hiddenAutoPath} 应默认对前台隐身`)
   }
 
-  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：精确仅保留 9 个纯生活资料叶字段 + 对应容器
+  // 2) <variable_directory>（新开局冻结 & 旧存档投影）：精确仅保留 8 个纯生活资料叶字段 + 对应容器
   const makeSession = id => {
     const events = []
     return {
@@ -1569,13 +1587,12 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
     messages: [{ role: 'assistant', turn: 1, swipeId: 0, variables: [{ stat_data: statData }] }],
   }
 
-  const expectedNineLifestylePaths = [
+  const expectedEightLifestylePaths = [
     '/时空/主角位置',
     '/时空/林微位置',
     '/日程/陪伴延后说明',
     '/关系/好感度',
     '/关系/林微心境',
-    '/记忆与扩展/最近事件',
     '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展/当前衣着简述',
     '/记忆与扩展/预留扩展/待办约定',
@@ -1590,7 +1607,6 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
     '/关系/好感度',
     '/关系/林微心境',
     '/记忆与扩展',
-    '/记忆与扩展/最近事件',
     '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展',
     '/记忆与扩展/预留扩展/当前衣着简述',
@@ -1606,7 +1622,7 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   assert.deepEqual(
     extractDirPaths(freshDir.text),
     expectedDirPaths,
-    '<variable_directory> 应精确仅包含 9 个纯生活资料叶字段及其容器',
+    '<variable_directory> 应精确仅包含 8 个纯生活资料叶字段及其容器',
   )
 
   // 旧存档已冻结全量目录时，projectVariableDirectorySection 也必须剥离全部 codeOnly/derived/foregroundHidden 路径
@@ -1619,16 +1635,16 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
   assert.deepEqual(
     extractDirPaths(projected.text),
     expectedDirPaths,
-    '旧存档目录投影后也必须精确仅保留 9 个纯生活资料叶字段及其容器',
+    '旧存档目录投影后也必须精确仅保留 8 个纯生活资料叶字段及其容器',
   )
 
-  // 3) tavern_read_variables：9 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
+  // 3) tavern_read_variables：8 个生活资料字段全部可读；所有 codeOnly / derived / foregroundHidden 路径全部拒绝读取
   const rootList = readVariables(chat, { action: 'list' }, { foregroundPolicy: policy })
   assert.deepEqual(rootList.entries.map(e => e.path), ['/时空', '/日程', '/关系', '/记忆与扩展'])
   assert.equal(isSubtreeHiddenFromForeground(policy, '/生理周期', statData.生理周期, statData), true, '全派生子树 /生理周期 应自动整棵隐藏')
   assert.equal(isSubtreeHiddenFromForeground(policy, '/系统门控', statData.系统门控, statData), true, '/系统门控 应整棵隐藏')
 
-  for (const visiblePath of expectedNineLifestylePaths) {
+  for (const visiblePath of expectedEightLifestylePaths) {
     const res = readVariables(chat, { action: 'read', path: visiblePath }, { foregroundPolicy: policy })
     assert.equal(res.found, true, `tavern_read_variables 应可正常查阅生活资料 ${visiblePath}`)
   }
@@ -1696,7 +1712,7 @@ test('真实引擎最终极简前台隔离（hideAllUpdatesFromForeground + code
       阶段好感上限: 55,
       当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
-    记忆与扩展: { 最近事件: '两人在客厅沙发泡热茶聊天，氛围轻松了许多。' },
+    记忆与扩展: { 关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息', '客厅泡热茶聊画稿'] },
     系统门控: { 距上次时空注入轮数: 1, 今日好感已涨: 2 },
   })
   const mixedChat = {
@@ -2093,7 +2109,9 @@ test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线�
   assert.ok(registeredHandles.has('linwei-mvu-controller/phone:state'))
   assert.ok(registeredHandles.has('linwei-mvu-controller/phone:wechat-send'))
   assert.ok(registeredHandles.has('linwei-mvu-controller/phone:moment-like'))
-  assert.equal(turnSections.length, 1)
+  assert.equal(turnSections.length, 2)
+  assert.ok(turnSections.some(s => s.name === 'linwei-phone-inbox'))
+  assert.ok(turnSections.some(s => s.name === 'linwei-appointments-reminder'))
 
   const gameId = 'game_phone_test'
   // Turn 1: 玩家发微信
@@ -3988,13 +4006,14 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
       handlers.set(name, fn)
     },
     turnSection(def) {
-      turnSectionFn = def.text
+      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
     },
     onTurnSettled(fn) {
-      onTurnSettledFn = fn
+      const prev = onTurnSettledFn
+      onTurnSettledFn = prev ? async p => { await prev(p); await fn(p) } : fn
     },
     async getTurnState() {
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
@@ -4315,13 +4334,14 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
       tools.set(def.name, def)
     },
     turnSection(def) {
-      turnSectionEntry = def
+      if (def.name === 'linwei-phone-inbox') turnSectionEntry = def
     },
     handle(name, fn) {
       handlers.set(name, fn)
     },
     onTimelineChanged(fn) {
-      timelineHandler = fn
+      const prev = timelineHandler
+      timelineHandler = prev ? async p => { await prev(p); await fn(p) } : fn
     },
     onTurnSettled(fn) {
       turnSettledHandler = fn
@@ -4634,13 +4654,14 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
       handlers.set(name, fn)
     },
     turnSection(def) {
-      turnSectionFn = def.text
+      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
     },
     onTurnSettled(fn) {
-      onTurnSettledFn = fn
+      const prev = onTurnSettledFn
+      onTurnSettledFn = prev ? async p => { await prev(p); await fn(p) } : fn
     },
     async getTurnState() {
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
@@ -4924,13 +4945,15 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
       handlers.set(name, fn)
     },
     turnSection(def) {
-      turnSectionFn = def.text
+      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
     },
     onTimelineChanged(fn) {
-      timelineChangedFn = fn
+      const prev = timelineChangedFn
+      timelineChangedFn = prev ? async p => { await prev(p); await fn(p) } : fn
     },
     onTurnSettled(fn) {
-      onTurnSettledFn = fn
+      const prev = onTurnSettledFn
+      onTurnSettledFn = prev ? async p => { await prev(p); await fn(p) } : fn
     },
     async getTurnState() {
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling, settled }
@@ -5235,4 +5258,330 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   assert.match(timeRuleEntry.content, /自动归零/)
   assert.match(timeRuleEntry.content, /set/)
   assert.match(timeRuleEntry.content, /严禁累加历史值/)
+})
+
+test('彻底移除 /记忆与扩展/最近事件 且保持旧存档向后兼容', () => {
+  // 1) 初始变量与第 2 号开场白初始变量均不包含 最近事件
+  assert.equal(Object.hasOwn(initialVariables.记忆与扩展, '最近事件'), false)
+  assert.equal(Object.hasOwn(initialVariables.记忆与扩展.$meta.classification, '最近事件'), false)
+  assert.equal(Object.hasOwn(afternoonPhoneInitialVariables.记忆与扩展, '最近事件'), false)
+  assert.equal(afternoonPhoneGreeting.includes('最近事件'), false)
+
+  // 2) 所有 [mvu_update] 与 [mvu_code] 条目不再出现 /记忆与扩展/最近事件
+  const card = buildMvuCard()
+  for (const entry of card.data.character_book.entries) {
+    assert.equal(entry.content.includes('最近事件'), false, `世界书条目 ${entry.comment} 不应再包含最近事件`)
+  }
+
+  // 3) 旧存档仍残留 /记忆与扩展/最近事件 时，控制器 tick/modulate 与世界书门控零报错运行
+  const legacyBaseline = makeBaseline()
+  legacyBaseline.记忆与扩展.最近事件 = '旧存档残留的最近事件文本'
+  const ctrl = createLinweiMvuController()
+  const modRes = ctrl.modulate({
+    baseline: legacyBaseline,
+    state: structuredClone(legacyBaseline),
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 1 }],
+    toolOperations: [],
+    storyText: '一起喝了杯热茶。',
+  })
+  assert.equal(modRes.operations.length, 1)
+  const tickRes = ctrl.tick({
+    baseline: legacyBaseline,
+    state: structuredClone(legacyBaseline),
+    llmOperations: [],
+    toolOperations: [],
+    seededRandom: makeSeededRandom('legacy-compat'),
+  })
+  assert.equal(tickRes.set['/时空/当前时间'], '12:02')
+  const gateRes = resolveLinweiWorldbookGate({ stage: 'foreground', statData: legacyBaseline })
+  assert.equal(gateRes['[阶段1] 陌生合租边界'], true)
+})
+
+test('约定工具纯逻辑：add/complete/cancel、短 ID、去重与远期静默 + 三档提醒注入', () => {
+  const nowCtx = { day: 4, clock: '14:30' }
+  let state = createInitialAppointmentsState()
+
+  // 1) add（绝对 day + 可选 location + 自动补零时间）
+  const r1 = applyAppointmentTool(
+    state,
+    { action: 'add', day: 4, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
+    nowCtx,
+  )
+  assert.equal(r1.ok, true)
+  assert.equal(r1.duplicated, false)
+  assert.equal(r1.id, 'apt_1')
+  assert.equal(r1.appointment.time, '18:30')
+  assert.equal(r1.appointment.location, '开放厨房')
+  state = r1.state
+
+  // 2) 防重复添加完全相同的待履行约定
+  const r1Dup = applyAppointmentTool(
+    state,
+    { action: 'add', day: 4, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
+    nowCtx,
+  )
+  assert.equal(r1Dup.ok, true)
+  assert.equal(r1Dup.duplicated, true)
+  assert.equal(r1Dup.id, 'apt_1')
+  assert.equal(r1Dup.state.items.length, 1)
+
+  // 3) add（相对 dayOffset + 单数字小时补零）
+  const r2 = applyAppointmentTool(
+    state,
+    { action: 'add', dayOffset: 1, time: '9:05', title: '周末去逛画展', location: '市美术馆' },
+    nowCtx,
+  )
+  assert.equal(r2.ok, true)
+  assert.equal(r2.id, 'apt_2')
+  assert.equal(r2.appointment.day, 5)
+  assert.equal(r2.appointment.time, '09:05')
+  state = r2.state
+
+  // 4) 远期约定（diff > 30）前台 0 噪音静默，后台结算可见
+  assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '17:59' }), '')
+  const settleText = buildAppointmentSettlementSection(state, { day: 4, clock: '17:59' })
+  assert.ok(settleText.includes('apt_1'))
+  assert.ok(settleText.includes('apt_2'))
+  assert.ok(settleText.includes('平时 0 调用'))
+
+  // 5) 三档提醒精准校验
+  // 5a) 临近：0 < diff <= 30（18:00 -> diff = +30）
+  const approaching = buildAppointmentTurnReminder(state, { day: 4, clock: '18:00' })
+  assert.ok(approaching.includes('⏰ 约定临近提醒'))
+  assert.ok(approaching.includes('30 分钟'))
+  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 仍保持前台静默')
+
+  // 5b) 到点：-60 <= diff <= 0（18:30 -> diff = 0；19:30 -> diff = -60）
+  const dueExact = buildAppointmentTurnReminder(state, { day: 4, clock: '18:30' })
+  assert.ok(dueExact.includes('🔔 约定到点提醒'))
+  assert.ok(dueExact.includes('正好到点'))
+  const dueGrace = buildAppointmentTurnReminder(state, { day: 4, clock: '19:30' })
+  assert.ok(dueGrace.includes('🔔 约定到点提醒'))
+  assert.ok(dueGrace.includes('60 分钟'))
+
+  // 5c) 超时：diff < -60（19:31 -> diff = -61）
+  const overdue = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
+  assert.ok(overdue.includes('⚠️ 约定超时未履约提醒'))
+  assert.ok(overdue.includes('61 分钟'))
+
+  // 6) complete 按 id 标记完成后不再提醒
+  const rComp = applyAppointmentTool(state, { action: 'complete', id: 'apt_1' }, { day: 4, clock: '18:40' })
+  assert.equal(rComp.ok, true)
+  assert.equal(rComp.status, 'completed')
+  state = rComp.state
+  assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' }), '')
+
+  // 7) cancel 兼容按 title 匹配
+  const rCancel = applyAppointmentTool(state, { action: 'cancel', title: '逛画展' }, { day: 4, clock: '20:00' })
+  assert.equal(rCancel.ok, true)
+  assert.equal(rCancel.id, 'apt_2')
+  assert.equal(rCancel.status, 'cancelled')
+  state = rCancel.state
+  assert.equal(buildAppointmentTurnReminder(state, { day: 5, clock: '09:00' }), '')
+
+  // 8) 非法输入安全拦截
+  assert.equal(applyAppointmentTool(state, { action: 'add', time: '25:00', title: '非法时间' }, nowCtx).ok, false)
+  assert.equal(applyAppointmentTool(state, { action: 'complete', id: 'apt_999' }, nowCtx).ok, false)
+  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '17:00').label, '待办')
+  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:10').label, '即将到点')
+  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:45').label, '已到点')
+  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '19:45').label, '已超时')
+  assert.equal(normalizeClockTime('8:05'), '08:05')
+  assert.equal(toTotalMinutes(2, '00:00') - toTotalMinutes(1, '23:30'), 30)
+})
+
+test('约定模块宿主集成：仅注册后台 settlementTool + 严格 (turn, textVersion) 回退/重生成/切版本同步', async () => {
+  const gameId = 'game_appt_timeline'
+  const foregroundTools = new Map()
+  const settlementTools = new Map()
+  const settlementSections = new Map()
+  const turnSections = new Map()
+  const handlers = new Map()
+  const settledListeners = []
+  const timelineListeners = []
+  const publishedEvents = []
+
+  // 模拟宿主按 (turn, textVersion) 的 output 存储与当前活跃版本映射
+  const outputStore = new Map() // `${owner}:${turn}:${key}` -> value
+  const activeKeys = new Map([
+    [1, 'v1'],
+    [2, 'v2a'],
+  ])
+  const turnStats = new Map([
+    [1, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:00' } }],
+    [2, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:10' } }],
+  ])
+  let headTurn = 2
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool(def) {
+      foregroundTools.set(def.name, def)
+    },
+    settlementTool(def) {
+      settlementTools.set(def.name, def)
+    },
+    settlementSection(def) {
+      settlementSections.set(def.name, def)
+    },
+    turnSection(def) {
+      turnSections.set(def.name, def)
+    },
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    onTurnSettled(fn) {
+      settledListeners.push(fn)
+    },
+    onTimelineChanged(fn) {
+      timelineListeners.push(fn)
+    },
+    async getTurnState() {
+      return {
+        turn: headTurn,
+        textVersion: activeKeys.get(headTurn) || null,
+        generating: false,
+        settling: false,
+        settled: true,
+      }
+    },
+    async getTurn({ turn }) {
+      const stat = turnStats.get(turn)
+      if (!stat) return null
+      return { turn, textVersion: activeKeys.get(turn) || null, variables: { stat_data: stat } }
+    },
+    async publishOutput({ turn, name, value }) {
+      const key = activeKeys.get(turn)
+      if (!key) throw new Error('missing key')
+      outputStore.set(`${APPOINTMENTS_PLUGIN_NAME}:${name}:${turn}:${key}`, structuredClone(value))
+      return { turn, textVersion: key }
+    },
+    async readOutput({ turn, plugin, name }) {
+      const maxTurn = Number.isInteger(turn) ? turn : headTurn
+      for (let t = maxTurn; t >= 1; t -= 1) {
+        const key = activeKeys.get(t)
+        if (!key) continue
+        const hit = outputStore.get(`${plugin}:${name}:${t}:${key}`)
+        if (hit) {
+          return { plugin, name, turn: t, textVersion: key, value: structuredClone(hit) }
+        }
+      }
+      return null
+    },
+    async publishState(evt) {
+      publishedEvents.push(structuredClone(evt))
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+
+  // 1) 严格隔离：schedule_appointment 仅在 settlementTools，不污染前台 foregroundTools
+  assert.equal(foregroundTools.has('schedule_appointment'), false, '绝不能污染前台工具列表')
+  assert.equal(settlementTools.has('schedule_appointment'), true, '应注册为后台 settlementTool')
+  assert.equal(settlementSections.has('linwei-appointments-settlement'), true)
+  assert.equal(turnSections.has('linwei-appointments-reminder'), true)
+  assert.equal(handlers.has(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`), true)
+
+  const apptTool = settlementTools.get('schedule_appointment')
+  const apptSettleSec = settlementSections.get('linwei-appointments-settlement')
+  const apptTurnSec = turnSections.get('linwei-appointments-reminder')
+  const getApptState = handlers.get(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`)
+
+  // 2) Turn 2 (v2a) 后台结算新增 apt_1（第 1 天 18:30 吃晚饭）
+  const addRes1 = await apptTool.execute({
+    gameId,
+    turn: 2,
+    arguments: { action: 'add', day: 1, time: '18:30', title: '一起在厨房吃晚饭', location: '开放厨房' },
+  })
+  assert.equal(addRes1.ok, true)
+  assert.equal(addRes1.id, 'apt_1')
+  assert.ok(
+    publishedEvents.some(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.pendingCount === 1),
+    '工具写入后应通过 publishState 推送 appointments 频道',
+  )
+
+  const stateAtT2 = await getApptState({ gameId })
+  assert.equal(stateAtT2.appointments.length, 1)
+  assert.equal(stateAtT2.appointments[0].id, 'apt_1')
+  assert.equal(stateAtT2.appointments[0].timing.label, '即将到点')
+
+  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 注入临近提醒
+  headTurn = 3
+  activeKeys.set(3, 'v3a')
+  turnStats.set(3, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:35' } })
+  const fgReminderT3 = await apptTurnSec.text({ gameId, turn: 3, storyTurn: 3 })
+  assert.ok(fgReminderT3.includes('⏰ 约定临近提醒'))
+  assert.ok(fgReminderT3.includes('20 分钟'))
+
+  // Turn 3 (v3a) 后台结算新增 apt_2（第 2 天 10:00 看画展）
+  const addRes2 = await apptTool.execute({
+    gameId,
+    turn: 3,
+    arguments: { action: 'add', day: 2, time: '10:00', title: '看插画展', location: '街区美术馆' },
+  })
+  assert.equal(addRes2.ok, true)
+  assert.equal(addRes2.id, 'apt_2')
+  assert.equal((await getApptState({ gameId })).appointments.length, 2)
+
+  // 4) 重生成 Turn 3 -> 新版本 v3b：绝不泄露 v3a 的 apt_2
+  activeKeys.set(3, 'v3b')
+  for (const fn of timelineListeners) {
+    await fn({ gameId, kind: 'regenerate', turn: 3, textVersion: 'v3b' })
+  }
+  const fgReminderRegen = await apptTurnSec.text({ gameId, turn: 4, storyTurn: 3 })
+  assert.ok(fgReminderRegen.includes('一起在厨房吃晚饭'))
+  assert.equal(fgReminderRegen.includes('看插画展'), false)
+
+  const settleSecV3b = await apptSettleSec.text({ gameId, turn: 3 })
+  assert.ok(settleSecV3b.includes('apt_1'))
+  assert.equal(settleSecV3b.includes('apt_2'), false, 'v3b 后台结算绝不能看到 v3a 的 apt_2')
+
+  // v3b 后台结算完成 apt_1
+  const compV3b = await apptTool.execute({
+    gameId,
+    turn: 3,
+    arguments: { action: 'complete', id: 'apt_1' },
+  })
+  assert.equal(compV3b.ok, true)
+  assert.equal((await getApptState({ gameId })).appointments.length, 0)
+
+  // 5) 切换版本回 v3a：精准还原 [apt_1, apt_2]
+  activeKeys.set(3, 'v3a')
+  const stateSwitchedBack = await getApptState({ gameId })
+  assert.deepEqual(
+    stateSwitchedBack.appointments.map(a => a.id),
+    ['apt_1', 'apt_2'],
+  )
+
+  // 6) 回退到 Turn 1：清空为 0 条；回退/查看 Turn 2：精准还原 [apt_1]
+  headTurn = 1
+  activeKeys.delete(3)
+  const beforeRollbackPub = publishedEvents.length
+  for (const fn of timelineListeners) {
+    await fn({ gameId, kind: 'rollback', turn: 1 })
+  }
+  await new Promise(r => setTimeout(r, 10))
+  assert.ok(publishedEvents.length > beforeRollbackPub, '回退应触发 publishState 同步前端')
+  assert.equal((await getApptState({ gameId })).appointments.length, 0)
+
+  headTurn = 2
+  assert.deepEqual(
+    (await getApptState({ gameId })).appointments.map(a => a.id),
+    ['apt_1'],
+  )
+})
+
+test('client.js 状态栏升级校验：已移除最近事件，升级为「📅 待履行约定」清单与四档徽标', () => {
+  const clientSource = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  assert.doesNotThrow(() => new vm.Script(clientSource, { filename: 'mvu-plugin/client.js' }))
+  assert.equal(clientSource.includes('mem.最近事件'), false, 'client.js 不应再读取 mem.最近事件')
+  assert.equal(clientSource.includes("'最近事件'"), false, 'client.js 不应再渲染「最近事件」标题')
+  assert.ok(clientSource.includes('📅 待履行约定'), 'client.js 应渲染「📅 待履行约定」清单')
+  assert.ok(clientSource.includes("call(ui, 'appointments:state'"), 'client.js 应查询 appointments:state')
+  assert.ok(clientSource.includes("watchState?.(gameId, 'appointments'"), 'client.js 应订阅 appointments 频道实时同步')
+  assert.ok(clientSource.includes('暂无待履行约定'), 'client.js 应提供简洁空态')
+  for (const badge of ['待办', '即将到点', '已到点', '已超时']) {
+    assert.ok(clientSource.includes(`'${badge}'`), `client.js 应支持动态状态徽标「${badge}」`)
+  }
 })

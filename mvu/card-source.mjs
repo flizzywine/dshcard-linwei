@@ -17,6 +17,12 @@ import {
   applyPlayerMomentAction,
   buildPhoneTurnReminder,
 } from '../mvu-plugin/phone.mjs'
+import {
+  evaluateAppointmentTiming,
+  applyAppointmentTool,
+  buildAppointmentTurnReminder,
+  buildAppointmentSettlementSection,
+} from '../mvu-plugin/appointments.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
 
@@ -146,7 +152,6 @@ export const initialVariables = {
     },
   },
   记忆与扩展: {
-    最近事件: '第1天正午刚搬进合租公寓，林微正在客厅画架旁收拢画笔，两人初见还有些拘谨。',
     关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息'],
     预留扩展: {
       当前衣着简述: '奶白针织开衫 · 纯白短袖T恤 · 白色中筒棉袜',
@@ -160,7 +165,6 @@ export const initialVariables = {
     },
     $meta: {
       classification: {
-        最近事件: { llm: true, code: false },
         关键记忆: { llm: true, code: false },
       },
     },
@@ -266,10 +270,9 @@ export const mvuUpdateEntries = [
     enabled: true,
     insertion_order: 106,
     content: [
-      '1. /记忆与扩展/最近事件：用一句 15~50 字的话概括本轮最新进展。',
-      '2. /记忆与扩展/关键记忆：仅在出现值得长期记住的重要节点（破冰、约会、生理期照顾、重要约定、告白等）时追加 1 条简短记录，最多保留最近 10 条。',
-      '3. /记忆与扩展/预留扩展/当前衣着简述：跨日会自动换装；仅当正文明确发生换衣、穿外套或更换家居服时才更新。',
-      '4. /记忆与扩展/预留扩展/待办约定：仅在两人明确约好某时某地做什么时写入简短约定，赴约或取消后重置为 "无"。',
+      '1. /记忆与扩展/关键记忆：仅在出现值得长期记住的重要节点（破冰、约会、生理期照顾、重要约定、告白等）时追加 1 条简短记录，最多保留最近 10 条。',
+      '2. /记忆与扩展/预留扩展/当前衣着简述：跨日会自动换装；仅当正文明确发生换衣、穿外套或更换家居服时才更新。',
+      '3. /记忆与扩展/预留扩展/待办约定：仅作简短备忘；带具体时间点的约定优先使用后台 schedule_appointment 工具管理（由程序自动到点提醒）。',
     ].join('\n'),
   },
 ]
@@ -320,7 +323,7 @@ function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates) {
     '### 前台可见性隔离策略（codeOnly/derived 默认隐身 + foregroundHidden + hideAllUpdatesFromForeground）',
     `- \`hideAllUpdatesFromForeground: ${Boolean(hideAllUpdates)}\`：彻底关闭所有前台变量变更 diff 回灌，前台状态更新全交由动态世界书精准按需注入。`,
     `- **引擎默认隐身**：全部 ${LINWEI_MVU_CLASSIFICATION.codeOnly.length} 个 \`codeOnly\` 基础变量（含 \`/系统门控/*\`、\`/关系/阶段索引\`、\`/时空/累计天数\` 等）与 ${Object.keys(LINWEI_MVU_DERIVED).length} 个 \`derived\` 派生节点（含 \`/生理周期/*\`、\`/关系/阶段好感上限\` 等）均由引擎默认对前台隐身，无需重复声明。`,
-    `- \`foregroundHidden\`（仅保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径；前台 \`<variable_directory>\` + \`tavern_read_variables\` 仅开放 9 个纯生活资料字段供按需查阅，不影响玩家状态栏、后台结算与动态世界书）：`,
+    `- \`foregroundHidden\`（仅保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径；前台 \`<variable_directory>\` + \`tavern_read_variables\` 仅开放 8 个纯生活资料字段供按需查阅，不影响玩家状态栏、后台结算与动态世界书）：`,
     '',
     '| 前台隐藏非 codeOnly 路径 | 说明 |',
     '| --- | --- |',
@@ -339,6 +342,7 @@ function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates) {
 export function buildMvuCodeEntries() {
   const controllerSource = readFileSync(new URL('../mvu-plugin/controller.mjs', import.meta.url), 'utf8')
   const phoneSource = readFileSync(new URL('../mvu-plugin/phone.mjs', import.meta.url), 'utf8')
+  const appointmentsSource = readFileSync(new URL('../mvu-plugin/appointments.mjs', import.meta.url), 'utf8')
   const spec = [
     {
       id: 11,
@@ -378,7 +382,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true }) 极简前台隔离（关闭全部前台 diff 回灌，codeOnly/derived 由引擎默认隐身，foregroundHidden 仅留 2 条非 codeOnly 路径，目录仅开放 9 个生活资料字段）与 ctx.tavern.registerWorldbookGate 动态门控。',
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true }) 极简前台隔离（关闭全部前台 diff 回灌，codeOnly/derived 由引擎默认隐身，foregroundHidden 仅留 2 条非 codeOnly 路径，目录仅开放 8 个生活资料字段）与 ctx.tavern.registerWorldbookGate 动态门控。',
       extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true),
       fns: [resolveLinweiWorldbookGate],
     },
@@ -396,6 +400,21 @@ export function buildMvuCodeEntries() {
         applyPlayerWechatMessage,
         applyPlayerMomentAction,
         buildPhoneTurnReminder,
+      ],
+    },
+    {
+      id: 16,
+      comment: '06_[mvu_code] 约定提醒模块',
+      insertion_order: 206,
+      sourceLabel: 'mvu-plugin/appointments.mjs',
+      sourceText: appointmentsSource,
+      summary:
+        '【只读 · 0 Token · 源码自动生成】仅向后台结算 Agent 注册 schedule_appointment 工具（add / complete / cancel）与 settlementSection 活跃约定清单（平时 0 调用），使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 按临近/到点/超时三档自动提醒（远期 0 噪音），同步推送状态栏「📅 待履行约定」。',
+      fns: [
+        evaluateAppointmentTiming,
+        applyAppointmentTool,
+        buildAppointmentTurnReminder,
+        buildAppointmentSettlementSection,
       ],
     },
   ]
@@ -599,7 +618,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       creator: 'DSH Tavern Prototype',
       character_version: '0.5.0-mvu-phone',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机模块版：保持纯文字对话与轻量 <mvu-status/> 状态块，接入 ctx.tavern.registerMvuController / registerWorldbookGate 与随身手机（2 个前台工具 phone_wechat / phone_moment + 右侧栏纯文字手机面板 + 时间线安全快照 + 洗浴/入睡 0 Token 扣押），并从真实插件源码自动生成 5 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机 + 约定提醒版：保持纯文字对话与一体化 5 页签状态栏，接入 ctx.tavern.registerMvuController / registerWorldbookGate、随身手机（phone_wechat / phone_moment + 时间线安全快照 + 洗浴/入睡 0 Token 扣押）与后台约定提醒（schedule_appointment + 到点三档提醒 + 状态栏待履行约定清单），并从真实插件源码自动生成 6 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',
