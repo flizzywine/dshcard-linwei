@@ -4,32 +4,40 @@ import { computeTextDigest, createTimelineStore, findSnapshotInArchive, readGame
 const plugin = 'linwei-mvu-controller'
 const name = 'appointments'
 // 底稿只安排林微自己的生活。共同活动由日程成员按实际参与意愿记录。
-const pools = [
-  [
-    ['小区超市', '采购日用品'], ['厨房', '整理冰箱'], ['客厅画架', '清洗画笔'],
-    ['阳台', '晾晒床单'], ['楼下快递柜', '取画纸包裹'], ['街角咖啡馆', '画街景速写'],
-    ['小区步道', '散步'], ['玄关', '整理鞋架'], ['浴室', '清洗浴巾'],
-    ['林微卧室', '核对本月账单'], ['便利店', '买牛奶和面包'], ['客厅', '清点搬家纸箱'],
-  ],
-  [
-    ['文具店', '挑选彩铅'], ['街角咖啡馆', '整理速写稿'], ['水果店', '买时令水果'],
-    ['社区书店', '翻阅插画集'], ['厨房', '烤黄油饼干'], ['客厅', '挑选闲置物品'],
-    ['客厅画架', '试画两套配色'], ['阳台', '给薄荷换盆'], ['小区车棚', '给自行车打气'],
-    ['社区广场', '拍摄人物参考照'], ['打印店', '核对样张颜色'], ['玄关', '组装收纳架'],
-  ],
-  [
-    ['客厅画架', '给肖像上色'], ['街角咖啡馆', '挑选留言墙照片'], ['江边步道', '拍摄沿岸风景'],
-    ['楼顶', '拍摄城市天际线'], ['街角照相亭', '拍证件照'], ['林微卧室', '录制绘画教程'],
-    ['客厅', '整理旧相册'], ['画室', '准备开放日展品'], ['社区广场', '练习舞步'],
-    ['河堤', '画桥梁速写'], ['小区花园', '给猫窝换垫子'], ['书桌旁', '装裱肖像画'],
-  ],
-  [
-    ['客厅', '查假期车次'], ['家居店', '挑选装饰画框'], ['陶艺馆', '练习拉坯'],
-    ['书桌旁', '写旅行明信片'], ['厨房', '试做南瓜汤'], ['社区花园', '照料认养花圃'],
-    ['江边步道', '慢跑'], ['照片冲印店', '取旅行照片'], ['阳台', '布置折叠茶桌'],
-    ['画室', '整理参展画作'], ['宠物用品店', '挑选猫粮'], ['林微卧室', '规划短途旅行路线'],
-  ],
-].map(pool => pool.map(([location, title]) => ({ location, title, participants: ['林微'] })))
+// 开场给出的习惯是上午在客厅画稿、13:30 后去咖啡馆写生。
+// 每个时段只列可搭话或共同选择的节点。阶段只改变题材，不预设玩家在场。
+function slot(start, common, ...themes) {
+  return { start, common, themes }
+}
+const weekdays = [
+  slot(9 * 60 + 15, [
+    ['客厅画架', '试画窗边的光影'], ['客厅画架', '比较两版封面草图'],
+    ['客厅画架', '给街景稿调色'], ['客厅画架', '挑选人物稿的表情'],
+  ], ['客厅画架', '画合租屋的窗景'], ['客厅画架', '试画咖啡馆的招牌'],
+  ['客厅画架', '给双人剪影上色'], ['客厅画架', '画情侣明信片草稿']),
+  slot(13 * 60 + 35, [
+    ['街角咖啡馆', '速写街口的行人'], ['街角咖啡馆', '画橱窗里的倒影'],
+    ['街角咖啡馆', '画吧台的人物速写'], ['街角咖啡馆', '写生窗外的花摊'],
+  ], ['街角咖啡馆', '速写沿街店面'], ['街角咖啡馆', '画甜点小样'],
+  ['街角咖啡馆', '速写靠窗的双人座'], ['街角咖啡馆', '画约会街景速写']),
+]
+const weekends = [
+  slot(10 * 60 + 15, [
+    ['街区商店', '挑选当季水果'], ['文具店', '试用不同粗细的画笔'],
+    ['开放厨房', '试做厚蛋烧'], ['面包店', '挑选早餐面包'],
+  ], ['街区商店', '挑选厨房收纳盒'], ['开放厨房', '试烤黄油饼干'],
+  ['花店', '挑选桌花'], ['家居店', '挑选成对的马克杯']),
+  slot(14 * 60 + 45, [
+    ['江边步道', '画桥梁速写'], ['市立美术馆', '看插画展'],
+    ['社区广场', '速写放风筝的人'], ['街区花园', '拍花草参考照'],
+  ], ['社区书店', '翻看街区风物图册'], ['河堤', '画沿岸小店'],
+  ['江边步道', '寻找画夕阳的取景点'], ['晚风游乐场', '画摩天轮明信片']),
+]
+const evening = slot(18 * 60 + 30, [
+  ['开放厨房', '试做南瓜汤'], ['客厅沙发', '挑选晚间电影'],
+  ['开放厨房', '调试凉面酱汁'], ['客厅画架', '挑选挂画的画框'],
+], ['客厅', '比对置物架的摆放位置'], ['开放厨房', '试调水果茶'],
+['客厅沙发', '挑选相册封面'], ['客厅', '挑选旅行照片做挂画'])
 
 const people = item => Array.isArray(item.participants)
   ? [...new Set(item.participants.filter(p => typeof p === 'string').map(p => p.trim()).filter(Boolean))] : []
@@ -75,7 +83,8 @@ function futureScenes(state, now) {
 }
 
 // 游标独立于改期后的时间和有限历史。旧版 through 只表示已抽过的天数。
-export function draft(raw, { day, clock, stage, gameId }) {
+export function draft(raw, context) {
+  const { day, clock, stage, gameId } = context
   const state = migrate(raw)
   const now = at({ day, clock })
   // 旧版只生成事件标题。仅重抽未编辑且尚未发生的程序底稿，不从标题猜人物和地点。
@@ -91,6 +100,10 @@ export function draft(raw, { day, clock, stage, gameId }) {
     state.through = day - 1
     state.cursor = undefined
   }
+  // 约定和手动改期也可能落在已生成的窗口内，按绝对分钟跨午夜避让。
+  const fixed = state.items.filter(i => i.status === 'pending' && (!i.draft || i.kind === 'appointment'))
+  state.items = state.items.filter(i => !(i.kind === 'scene' && i.draft && i.status === 'pending' &&
+    at(i) > now && fixed.some(f => Math.abs(at(f) - at(i)) < 60)))
   const future = futureScenes(state, { day, clock })
   const reserved = new Set(future.map(i => i.title))
   let missing = previewSize - future.length
@@ -98,20 +111,30 @@ export function draft(raw, { day, clock, stage, gameId }) {
     .sort(chronological).slice(-previewSize).map(sceneLabel))
   let cursor = Math.max(now, state.cursor ?? ((state.through + 1) * 1440 - 1),
     ...future.filter(i => i.draft).map(at))
-  // 每天随机保留两到三个时段。仅追加缺口，避开约定和最近的题材。
+  // 白天保留两个节点，部分晚上留白。仅追加缺口，避开约定和最近的题材。
   for (let d = Math.floor(cursor / 1440); missing > 0; d++) {
     const draw = key => parseInt(computeTextDigest([gameId, stage, d, key].join(':')).slice(0, 8), 16) / 2 ** 32
-    const skip = Math.floor(draw('rest') * 4)
+    const weekday = weekdayOf({ day: d }, context)
+    const weekend = weekday ? ['周六', '周日'].includes(weekday) : [6, 0].includes(d % 7)
+    const slots = [...(weekend ? weekends : weekdays)]
+    if (draw('evening') < 0.6) slots.push(evening)
     const recent = new Set(state.items.filter(i => i.day >= d - 2 && i.day <= d).map(i => i.title))
-    const choices = pools[stage - 1].filter(({ title }) => !recent.has(title) && !reserved.has(title) && !retired.has(title))
-    for (let slot = 0; slot < 3 && choices.length && missing > 0; slot++) {
-      if (slot === skip) continue
-      const time = formatClockMinutes(480 + slot * 300 + Math.floor(draw('time' + slot) * 42) * 5)
+    for (let slot = 0; slot < slots.length && missing > 0; slot++) {
+      const { start, common, themes } = slots[slot]
+      // 周五午餐开场里林微已明确说两点去写生。
+      const time = context.fridayOpening && d === 5 && slot === 1
+        ? '14:00' : formatClockMinutes(start + Math.floor(draw('time' + slot) * 7) * 5)
       const item = { id: 'd' + [stage, d, slot].join('-'), day: d, time, kind: 'scene', source: 'scene',
         draft: true, status: 'pending' }
       if (at(item) <= cursor || state.items.some(i => i.id === item.id ||
         (i.status === 'pending' && Math.abs(at(i) - at(item)) < 60))) continue
-      Object.assign(item, structuredClone(choices.splice(Math.floor(draw(slot) * choices.length), 1)[0]))
+      const theme = themes[stage - 1]
+      const choices = [theme, ...common].filter(([, title]) =>
+        !recent.has(title) && !reserved.has(title) && !retired.has(title))
+      if (!choices.length) continue
+      const [location, title] = choices.includes(theme) && draw('theme' + slot) < 0.5
+        ? theme : choices[Math.floor(draw(slot) * choices.length)]
+      Object.assign(item, { location, title, participants: ['林微'] })
       reserved.add(item.title)
       missing--
       state.items.push(item)
@@ -202,7 +225,7 @@ export function reminder(state, now) {
     '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。约好见面不等于已出发，不替玩家赴约、出门或回应。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，主动略过空白，明确新时间地点，展开下一幕，必要时跨夜。',
     now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
     appointment && `已有约定：${describe(appointment, now)}。注意留出时间，勿代替玩家赴约。`,
-    scenes.length && `日程按时间｜地点｜人物｜活动列出，仅在转场时参考，最近可选：${describe(scenes[0], now)}。后续备选：${scenes.slice(1).map(i => describe(i, now)).join('、')}。可以全部跳过，不提前播报、不串联赶场、不预定行动、反应、关系或结果。`,
+    scenes.length && `日程按时间｜地点｜人物｜活动列出，仅在转场时参考，最近可选：${describe(scenes[0], now)}。后续备选：${scenes.slice(1).map(i => describe(i, now)).join('、')}。只选有互动空间的一幕，无戏可以全部跳过，不提前播报、不串联赶场、不预定行动、反应、关系或结果。`,
   ].filter(Boolean).join('\n')
 }
 const AFTERNOON_PHONE_FALLBACK_TIME = Object.freeze({
@@ -223,13 +246,14 @@ export function registerLinweiAppointmentsModule(ctx) {
   const timeline = createTimelineStore(tavern)
   async function context(gameId, turn) {
     let stat = await timeline.readTurnStatData(gameId, Math.max(1, turn))
+    const preset = !stat || stat.时空?.累计天数 === 5 ? await timeline.resolveOpeningPreset(gameId) : null
     if (!stat) {
-      const preset = await timeline.resolveOpeningPreset(gameId)
       if (preset === OPENING_PRESET_BOX) stat = BOX_OPENING_STAT
       if (preset === OPENING_PRESET_AFTERNOON_PHONE) stat = AFTERNOON_PHONE_FALLBACK_TIME
       if (preset === OPENING_PRESET_FRIDAY_SCHEDULE) stat = { ...FRIDAY_SCHEDULE_FALLBACK_TIME, 关系: { 阶段索引: 2 } }
     }
-    return { gameId, ...readGameTimeInfo(stat), stage: Math.min(4, Math.max(1, Math.floor(Number(stat?.关系?.阶段索引) || 1))) }
+    return { gameId, ...readGameTimeInfo(stat), fridayOpening: preset === OPENING_PRESET_FRIDAY_SCHEDULE,
+      stage: Math.min(4, Math.max(1, Math.floor(Number(stat?.关系?.阶段索引) || 1))) }
   }
 
   async function load(gameId, turn) {

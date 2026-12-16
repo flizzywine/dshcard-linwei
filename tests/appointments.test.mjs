@@ -286,3 +286,66 @@ test('新增临时活动必须有地点和人物，个人计划转为约定不�
   assert.deepEqual(item.participants, [])
   assert.equal(item.location, '')
 })
+
+test('按实际星期安排工作日画稿写生和周末外出，逐日刷新、回退稳定，时间和题材都会变化', () => {
+  const mornings = new Set()
+  const subjects = new Set()
+  for (const stage of [1, 2, 3, 4]) {
+    for (const gameId of ['linwei-week', 'another-week', 'test']) {
+      let state
+      for (let day = 1; day <= 14; day++) {
+        const weekday = '周' + '五六日一二三四'[(day - 1) % 7]
+        const context = { ...now, day, weekday, stage, gameId }
+        const prior = structuredClone(state)
+        state = draft(state, context)
+        assert.deepEqual(draft(prior, context), state)
+        assert.deepEqual(draft(JSON.parse(JSON.stringify(state)), context), state)
+        const future = state.items.filter(i => i.day >= day)
+        assert.equal(new Set(future.map(i => i.title)).size, 5)
+        const today = future.filter(i => i.day === day)
+        assert.ok([2, 3].includes(today.length))
+        const weekend = ['周六', '周日'].includes(weekday)
+        const ranges = weekend ? [['10:15', '10:45'], ['14:45', '15:15']] : [['09:15', '09:45'], ['13:35', '14:05']]
+        ranges.push(['18:30', '19:00'])
+        today.forEach(({ time, title }, index) => {
+          assert.ok(time >= ranges[index][0] && time <= ranges[index][1])
+          assert.ok(!state.items.some(i => i.day < day && i.day >= day - 2 && i.title === title))
+        })
+        if (!weekend) {
+          assert.equal(today[0].location, '客厅画架')
+          assert.equal(today[1].location, '街角咖啡馆')
+          if (stage === 1 && day === 1) {
+            mornings.add(today[0].time)
+            subjects.add(today[0].title)
+          }
+        }
+      }
+    }
+  }
+  assert.ok(mornings.size > 1 && subjects.size > 1)
+})
+
+test('周五午餐开场明确两点写生，跨日约定挤掉已生成的个人底稿，取消不复活冲突项', async () => {
+  const { api } = host()
+  api.getTurn = () => ({ text: '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。', greetingIndex: 2,
+    variables: { stat_data: { 时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:35' }, 关系: { 阶段索引: 2 } } } })
+  const view = await api.view()
+  assert.equal(view.scenes[0].time, '14:00')
+  const context = { ...now, day: 5, weekday: '周五', clock: '23:20' }
+  const state = draft(undefined, context)
+  const target = state.items[0]
+  const id = target.id
+  const { item } = edit(state, { ...add, day: 6, time: target.time }, context)
+  const changed = draft(state, context)
+  assert.equal(changed.items.filter(i => i.draft).length, 5)
+  assert.ok(!changed.items.some(i => i.id === id))
+  assert.deepEqual(changed.items.find(i => i.id === item.id), item)
+  edit(changed, { action: 'cancel', id: item.id }, context)
+  assert.ok(!draft(changed, context).items.some(i => i.id === id))
+  assert.deepEqual(draft(undefined, context).items[0], target)
+  // 旧版深夜底稿与次日凌晨约定间隔只有二十分钟。
+  target.day = 5
+  target.time = '23:50'
+  item.time = '00:10'
+  assert.ok(!draft(state, context).items.some(i => i.id === id))
+})
