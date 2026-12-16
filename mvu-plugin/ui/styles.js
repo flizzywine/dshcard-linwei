@@ -307,8 +307,6 @@ const UNIFIED_CSS = `
 .lw-loc-box { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lw-loc-who { font-size: 10.5px; color: var(--ink-3); font-weight: 600; }
 .lw-loc-name { font-size: 12.5px; font-weight: 700; color: var(--ink); }
-.lw-loc-act { font-size: 11.5px; color: var(--ink-2); line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: var(--bg-card); border: 1px dashed var(--border); }
-.lw-delay-banner { font-size: 11px; padding: 5px 8px; border-radius: 7px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-weight: 600; }
 
 /* Room map */
 .lw-zone-label { font-size: 10.5px; font-weight: 700; color: var(--ink-3); margin-top: 2px; }
@@ -323,13 +321,6 @@ const UNIFIED_CSS = `
 .lw-rtag-me { background: var(--violet); color: #fff; }
 .lw-rtag-her { background: var(--rose); color: #fff; }
 .lw-rtag-idle { color: var(--ink-3); font-weight: 500; }
-
-/* Schedule */
-.lw-sched-list { display: flex; flex-direction: column; gap: 4px; }
-.lw-sched-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 7px; font-size: 11.5px; color: var(--ink-2); border: 1px solid transparent; }
-.lw-sched-row.now { background: var(--rose-soft); border-color: var(--rose-border); color: var(--ink); font-weight: 600; }
-.lw-sched-time { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
-.lw-sched-row.now .lw-sched-time { color: var(--rose); font-weight: 700; }
 
 /* Stages & tasks */
 .lw-stage-track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
@@ -404,8 +395,6 @@ const UNIFIED_CSS = `
 .lw-appt-done-list { margin-top: 6px; }
 .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
-.lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
-.lw-appt-box.has-appt { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
 
 /* ========== Tab 5: 细长竖屏拟真 iPhone（居中显示，不撑宽） ========== */
 .lw-phone-stage {

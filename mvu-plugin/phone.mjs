@@ -1,7 +1,8 @@
 // 《同居女友（林微）》随身手机模块（纯正文投影架构 · Single Source of Truth）
 // - 正文（当前对话分支的 transcript + 附着于各楼层的 inline media）是微信与朋友圈的唯一数据源；
 // - 右侧随身手机 UI 是当前分支的实时只读投影视图：重生成、回退、切版本、分叉、热推均天然 100% 一致；
-// - 仅保留极简轻量状态：洗浴/入睡等离线滞留且尚未进入正文的 pendingQueue（进正文消化即清空）与已读/点赞/随手拍轻量 UI 偏好。
+// - 玩家从手机 UI 发出的微信/朋友圈一律直接送入主对话正文，由前台 AI 结合当前剧情与时间自然决定林微是否立即回复或稍后再回；
+// - 仅持久化极简 UI 偏好（0 Token 点赞、已读红点消除、随手拍相册），不维护任何离线滞留队列或平行快照树。
 
 import {
   resolvePresenceStatus,
@@ -16,6 +17,7 @@ import {
   normalizeTextVersion,
   readGameTimeInfo,
   resolveActiveTurn,
+  resolveToolGameId,
   isPendingMatchingRegenerate,
   createTimelineStore,
 } from './timeline-store.mjs'
@@ -30,10 +32,7 @@ export const PHONE_MAX_COMMENTS_PER_MOMENT = 30
 export const PHONE_MAX_ALBUM = 60
 export const PROACTIVE_COOLDOWN_TURNS = 3
 export const INITIAL_PROACTIVE_TURN = -99
-const PHONE_PENDING_QUEUE_MAX = 20
 const PHONE_ALBUM_SNAPS_MAX = 40
-
-export const UNAVAILABLE_PRESENCES = Object.freeze(new Set(['洗浴中', '已入睡']))
 
 const AFTERNOON_PHONE_FALLBACK_STAT_DATA = Object.freeze({
   时空: {
@@ -130,7 +129,6 @@ export function createInitialPhoneState(openingPreset = OPENING_PRESET_DEFAULT) 
           day: 4,
           clock: '14:29',
           status: 'read',
-          heldReason: '',
           createdAt: '2026-01-04T14:29:00.000Z',
         },
         {
@@ -143,7 +141,6 @@ export function createInitialPhoneState(openingPreset = OPENING_PRESET_DEFAULT) 
           day: 4,
           clock: '14:30',
           status: 'read',
-          heldReason: '',
           createdAt: '2026-01-04T14:30:00.000Z',
         },
       ],
@@ -212,17 +209,6 @@ function joinPhotoText(photo, text, quoteText = true) {
   return p && t ? `${p} ${t}` : p || t
 }
 
-function formatHeldNotice(reason, kind) {
-  const isBath = reason === '洗浴中'
-  if (kind === 'wechat') {
-    return isBath
-      ? '林微正在洗澡，消息已发送（未读），等她忙完后会自动看到。'
-      : '林微已入睡，消息已发送（未读），等她睡醒后会自动看到。'
-  }
-  const head = kind === 'post' ? '朋友圈已发布' : '评论已发送'
-  return isBath ? `${head}；林微正在洗澡，等她忙完后会看到。` : `${head}；林微已入睡，等她睡醒后会看到。`
-}
-
 function appendAlbumPhoto(state, { caption, time, location, source } = {}) {
   const cleanCaption = cleanText(caption, 200)
   if (!cleanCaption) return { entry: null, duplicated: false }
@@ -240,17 +226,6 @@ function appendAlbumPhoto(state, { caption, time, location, source } = {}) {
   return { entry, duplicated: false }
 }
 
-function blockedPhoneResult(currentState, ctxInfo, suffix) {
-  const label = ctxInfo.unavailableReason === '洗浴中' ? '正在浴室洗澡' : '已经入睡休息'
-  return {
-    ok: false,
-    blocked: true,
-    unavailableReason: ctxInfo.unavailableReason,
-    message: `林微此刻${label}（${ctxInfo.gameTime}），${suffix}`,
-    state: sanitizePhoneState(currentState),
-  }
-}
-
 function markProactiveState(state, options, bumpUnread = false) {
   if (options?.markProactive === true && Number.isFinite(Number(options.proactiveTurn))) {
     state.lastProactiveTurn = Math.floor(Number(options.proactiveTurn))
@@ -266,7 +241,6 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
   const linweiLocation = String(root?.时空?.林微位置 || '客厅画架')
   const rawPresence = String(root?.时空?.林微在场状态 || root?.日程?.林微在场状态 || '').trim()
   const presence = rawPresence || resolvePresenceStatus(clock, heroLocation, linweiLocation)
-  const unavailableReason = UNAVAILABLE_PRESENCES.has(presence) ? presence : ''
   const isApart = presence === '各自独处' || root?.时空?.是否同处一室 === false
   const isLifeNode = Boolean(root?.系统门控?.应当注入时空 === true || root?.系统门控?.应当注入日程 === true)
 
@@ -278,8 +252,6 @@ export function extractLinweiPhoneContext(variablesOrStatData) {
     heroLocation,
     linweiLocation,
     presence,
-    online: !unavailableReason,
-    unavailableReason,
     isApart,
     isLifeNode,
   }
@@ -303,7 +275,6 @@ export function sanitizePhoneState(raw) {
       day: Math.max(1, Math.floor(Number(item.day) || 1)),
       clock: cleanText(item.clock, 12) || '12:00',
       status: item.status === 'unread' ? 'unread' : 'read',
-      heldReason: UNAVAILABLE_PRESENCES.has(item.heldReason) ? item.heldReason : '',
       createdAt: cleanText(item.createdAt, 40) || new Date().toISOString(),
     }))
 
@@ -387,7 +358,7 @@ export function sanitizePhoneState(raw) {
   return { version: 1, messages, moments, album, unreadFromLinwei, lastProactiveTurn }
 }
 
-/** [前台工具：phone_wechat] 支持 sender: "linwei" | "player"（默认 "linwei"），林微洗浴/入睡拦截，陈言不受拦截并可被同轮林微回复标为已读 */
+/** [前台工具：phone_wechat] 支持 sender: "linwei" | "player"（默认 "linwei"），林微回复时自动将陈言此前未读标为已读 */
 export function applyLinweiWechatTool(
   currentState,
   args = {},
@@ -402,9 +373,6 @@ export function applyLinweiWechatTool(
   if (!text && !photo) {
     return { ok: false, error: '消息内容 text 与照片描述 photo 不能同时为空。', state: sanitizePhoneState(currentState) }
   }
-  if (!isPlayer && ctxInfo.unavailableReason && args?.force !== true) {
-    return blockedPhoneResult(currentState, ctxInfo, '暂时不便看手机或回复微信。请等她忙完/睡醒后再处理未读消息。')
-  }
 
   const next = sanitizePhoneState(currentState)
   let markedReadCount = 0
@@ -412,7 +380,6 @@ export function applyLinweiWechatTool(
     for (const msg of next.messages) {
       if (msg.sender === 'chenyan' && msg.status === 'unread') {
         msg.status = 'read'
-        msg.heldReason = ''
         markedReadCount += 1
       }
     }
@@ -428,7 +395,6 @@ export function applyLinweiWechatTool(
     day: ctxInfo.day,
     clock: ctxInfo.clock,
     status: isPlayer ? 'unread' : 'read',
-    heldReason: isPlayer ? ctxInfo.unavailableReason || '' : '',
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
@@ -448,8 +414,6 @@ export function applyLinweiWechatTool(
       state: next,
       message,
       markedReadCount: 0,
-      held: Boolean(ctxInfo.unavailableReason),
-      heldReason: ctxInfo.unavailableReason || '',
     }
   }
   next.unreadFromLinwei = Math.min(99, (next.unreadFromLinwei || 0) + 1)
@@ -469,9 +433,6 @@ export function applyLinweiMomentTool(
   const action = cleanText(args?.action, 16)
   if (!['post', 'like', 'comment'].includes(action)) {
     return { ok: false, error: 'action 只能是 post、like 或 comment。', state: sanitizePhoneState(currentState) }
-  }
-  if (!isPlayer && ctxInfo.unavailableReason && args?.force !== true) {
-    return blockedPhoneResult(currentState, ctxInfo, '暂时不便刷或发朋友圈。')
   }
 
   const next = sanitizePhoneState(currentState)
@@ -534,9 +495,7 @@ export function applyLinweiMomentTool(
 }
 
 /**
- * [玩家手机微信发送 + 状态感知 0 Token 扣押]
- * - 林微处于洗浴中 / 已入睡：0 Token 扣押，写入手机记录标为 unread，不触发主对话；
- * - 林微清醒中：写入手机记录，并返回主对话自然文本供触发前台演出与 phone_wechat 回复。
+ * [玩家手机微信发送：一律直通主对话正文，由前台 AI 结合剧情与时间自然决定林微是否立即回复或暂不回复]
  */
 export function applyPlayerWechatMessage(
   currentState,
@@ -549,7 +508,6 @@ export function applyPlayerWechatMessage(
     return { ok: false, error: '发送内容与照片描述不能同时为空。', state: sanitizePhoneState(currentState) }
   }
   const next = sanitizePhoneState(currentState)
-  const held = Boolean(ctxInfo.unavailableReason)
   const message = {
     id: makeId('msg'),
     sender: 'chenyan',
@@ -560,25 +518,11 @@ export function applyPlayerWechatMessage(
     day: ctxInfo.day,
     clock: ctxInfo.clock,
     status: 'unread',
-    heldReason: ctxInfo.unavailableReason || '',
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
   if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, time: ctxInfo.gameTime, location: ctxInfo.heroLocation, source: 'player' })
   next.unreadFromLinwei = 0
-
-  if (held) {
-    return {
-      ok: true,
-      state: next,
-      message,
-      held: true,
-      heldReason: ctxInfo.unavailableReason,
-      notice: formatHeldNotice(ctxInfo.unavailableReason, 'wechat'),
-      triggerMainChat: false,
-      mainChatText: '',
-    }
-  }
 
   const mainChatText = `[手机微信] 我给林微发了条微信：${joinPhotoText(cleanPhoto, clean, !cleanPhoto)}`
 
@@ -586,9 +530,6 @@ export function applyPlayerWechatMessage(
     ok: true,
     state: next,
     message,
-    held: false,
-    heldReason: '',
-    notice: '',
     triggerMainChat: true,
     mainChatText,
   }
@@ -603,7 +544,6 @@ export function applyPlayerMomentAction(
   ctxInfo = extractLinweiPhoneContext(null),
 ) {
   const next = sanitizePhoneState(currentState)
-  const held = Boolean(ctxInfo.unavailableReason)
 
   if (action === 'toggle_like') {
     const id = cleanText(momentId, 64)
@@ -617,7 +557,6 @@ export function applyPlayerMomentAction(
       liked: !liked,
       state: next,
       moment: target,
-      held: false,
       triggerMainChat: false,
       mainChatText: '',
     }
@@ -645,16 +584,13 @@ export function applyPlayerMomentAction(
     }
     next.moments = [moment, ...next.moments].slice(0, PHONE_MAX_MOMENTS)
     if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, time: ctxInfo.gameTime, location: loc || ctxInfo.heroLocation, source: 'player' })
-    const shouldTrigger = Boolean(syncToChat) && !held
-    const notice = Boolean(syncToChat) && held ? formatHeldNotice(ctxInfo.unavailableReason, 'post') : ''
+    const shouldTrigger = Boolean(syncToChat)
     const postBody = joinPhotoText(cleanPhoto, clean, true)
     return {
       ok: true,
       action: 'post',
       state: next,
       moment,
-      held: Boolean(syncToChat) && held,
-      notice,
       triggerMainChat: shouldTrigger,
       mainChatText: shouldTrigger
         ? `[手机朋友圈] 我发了条新朋友圈：${postBody}${loc ? `（定位：${loc}）` : ''}`
@@ -677,16 +613,13 @@ export function applyPlayerMomentAction(
     }
     target.comments = [...target.comments, comment].slice(-PHONE_MAX_COMMENTS_PER_MOMENT)
     target.seenByLinwei = false
-    const shouldTrigger = Boolean(syncToChat) && !held
-    const notice = Boolean(syncToChat) && held ? formatHeldNotice(ctxInfo.unavailableReason, 'comment') : ''
+    const shouldTrigger = Boolean(syncToChat)
     return {
       ok: true,
       action: 'comment',
       state: next,
       moment: target,
       comment,
-      held: Boolean(syncToChat) && held,
-      notice,
       triggerMainChat: shouldTrigger,
       mainChatText: shouldTrigger
         ? `[手机朋友圈] 我在${target.authorName}的朋友圈下评论：「${clean}」`
@@ -730,11 +663,11 @@ const PHONE_WECHAT_TURN_GUIDE = [
   '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
   '- 分支 A · 通过手机回复（最常见）：',
   '  1. 必须实际调用 `phone_wechat` 工具发送微信消息（默认 `sender: "linwei"`，只有调用工具才会真正发到玩家手机并消除未读状态）——完全根据当下情境与情绪，模仿真实人类的微信聊天习惯，可以随手回几个字或一个表情、可以连续发几条碎片消息、也可以认真打一整段长消息倾诉或解释，条数与长短不限；在适合分享画面的情境下，还可附带可选参数 `photo`（≤200 字纯文字画面描述，支持只发照片不配文字，或文字+照片同发）；',
-  '  2. 系统会自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片，按工具调用发生的精确位置就地内嵌渲染在正文里，并同步到玩家随身手机；**严禁在正文里手写复述、抄录或用引用块写出微信消息原文或照片描述**；',
+  '  2. 系统会自动把你通过 `phone_wechat` 发出的每一条微信消息与照片，按工具调用发生的精确位置就地内嵌渲染在正文里，并同步到玩家随身手机；**严禁在正文里手写复述、抄录或用引用块写出微信消息原文或照片描述**；',
   '  3. 正文只需自然写出 1~3 句简短的现场动作、神态或场景续写（可在调用工具前先写一句她拿起手机/低头打字的动作，也可在调用工具后顺手补一句发完消息后的神态或现实场景衔接，让手机聊天与现实画面丝滑衔接，不铺陈冗长环境散文）。',
-  '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
+  '- 分支 B · 此刻选择不回手机（如深夜已入睡、正在洗澡、害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
   '  1. 不调用 phone_wechat；',
-  '  2. 改为输出正常正文，生动描写她看到消息后为何不回、或直接抬头开口回应你的真实反应。',
+  '  2. 改为输出正常正文，生动描写她此刻的真实状态（例如已经睡熟未看手机、正在洗澡、看到消息后为何暂不回，或直接抬头开口回应）。',
   '- 防重复发送：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机微信]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送。',
 ].join('\n')
 
@@ -743,9 +676,9 @@ const PHONE_MOMENT_TURN_GUIDE = [
   '请结合林微当前人设、关系阶段与在场情境，在以下两种方式中自然二选一：',
   '- 分支 A · 通过手机互动（最常见）：',
   '  1. 必须实际调用 `phone_moment`（like / comment / post）或 `phone_wechat` 工具回应（默认 `sender: "linwei"`，条数与长短不限；在适合分享画面的情境下，可给 `phone_moment`（`action: "post"`）或 `phone_wechat` 附带可选参数 `photo`（≤200 字纯文字画面描述）模拟发照片），只有真正调用工具才会同步到玩家手机；',
-  '  2. 系统会自动把你通过工具发出的朋友圈动态、评论、点赞、拍立得照片或微信消息，按调用位置就地内嵌渲染在正文里；**严禁在正文里手写复述或用引用块抄录朋友圈文案、评论或微信原文**；',
+  '  2. 系统会自动把你通过工具发出的朋友圈动态、评论、点赞、照片或微信消息，按调用位置就地内嵌渲染在正文里；**严禁在正文里手写复述或用引用块抄录朋友圈文案、评论或微信原文**；',
   '  3. 正文只需自然衔接 1~3 句简短的现场动作、神态或场景续写（不铺陈冗长环境散文，让手机互动与现实场景丝滑衔接）。',
-  '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
+  '- 分支 B · 此刻选择不在手机上回应（如深夜已入睡、正在洗澡、害羞、手头正忙、或恰好同处一室直接当面聊起）：',
   '  1. 不调用 phone_moment / phone_wechat；',
   '  2. 改为输出正常正文，生动描写她刷到这条动态后的真实神态或当面反应。',
   '- 防重复发送：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机朋友圈]` 前缀），该动态/评论已写入手机，**严禁**再传 `sender: "player"` 重复发送。',
@@ -754,21 +687,18 @@ const PHONE_MOMENT_TURN_GUIDE = [
 const PHONE_NATURAL_PLAYER_REGEX =
   /(?:(?:发|回|给林微发|给她发).{0,8}(?:微信|消息|照片)|(?:微信|手机).{0,6}(?:问|说|发|回)|发.{0,6}朋友圈|朋友圈.{0,6}(?:点赞|评论|发))/i
 
-function buildNaturalPlayerSyncGuide(ctxInfo) {
-  const unavailableTip = ctxInfo.unavailableReason
-    ? `林微此刻${ctxInfo.unavailableReason}不便看手机，陈言发出的消息会保持未读，切勿以 \`sender: "linwei"\` 回复。`
-    : '若林微随后要通过手机回复或互动，可再以默认 `sender: "linwei"` 调用 `phone_wechat` / `phone_moment`（会自动将陈言刚才的未读消息标为已读）。'
+function buildNaturalPlayerSyncGuide() {
   return [
     '【随身手机 · 玩家自然语言同步指引】',
     '- 玩家本轮在主输入框用自然语言描述了陈言发微信/照片或发朋友圈/点赞/评论，或剧情自然需要陈言通过手机发言/互动时：可调用 `phone_wechat` 或 `phone_moment` 并传 `sender: "player"`，将陈言的微信或朋友圈内容同步写入手机并就地渲染内嵌卡片。',
-    `- ${unavailableTip}`,
+    '- 若林微随后要通过手机回复或互动，可结合当前剧情与时间自然决定是否以默认 `sender: "linwei"` 调用 `phone_wechat` / `phone_moment`（调用后会自动将陈言刚才的未读消息标为已读）。',
   ].join('\n')
 }
 
 /**
  * [动态上下文提醒（0 Token 静默门控）]
  * 1. `[手机微信]` / `[手机朋友圈]` 注入二选一分支与防重复约束；主输入框自然语言发手机行为注入 player 同步指引；
- * 2. 林微清醒且有未读消息/未看朋友圈时追加提醒；
+ * 2. 有未读消息/未看朋友圈时追加提醒，由前台 AI 结合当前剧情与时间自行决定是否回复；
  * 3. 普通轮次满 3 轮冷却且各自独处/生活节点时轻柔注入自主互动提示；其余 0 Token 静默。
  */
 export function buildPhoneTurnReminder(
@@ -787,47 +717,44 @@ export function buildPhoneTurnReminder(
   } else if (isMomentTurn) {
     blocks.push(PHONE_MOMENT_TURN_GUIDE)
   } else if (PHONE_NATURAL_PLAYER_REGEX.test(trimmedInput)) {
-    blocks.push(buildNaturalPlayerSyncGuide(ctxInfo))
+    blocks.push(buildNaturalPlayerSyncGuide())
   }
 
-  if (!ctxInfo.unavailableReason) {
-    const state = sanitizePhoneState(currentState)
-    const unreadMsgs = state.messages.filter(msg => msg.sender === 'chenyan' && msg.status === 'unread')
-    const unseenMoments = state.moments.filter(mom => mom.seenByLinwei === false)
+  const state = sanitizePhoneState(currentState)
+  const unreadMsgs = state.messages.filter(msg => msg.sender === 'chenyan' && msg.status === 'unread')
+  const unseenMoments = state.moments.filter(mom => mom.seenByLinwei === false)
 
-    if (unreadMsgs.length || unseenMoments.length) {
-      const lines = ['【随身手机提醒 · 林微此刻可查看手机】']
-      if (unreadMsgs.length) {
-        lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
-        for (const msg of unreadMsgs.slice(-6)) {
-          const heldTag = msg.heldReason ? `（发于林微${msg.heldReason}时）` : ''
-          lines.push(`  · [${msg.gameTime}]${heldTag} 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
+  if (unreadMsgs.length || unseenMoments.length) {
+    const lines = ['【随身手机提醒】']
+    if (unreadMsgs.length) {
+      lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
+      for (const msg of unreadMsgs.slice(-6)) {
+        lines.push(`  · [${msg.gameTime}] 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
+      }
+      lines.push('  → 如剧情自然要回复微信，必须实际调用 phone_wechat 工具（支持单轮连发与可选 photo 模拟发照片；消息会自动内嵌显示在正文对应位置并同步标为已读，请勿在正文里手写复述微信内容）；若此刻睡着、在忙或暂不想回，也可直接写正文跳过。')
+    }
+    if (unseenMoments.length) {
+      lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
+      for (const mom of unseenMoments.slice(0, 4)) {
+        const lastCmt = mom.comments.filter(c => c.author === 'chenyan').at(-1)
+        if (mom.author === 'chenyan') {
+          const body = joinPhotoText(mom.photo.slice(0, 60), mom.text.slice(0, 80), true)
+          lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：${body}`)
+        } else if (lastCmt) {
+          lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
         }
-        lines.push('  → 如剧情自然要回复微信，必须实际调用 phone_wechat 工具（支持单轮连发与可选 photo 模拟发照片；消息会自动内嵌显示在正文对应位置并同步标为已读，请勿在正文里手写复述微信内容）。')
       }
-      if (unseenMoments.length) {
-        lines.push(`- 朋友圈有 ${unseenMoments.length} 条陈言相关的新动态/新评论待林微查看：`)
-        for (const mom of unseenMoments.slice(0, 4)) {
-          const lastCmt = mom.comments.filter(c => c.author === 'chenyan').at(-1)
-          if (mom.author === 'chenyan') {
-            const body = joinPhotoText(mom.photo.slice(0, 60), mom.text.slice(0, 80), true)
-            lines.push(`  · [momentId=${mom.id}] 陈言新发朋友圈（${mom.gameTime}）：${body}`)
-          } else if (lastCmt) {
-            lines.push(`  · [momentId=${mom.id}] 陈言评论了林微的朋友圈：「${lastCmt.text.slice(0, 80)}」`)
-          }
-        }
-        lines.push('  → 如剧情自然要互动，必须实际调用 phone_moment（like / comment / post，发动态可附带 photo 配图描述；互动卡片会自动内嵌显示在正文对应位置，请勿在正文里手写复述）。')
-      }
-      blocks.push(lines.join('\n'))
-    } else if (!isWechatTurn && !isMomentTurn) {
-      const turnNum = Math.max(1, Math.floor(Number(currentTurn) || 1))
-      const cooldownOk = turnNum - state.lastProactiveTurn >= PROACTIVE_COOLDOWN_TURNS
-      const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
-      if (cooldownOk && sceneTrigger) {
-        blocks.push(
-          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动以林微身份（默认 `sender: "linwei"`）调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述）；若当下没什么想发，完全不必勉强，照常写正文即可。',
-        )
-      }
+      lines.push('  → 如剧情自然要互动，必须实际调用 phone_moment（like / comment / post，发动态可附带 photo 配图描述；互动卡片会自动内嵌显示在正文对应位置，请勿在正文里手写复述）。')
+    }
+    blocks.push(lines.join('\n'))
+  } else if (!isWechatTurn && !isMomentTurn) {
+    const turnNum = Math.max(1, Math.floor(Number(currentTurn) || 1))
+    const cooldownOk = turnNum - state.lastProactiveTurn >= PROACTIVE_COOLDOWN_TURNS
+    const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
+    if (cooldownOk && sceneTrigger) {
+      blocks.push(
+        '[随身手机 · 自主互动] 此刻适合随手用手机（当前为各自独处或新时段节点）。若符合林微此刻的状态、心情与关系阶段，可以顺手主动以林微身份（默认 `sender: "linwei"`）调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述）；若当下在休息或没什么想发，完全不必勉强，照常写正文即可。',
+      )
     }
   }
 
@@ -910,7 +837,7 @@ function formatWechatHistoryLines(messages, unreadFromLinwei = 0, limit = 8) {
     const content = parts.join(' ').trim() || '（空消息）'
     let statusTag = ''
     if (msg.sender === 'chenyan') {
-      statusTag = msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读'
+      statusTag = msg.status === 'unread' ? '未读' : '已读'
     } else if (unreadLinweiIds.has(msg.id)) {
       statusTag = '未读'
     } else {
@@ -925,14 +852,11 @@ export function buildWechatCandidateGuidance(phoneState, context, count = 3) {
   const ctxInfo = context || extractLinweiPhoneContext(null)
   const targetCount = Math.min(6, Math.max(1, Math.floor(Number(count) || 3)))
   const historyLines = formatWechatHistoryLines(state.messages, state.unreadFromLinwei, 8)
-  const presenceDesc = ctxInfo.unavailableReason
-    ? `${ctxInfo.presence}（她此刻暂时看不到手机，发出的消息会先留作未读，等她回来/醒来再看）`
-    : `${ctxInfo.presence}（可随时看到并回复微信）`
 
   const lines = [
     '【手机微信候选项任务】',
     `当前场景：玩家（陈言）正在手机微信界面里给林微发消息，而不是面对面写大段旁白。`,
-    `当前状态：${ctxInfo.gameTime}（${ctxInfo.weekday}）｜陈言在「${ctxInfo.heroLocation}」，林微在「${ctxInfo.linweiLocation}」｜林微在场状态：${presenceDesc}。`,
+    `当前状态：${ctxInfo.gameTime}（${ctxInfo.weekday}）｜陈言在「${ctxInfo.heroLocation}」，林微在「${ctxInfo.linweiLocation}」｜林微在场状态：${ctxInfo.presence}。`,
     historyLines.length
       ? `最近微信记录（按时间顺序，共 ${historyLines.length} 条）：\n${historyLines.join('\n')}`
       : '最近微信记录：暂无历史微信，这是本局发出的第一条微信消息。',
@@ -1023,7 +947,6 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
         day: Math.max(1, Math.floor(Number(action.message.day) || ctxInfo.day)),
         clock: cleanText(action.message.clock, 12) || ctxInfo.clock,
         status: 'unread',
-        heldReason: '',
         createdAt: cleanText(action.message.createdAt, 40) || new Date().toISOString(),
       }
       next.messages = [...next.messages, restored].slice(-PHONE_MAX_MESSAGES)
@@ -1041,7 +964,7 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
     const text = cleanText(action.text, 800)
     const photo = cleanText(action.photo, 200)
     if (!text && !photo) return next
-    const res = applyPlayerWechatMessage(next, { text, photo }, { ...ctxInfo, unavailableReason: '', online: true })
+    const res = applyPlayerWechatMessage(next, { text, photo }, ctxInfo)
     return res.ok ? res.state : next
   }
 
@@ -1082,7 +1005,7 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
     const res = applyPlayerMomentAction(
       next,
       { action: 'post', text: action.text, photo: action.photo, location: action.location, syncToChat: true },
-      { ...ctxInfo, unavailableReason: '', online: true },
+      ctxInfo,
     )
     return res.ok ? res.state : next
   }
@@ -1109,7 +1032,7 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
     const res = applyPlayerMomentAction(
       next,
       { action: 'comment', momentId: target.id, text: action.text, syncToChat: true },
-      { ...ctxInfo, unavailableReason: '', online: true },
+      ctxInfo,
     )
     return res.ok ? res.state : next
   }
@@ -1326,7 +1249,6 @@ function applyMediaItemToProjectedState(
       for (const msg of state.messages) {
         if (msg.sender === "chenyan" && msg.status === "unread") {
           msg.status = "read"
-          msg.heldReason = ""
         }
       }
       state.unreadFromLinwei = Math.min(99, (state.unreadFromLinwei || 0) + 1)
@@ -1348,7 +1270,6 @@ function applyMediaItemToProjectedState(
         day: ctxDay,
         clock: ctxClock,
         status: isPlayer ? "unread" : "read",
-        heldReason: isPlayer ? (fallbackContext.unavailableReason || "") : "",
         createdAt,
         _turn: turn,
       })
@@ -1450,67 +1371,10 @@ function applyMediaItemToProjectedState(
   }
 }
 
-function applyPendingQueueEntryToState(state, entry) {
-  if (!entry || typeof entry !== "object") return
-  if (entry.kind === "wechat" && entry.message) {
-    const msg = entry.message
-    const id = cleanText(msg.id, 64)
-    if (id && state.messages.some(m => m.id === id)) return
-    state.messages.push({
-      ...msg,
-      sender: "chenyan",
-      status: "unread",
-      heldReason: UNAVAILABLE_PRESENCES.has(entry.heldReason) ? entry.heldReason : msg.heldReason || "",
-    })
-    if (state.messages.length > PHONE_MAX_MESSAGES) {
-      state.messages = state.messages.slice(-PHONE_MAX_MESSAGES)
-    }
-    if (msg.photo) {
-      appendAlbumPhoto(state, {
-        caption: msg.photo,
-        time: msg.gameTime,
-        location: entry.location || "",
-        source: "player",
-      })
-    }
-    state.unreadFromLinwei = 0
-    return
-  }
-  if (entry.kind === "moment-post" && entry.moment) {
-    const mom = entry.moment
-    if (mom.id && state.moments.some(m => m.id === mom.id)) return
-    state.moments = [{ ...mom, author: "chenyan", authorName: "陈言", seenByLinwei: false }, ...state.moments].slice(
-      0,
-      PHONE_MAX_MOMENTS,
-    )
-    if (mom.photo) {
-      appendAlbumPhoto(state, {
-        caption: mom.photo,
-        time: mom.gameTime,
-        location: mom.location || "",
-        source: "player",
-      })
-    }
-    return
-  }
-  if (entry.kind === "moment-comment" && entry.comment) {
-    const target = findTargetMomentInState(state, {
-      momentId: entry.momentId,
-      momentAuthorName: entry.authorName,
-    })
-    if (!target) return
-    if (entry.comment.id && target.comments.some(c => c.id === entry.comment.id)) return
-    target.comments = [...target.comments, { ...entry.comment, author: "chenyan", authorName: "陈言" }].slice(
-      -PHONE_MAX_COMMENTS_PER_MOMENT,
-    )
-    target.seenByLinwei = false
-  }
-}
-
 /**
  * [纯正文投影引擎 · Single Source of Truth]
  * 严格按当前对话分支的 transcriptRows（用户 [手机微信]/[手机朋友圈] 消息）+ mediaItems（各楼层内嵌手机卡片）
- * 实时聚合出完整的微信记录、朋友圈动态、相册与已读/未读状态；绝不依赖任何平行快照树或前缀哈希镜像。
+ * 实时聚合出完整的微信记录、朋友圈动态、相册与已读/未读状态；绝不依赖任何平行快照树、离线滞留队列或前缀哈希镜像。
  */
 export function projectPhoneStateFromBranch({
   openingPreset = OPENING_PRESET_DEFAULT,
@@ -1518,7 +1382,6 @@ export function projectPhoneStateFromBranch({
   mediaItems = [],
   maxTurn = 0,
   activeTurnBuffer = null,
-  pendingQueue = [],
   uiState = null,
 } = {}) {
   const rows = Array.isArray(transcriptRows) ? transcriptRows : []
@@ -1596,7 +1459,6 @@ export function projectPhoneStateFromBranch({
           day: userCtx.day,
           clock: userCtx.clock,
           status: "unread",
-          heldReason: "",
           createdAt: isoTimeFromEpoch(bucket.userRow?.createdAt),
         }
       } else if (parsedAction.type === "moment-post") {
@@ -1645,26 +1507,17 @@ export function projectPhoneStateFromBranch({
       })
     }
 
-    // 后续对话推进自动投影为已读：当本轮林微清醒且已完成回复，此前更早楼层发出的非扣押未读消息自动标为已读
-    if (bucket.assistantRow && !assistantCtx.unavailableReason) {
+    // 后续对话推进自动投影为已读：当本轮有林微正文回复时，此前更早楼层发出的未读消息自动标为已读
+    if (bucket.assistantRow) {
       for (const msg of state.messages) {
-        if (msg.sender === "chenyan" && msg.status === "unread" && !msg.heldReason && Number(msg._turn) > 0 && Number(msg._turn) < t) {
+        if (msg.sender === "chenyan" && msg.status === "unread" && Number(msg._turn) > 0 && Number(msg._turn) < t) {
           msg.status = "read"
         }
       }
     }
   }
 
-  // 叠加轻量离线滞留队列（洗浴/入睡等尚未进入正文的草稿，按 baseTurn 随回退自动过滤）
   const effectiveMaxTurn = activeTargetTurn > 0 ? Math.max(highestTurn, activeTargetTurn) : highestTurn
-  if (Array.isArray(pendingQueue)) {
-    for (const entry of pendingQueue) {
-      if (!entry || typeof entry !== "object") continue
-      const entryTurn = Math.max(0, Math.floor(Number(entry.baseTurn) || 0))
-      if (effectiveMaxTurn > 0 && entryTurn > effectiveMaxTurn) continue
-      applyPendingQueueEntryToState(state, entry)
-    }
-  }
 
   // 叠加当前正在生成轮次的内存临时缓冲（turnSection / 玩家点击发送 / 工具流式调用，结算落盘 attach 后立即清空）
   if (activeTurnBuffer && activeTargetTurn > 0) {
@@ -1802,11 +1655,9 @@ export function registerLinweiPhoneModule(ctx) {
     }
   }
 
-  async function readPhoneLightweightStore(gameId) {
+  async function readPhoneUiState(gameId) {
     const gameData = await readGameData(gameId)
-    const pendingQueue = Array.isArray(gameData?.phonePendingQueue) ? gameData.phonePendingQueue : []
-    const uiState = gameData?.phoneUi && typeof gameData.phoneUi === "object" ? gameData.phoneUi : {}
-    return { gameData, pendingQueue, uiState }
+    return gameData?.phoneUi && typeof gameData.phoneUi === "object" ? gameData.phoneUi : {}
   }
 
   function resolveActiveTurnBuffer(gameId, head, targetTurn, isReadingHead) {
@@ -1839,11 +1690,11 @@ export function registerLinweiPhoneModule(ctx) {
       : explicitActiveBuffer || resolveActiveTurnBuffer(gameId, head, targetTurn, isReadingHead)
 
     const transcriptMax = Math.max(targetTurn, activeTurnBuffer ? Math.max(0, activeTurnBuffer.targetTurn - 1) : 0)
-    const [openingPreset, transcriptRows, mediaItems, { pendingQueue, uiState }] = await Promise.all([
+    const [openingPreset, transcriptRows, mediaItems, uiState] = await Promise.all([
       resolveOpeningPreset(gameId),
       transcriptMax >= 1 ? readAllTranscriptRows(gameId, transcriptMax) : Promise.resolve([]),
       transcriptMax >= 1 ? readAllMediaItems(gameId) : Promise.resolve([]),
-      readPhoneLightweightStore(gameId),
+      readPhoneUiState(gameId),
     ])
 
     const state = projectPhoneStateFromBranch({
@@ -1852,7 +1703,6 @@ export function registerLinweiPhoneModule(ctx) {
       mediaItems,
       maxTurn: targetTurn,
       activeTurnBuffer,
-      pendingQueue,
       uiState,
     })
 
@@ -1929,15 +1779,6 @@ export function registerLinweiPhoneModule(ctx) {
     }
   }
 
-  const resolveToolGameId = (args, execCtx) =>
-    String(
-      execCtx?.agent?.session?.id ||
-        execCtx?.session?.id ||
-        execCtx?.gameId ||
-        args?.gameId ||
-        "",
-    ).trim()
-
   function resolveActiveTurnForTool(gameId, head) {
     const meta = turnInputMeta.get(gameId)
     if (meta?.turn && meta.turn >= head.turn) return meta.turn
@@ -2001,8 +1842,8 @@ export function registerLinweiPhoneModule(ctx) {
         "- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（默认 sender=\"linwei\"，可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。",
         "- 当玩家在主输入框用自然语言描述陈言发微信/照片（例如「我给林微发微信问她晚上吃什么」），或剧情自然需要替陈言补全微信发言时，可传 `sender: \"player\"` 同步写入手机并在正文就地渲染内嵌卡片。",
         "- 防重复发送：若玩家本轮已经通过右侧手机 UI 直接发送（输入带有 `[手机微信]` / `[手机朋友圈]` 前缀），该消息已写入手机，**严禁**再传 `sender: \"player\"` 重复发送。",
-        "- 工具发出的微信消息与拍立得照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。",
-        "- 若林微此刻正在洗浴中或已入睡，切勿以 `sender: \"linwei\"` 调用手机工具；若玩家在主输入框描述陈言给林微发微信，仍可传 `sender: \"player\"` 写入未读消息，等林微忙完/醒后再回。",
+        "- 工具发出的微信消息与照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。",
+        "- 是否回复完全由你结合当下剧情与时间自然决定：若林微此刻已入睡、正在洗澡或暂不便看手机，可不调用 `sender: \"linwei\"`，直接写正文表现她的状态即可。",
       ].join("\n"),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
@@ -2043,7 +1884,6 @@ export function registerLinweiPhoneModule(ctx) {
             gameTime: context.gameTime,
             messageId: res.message.id,
             markedReadCount: res.markedReadCount,
-            ...(res.held ? { held: true, heldReason: res.heldReason } : {}),
           })
         })
       },
@@ -2220,17 +2060,13 @@ export function registerLinweiPhoneModule(ctx) {
       turnInputMeta.delete(gameId)
       await clearStreamingMediaSafe(gameId)
 
-      // 清理超出当前楼层的离线滞留草稿与随手拍
+      // 清理超出当前楼层的随手拍记录（以及历史旧存档残留的 phonePendingQueue）
       const gameData = await readGameData(gameId).catch(() => null)
       if (gameData) {
         let changed = false
-        if (Array.isArray(gameData.phonePendingQueue)) {
-          const kept = gameData.phonePendingQueue.filter(item => Number(item?.baseTurn || 0) <= head.turn)
-          if (kept.length !== gameData.phonePendingQueue.length) {
-            if (kept.length) gameData.phonePendingQueue = kept
-            else delete gameData.phonePendingQueue
-            changed = true
-          }
+        if (Object.prototype.hasOwnProperty.call(gameData, "phonePendingQueue")) {
+          delete gameData.phonePendingQueue
+          changed = true
         }
         if (Array.isArray(gameData.phoneUi?.albumSnaps)) {
           const kept = gameData.phoneUi.albumSnaps.filter(item => Number(item?.baseTurn || 0) <= head.turn)
@@ -2263,35 +2099,14 @@ export function registerLinweiPhoneModule(ctx) {
         : await readCurrentContext(gameId, settledTurn)
 
       const active = activeTurns.get(gameId)
-      let stagedMedia = []
       if (active && (!settledTurn || settledTurn >= active.targetTurn)) {
         const commitTurn = settledTurn > 0 ? settledTurn : active.targetTurn
-        stagedMedia = Array.isArray(active.toolMedia) ? active.toolMedia : []
+        const stagedMedia = Array.isArray(active.toolMedia) ? active.toolMedia : []
         const turnSourceDigest = commitTurn >= 1 ? await readTurnSourceDigest(gameId, commitTurn) : null
         await finalizeInlineMedia(gameId, commitTurn, resolvedTextVersion, stagedMedia, turnSourceDigest)
         activeTurns.delete(gameId)
       } else {
         await clearStreamingMediaSafe(gameId, settledTurn)
-      }
-
-      // 林微清醒且新一轮已落盘：清空已被正文消化的离线滞留 pendingQueue
-      if (!context.unavailableReason && settledTurn >= 1) {
-        const gameData = await readGameData(gameId).catch(() => null)
-        if (Array.isArray(gameData?.phonePendingQueue) && gameData.phonePendingQueue.length) {
-          const hadLinweiReply = stagedMedia.some(
-            m => m?.data?.sender !== "player" && m?.data?.actor !== "player",
-          )
-          const kept = gameData.phonePendingQueue.filter(entry => {
-            const baseTurn = Math.max(0, Math.floor(Number(entry?.baseTurn) || 0))
-            if (entry?.heldReason && (settledTurn > baseTurn || hadLinweiReply)) return false
-            return true
-          })
-          if (kept.length !== gameData.phonePendingQueue.length) {
-            if (kept.length) gameData.phonePendingQueue = kept
-            else delete gameData.phonePendingQueue
-            await flushGameData(gameId)
-          }
-        }
       }
 
       const { state } = await projectPhoneState(gameId, {
@@ -2452,6 +2267,18 @@ export function registerLinweiPhoneModule(ctx) {
       }
     })
 
+    const stagePlayerTurnAction = (gameId, head, userAction) => {
+      activeTurns.set(gameId, {
+        baseTurn: head.turn,
+        targetTurn: Math.max(1, head.turn + 1),
+        stagedAtTurn: head.turn,
+        stagedAtKey: head.textVersion || null,
+        fromTurnSection: false,
+        userAction,
+        toolMedia: [],
+      })
+    }
+
     reg("phone:wechat-send", async ({ gameId, text, photo } = {}) => {
       if (!gameId) throw new Error("缺少 gameId")
       return withGameLock(gameId, async () => {
@@ -2459,51 +2286,20 @@ export function registerLinweiPhoneModule(ctx) {
         const context = await readCurrentContext(gameId, head.turn)
         const res = applyPlayerWechatMessage(state, { text, photo }, context)
         if (!res.ok) throw new Error(res.error || "发送失败")
-        if (res.triggerMainChat === true) {
-          const targetTurn = Math.max(1, head.turn + 1)
-          activeTurns.set(gameId, {
-            baseTurn: head.turn,
-            targetTurn,
-            stagedAtTurn: head.turn,
-            stagedAtKey: head.textVersion || null,
-            fromTurnSection: false,
-            userAction: {
-              type: "wechat",
-              text: res.message.text,
-              photo: res.message.photo,
-              mainChatText: res.mainChatText,
-              message: res.message,
-            },
-            toolMedia: [],
-          })
-        } else {
-          // 离线/洗浴/入睡滞留草稿：暂存到轻量 pendingQueue，待林微醒来进正文后自动消化清空
-          const gameData = await readGameData(gameId)
-          const queue = Array.isArray(gameData.phonePendingQueue) ? gameData.phonePendingQueue : []
-          gameData.phonePendingQueue = [
-            ...queue,
-            {
-              id: res.message.id,
-              kind: "wechat",
-              baseTurn: head.turn,
-              heldReason: res.heldReason || "",
-              location: context.heroLocation,
-              message: res.message,
-              createdAt: res.message.createdAt,
-            },
-          ].slice(-PHONE_PENDING_QUEUE_MAX)
-          await flushGameData(gameId)
-        }
+        stagePlayerTurnAction(gameId, head, {
+          type: "wechat",
+          text: res.message.text,
+          photo: res.message.photo,
+          mainChatText: res.mainChatText,
+          message: res.message,
+        })
         await publishPhone(gameId, res.state, context, "player-wechat", head.turn)
         return {
           ok: true,
           phone: res.state,
           context,
           message: res.message,
-          held: res.held,
-          heldReason: res.heldReason,
-          notice: res.notice,
-          triggerMainChat: res.triggerMainChat,
+          triggerMainChat: true,
           mainChatText: res.mainChatText,
         }
       })
@@ -2535,38 +2331,14 @@ export function registerLinweiPhoneModule(ctx) {
         const res = applyPlayerMomentAction(state, { action: "post", text, photo, location, syncToChat }, context)
         if (!res.ok) throw new Error(res.error || "发布失败")
         if (res.triggerMainChat === true) {
-          const targetTurn = Math.max(1, head.turn + 1)
-          activeTurns.set(gameId, {
-            baseTurn: head.turn,
-            targetTurn,
-            stagedAtTurn: head.turn,
-            stagedAtKey: head.textVersion || null,
-            fromTurnSection: false,
-            userAction: {
-              type: "moment-post",
-              text: res.moment.text,
-              photo: res.moment.photo,
-              location: res.moment.location,
-              mainChatText: res.mainChatText,
-              moment: res.moment,
-            },
-            toolMedia: [],
+          stagePlayerTurnAction(gameId, head, {
+            type: "moment-post",
+            text: res.moment.text,
+            photo: res.moment.photo,
+            location: res.moment.location,
+            mainChatText: res.mainChatText,
+            moment: res.moment,
           })
-        } else {
-          const gameData = await readGameData(gameId)
-          const queue = Array.isArray(gameData.phonePendingQueue) ? gameData.phonePendingQueue : []
-          gameData.phonePendingQueue = [
-            ...queue,
-            {
-              id: res.moment.id,
-              kind: "moment-post",
-              baseTurn: head.turn,
-              heldReason: res.held ? context.unavailableReason || "" : "",
-              moment: res.moment,
-              createdAt: res.moment.createdAt,
-            },
-          ].slice(-PHONE_PENDING_QUEUE_MAX)
-          await flushGameData(gameId)
         }
         await publishPhone(gameId, res.state, context, "moment-post", head.turn)
         return {
@@ -2574,8 +2346,6 @@ export function registerLinweiPhoneModule(ctx) {
           phone: res.state,
           context,
           moment: res.moment,
-          held: res.held,
-          notice: res.notice,
           triggerMainChat: res.triggerMainChat,
           mainChatText: res.mainChatText,
         }
@@ -2594,40 +2364,14 @@ export function registerLinweiPhoneModule(ctx) {
         )
         if (!res.ok) throw new Error(res.error || "评论失败")
         if (res.triggerMainChat === true) {
-          const targetTurn = Math.max(1, head.turn + 1)
-          activeTurns.set(gameId, {
-            baseTurn: head.turn,
-            targetTurn,
-            stagedAtTurn: head.turn,
-            stagedAtKey: head.textVersion || null,
-            fromTurnSection: false,
-            userAction: {
-              type: "moment-comment",
-              momentId: res.moment.id,
-              authorName: res.moment.authorName,
-              text: res.comment.text,
-              mainChatText: res.mainChatText,
-              comment: res.comment,
-            },
-            toolMedia: [],
+          stagePlayerTurnAction(gameId, head, {
+            type: "moment-comment",
+            momentId: res.moment.id,
+            authorName: res.moment.authorName,
+            text: res.comment.text,
+            mainChatText: res.mainChatText,
+            comment: res.comment,
           })
-        } else {
-          const gameData = await readGameData(gameId)
-          const queue = Array.isArray(gameData.phonePendingQueue) ? gameData.phonePendingQueue : []
-          gameData.phonePendingQueue = [
-            ...queue,
-            {
-              id: res.comment.id,
-              kind: "moment-comment",
-              baseTurn: head.turn,
-              heldReason: res.held ? context.unavailableReason || "" : "",
-              momentId: res.moment.id,
-              authorName: res.moment.authorName,
-              comment: res.comment,
-              createdAt: new Date().toISOString(),
-            },
-          ].slice(-PHONE_PENDING_QUEUE_MAX)
-          await flushGameData(gameId)
         }
         await publishPhone(gameId, res.state, context, "moment-comment", head.turn)
         return {
@@ -2636,8 +2380,6 @@ export function registerLinweiPhoneModule(ctx) {
           context,
           moment: res.moment,
           comment: res.comment,
-          held: res.held,
-          notice: res.notice,
           triggerMainChat: res.triggerMainChat,
           mainChatText: res.mainChatText,
         }

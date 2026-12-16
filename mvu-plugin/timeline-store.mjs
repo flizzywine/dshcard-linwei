@@ -32,7 +32,7 @@ export function computeTextDigest(rawText) {
   return createHash('sha256').update(rawText).digest('hex')
 }
 
-export function computeStateHash(state) {
+function computeStateHash(state) {
   try {
     return createHash('sha256').update(JSON.stringify(state ?? null)).digest('hex').slice(0, 16)
   } catch {
@@ -215,7 +215,7 @@ export function readGameTimeInfo(variablesOrStatData) {
   }
 }
 
-export function resolveLogicalTurn({ storyTurn, turn } = {}) {
+function resolveLogicalTurn({ storyTurn, turn } = {}) {
   if (Number(storyTurn) > 0) return Math.floor(Number(storyTurn))
   if (Number(turn) > 0) return Math.floor(Number(turn))
   return 0
@@ -224,6 +224,16 @@ export function resolveLogicalTurn({ storyTurn, turn } = {}) {
 export function resolveActiveTurn({ storyTurn, turn, headTurn = 0 } = {}) {
   const logicalTurn = resolveLogicalTurn({ storyTurn, turn })
   return logicalTurn > 0 ? logicalTurn : Math.max(1, Math.floor(Number(headTurn) || 0))
+}
+
+export function resolveToolGameId(args, execCtx) {
+  return String(
+    execCtx?.agent?.session?.id ||
+      execCtx?.session?.id ||
+      execCtx?.gameId ||
+      args?.gameId ||
+      '',
+  ).trim()
 }
 
 export function isPendingMatchingRegenerate(payload, head, pending) {
@@ -235,7 +245,7 @@ export function isPendingMatchingRegenerate(payload, head, pending) {
   )
 }
 
-export function createGameLock() {
+function createGameLock() {
   const gameLocks = new Map()
   return function withGameLock(gameId, fn) {
     if (!gameId) return Promise.resolve().then(fn)
@@ -286,7 +296,7 @@ export async function readTurnStatData(tavern, gameId, turnHint = 0, headHint = 
   return null
 }
 
-export async function readOpeningTurnSafe(tavern, gameId) {
+async function readOpeningTurnSafe(tavern, gameId) {
   if (!gameId || typeof tavern?.getTurn !== 'function') return null
   try {
     const first = await tavern.getTurn({ gameId, turn: 1 })
@@ -332,7 +342,7 @@ export async function readTurnSourceDigest(tavern, gameId, turn) {
   return null
 }
 
-export async function publishPluginState(tavern, { gameId, channel, reason = 'update', turn = null, data = {} } = {}) {
+async function publishPluginState(tavern, { gameId, channel, reason = 'update', turn = null, data = {} } = {}) {
   if (typeof tavern?.publishState !== 'function') return
   try {
     await tavern.publishState({
@@ -400,7 +410,6 @@ export function createTimelineStore(tavern) {
     readTurnHead: gameId => readTurnHead(tavern, gameId),
     readTurnStatData: (gameId, turnHint = 0, headHint = null) =>
       readTurnStatData(tavern, gameId, turnHint, headHint),
-    readOpeningTurnSafe: gameId => readOpeningTurnSafe(tavern, gameId),
     resolveOpeningPreset: gameId => resolveOpeningPreset(tavern, gameId),
     readTurnTextVersion: (gameId, turn) => readTurnTextVersion(tavern, gameId, turn),
     readTurnSourceDigest: (gameId, turn) => readTurnSourceDigest(tavern, gameId, turn),

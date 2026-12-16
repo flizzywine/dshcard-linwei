@@ -318,8 +318,6 @@ window.__ModuleLoader__.load({
     .lw-loc-box { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .lw-loc-who { font-size: 10.5px; color: var(--ink-3); font-weight: 600; }
     .lw-loc-name { font-size: 12.5px; font-weight: 700; color: var(--ink); }
-    .lw-loc-act { font-size: 11.5px; color: var(--ink-2); line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: var(--bg-card); border: 1px dashed var(--border); }
-    .lw-delay-banner { font-size: 11px; padding: 5px 8px; border-radius: 7px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-weight: 600; }
 
     /* Room map */
     .lw-zone-label { font-size: 10.5px; font-weight: 700; color: var(--ink-3); margin-top: 2px; }
@@ -334,13 +332,6 @@ window.__ModuleLoader__.load({
     .lw-rtag-me { background: var(--violet); color: #fff; }
     .lw-rtag-her { background: var(--rose); color: #fff; }
     .lw-rtag-idle { color: var(--ink-3); font-weight: 500; }
-
-    /* Schedule */
-    .lw-sched-list { display: flex; flex-direction: column; gap: 4px; }
-    .lw-sched-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 7px; font-size: 11.5px; color: var(--ink-2); border: 1px solid transparent; }
-    .lw-sched-row.now { background: var(--rose-soft); border-color: var(--rose-border); color: var(--ink); font-weight: 600; }
-    .lw-sched-time { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
-    .lw-sched-row.now .lw-sched-time { color: var(--rose); font-weight: 700; }
 
     /* Stages & tasks */
     .lw-stage-track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
@@ -415,8 +406,6 @@ window.__ModuleLoader__.load({
     .lw-appt-done-list { margin-top: 6px; }
     .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
-    .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
-    .lw-appt-box.has-appt { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
 
     /* ========== Tab 5: 细长竖屏拟真 iPhone（居中显示，不撑宽） ========== */
     .lw-phone-stage {
@@ -1304,31 +1293,6 @@ window.__ModuleLoader__.load({
       return [{ label: '已进入正式恋爱自由日常', done: true, kind: 'code' }]
     }
 
-    function parseScheduleRows(summaryText, clockText) {
-      const nowMin = parseMinutes(clockText)
-      const parts = String(summaryText || '').split(/[；;]/).map(s => s.trim()).filter(Boolean)
-      let activeLabel = '当前时段'
-      const rows = parts.map((part, idx) => {
-        const rangeMatch = /^(\d{1,2}:\d{2})\s*[-–—~]\s*(\d{1,2}:\d{2})\s+(.+)$/.exec(part)
-        const afterMatch = /^(\d{1,2}:\d{2})后\s+(.+)$/.exec(part)
-        let timeText = '全天'
-        let desc = part
-        let isNow = false
-        if (rangeMatch) {
-          timeText = `${rangeMatch[1]}-${rangeMatch[2]}`
-          desc = rangeMatch[3]
-          isNow = nowMin >= parseMinutes(rangeMatch[1]) && nowMin < parseMinutes(rangeMatch[2])
-        } else if (afterMatch) {
-          timeText = `${afterMatch[1]}后`
-          desc = afterMatch[2]
-          isNow = nowMin >= parseMinutes(afterMatch[1]) || nowMin < 7 * 60
-        }
-        if (isNow) activeLabel = timeText
-        return { key: `s${idx}`, timeText, desc, isNow }
-      })
-      return { rows, activeLabel }
-    }
-
     function getCycleSensationText(cyclePhase, legacySensation) {
       if (legacySensation && legacySensation !== '—') return String(legacySensation)
       if (cyclePhase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
@@ -1337,9 +1301,9 @@ window.__ModuleLoader__.load({
     }
 
     function presenceMeta(context) {
-      const reason = context?.unavailableReason || ''
-      if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
-      if (reason === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
+      const presence = context?.presence || ''
+      if (presence === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
+      if (presence === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
       return { label: '在线', cls: 'is-online' }
     }
 
@@ -1406,12 +1370,6 @@ window.__ModuleLoader__.load({
         list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
     }
 
-    function parseApptClockMins(clockText) {
-      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-      if (!m) return 12 * 60
-      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
-    }
-
     function getScheduleItemKind(item) {
       const raw = item?.kind || item?.source
       if (raw === 'routine' || raw === 'plan' || raw === 'appointment') return raw
@@ -1429,7 +1387,7 @@ window.__ModuleLoader__.load({
       const isSoftPlan = kind === 'routine' || kind === 'plan'
       const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
       const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
-      const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
+      const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
       if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
       if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
       if (isSoftPlan || diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
@@ -1546,7 +1504,6 @@ window.__ModuleLoader__.load({
       doneCount,
       pendingAppointments,
       completedAppointments,
-      apptText,
     }) {
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
@@ -1577,8 +1534,7 @@ window.__ModuleLoader__.load({
             nowDay: Number(day) || 1,
             nowClock: clock,
           }),
-          h(OutfitTags, { text: ext.当前衣着简述 }),
-          apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
+          h(OutfitTags, { text: ext.当前衣着简述 })))
     }
 
     function renderSpaceTab({
@@ -1589,10 +1545,7 @@ window.__ModuleLoader__.load({
       presence,
       pendingAppointments,
       completedAppointments,
-      schedRows,
-      activeLabel,
     }) {
-      const hasUnifiedSchedule = pendingAppointments.length > 0 || completedAppointments.length > 0
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1603,25 +1556,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-zone-label' }, '城市室外'),
           h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc })),
 
-        hasUnifiedSchedule || schedRows.length === 0
-          ? h('div', { className: 'lw-card' },
-              h('div', { className: 'lw-card-hd' },
-                h('span', null, '📅 日程与约定时间轴'),
-                h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
-              h(AppointmentList, {
-                list: pendingAppointments,
-                completedList: completedAppointments,
-                nowDay: Number(day) || 1,
-                nowClock: clock,
-              }))
-          : h('div', { className: 'lw-card' },
-              h('div', { className: 'lw-card-hd' },
-                h('span', null, '今日作息时间轴'),
-                h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
-              h('div', { className: 'lw-sched-list' },
-                schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
-                  h('span', { className: 'lw-sched-time' }, r.timeText),
-                  h('span', null, r.desc))))))
+        h('div', { className: 'lw-card' },
+          h('div', { className: 'lw-card-hd' },
+            h('span', null, '📅 日程与约定时间轴'),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+          h(AppointmentList, {
+            list: pendingAppointments,
+            completedList: completedAppointments,
+            nowDay: Number(day) || 1,
+            nowClock: clock,
+          })))
     }
 
     function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation }) {
@@ -1660,7 +1604,7 @@ window.__ModuleLoader__.load({
             quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
     }
 
-    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText }) {
+    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments }) {
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1677,10 +1621,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-card-hd' },
             h('span', null, '当前衣着'),
             h('span', { className: 'lw-card-sub' }, '跨日自动换装 / 剧情覆写')),
-          h(OutfitTags, { text: ext.当前衣着简述 }),
-          apptText && pendingAppointments.length === 0
-            ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
-            : null))
+          h(OutfitTags, { text: ext.当前衣着简述 })))
     }
 
     // --- module: ui/phone-wechat.js ---
@@ -1740,16 +1681,12 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'lw-empty' },
                 '还没有微信聊天记录。',
                 h('br'),
-                context.unavailableReason
-                  ? `林微此刻${context.unavailableReason}，消息会先留作未读（0 Token）。`
-                  : '发一条微信，会在主对话里自然触发林微回复。')
+                '发一条微信，会在主对话里自然触发互动。')
             : messages.map(msg => {
                 const self = msg.sender === 'chenyan'
                 const hasPhoto = Boolean(msg.photo && String(msg.photo).trim())
                 const hasText = Boolean((msg.text && String(msg.text).trim()) || msg.emoji)
-                const unreadTag = self
-                  ? (msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读')
-                  : ''
+                const unreadTag = self ? (msg.status === 'unread' ? '未读' : '已读') : ''
                 return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
                   h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
                   h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
@@ -1833,9 +1770,7 @@ window.__ModuleLoader__.load({
                   ref: chatInputRef,
                   rows: 1,
                   className: 'lw-chat-textarea',
-                  placeholder: context.unavailableReason
-                    ? `林微${context.unavailableReason}（发后留作未读）…`
-                    : (chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…'),
+                  placeholder: chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…',
                   value: chatDraft, disabled: busy,
                   onChange: e => {
                     setChatDraft(e.target.value)
@@ -2334,9 +2269,7 @@ window.__ModuleLoader__.load({
           setCandError('')
           setSelectedCandIdx(-1)
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
@@ -2470,9 +2403,7 @@ window.__ModuleLoader__.load({
           setMomentAlbumOpen(false)
           setPosting(false)
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
@@ -2492,9 +2423,7 @@ window.__ModuleLoader__.load({
           setCommentText('')
           setCommentTarget('')
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
@@ -2671,7 +2600,6 @@ window.__ModuleLoader__.load({
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
       const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-      const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
         ? apptPayload.completedAppointments
@@ -2680,10 +2608,9 @@ window.__ModuleLoader__.load({
           : []
       const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
       const doneCount = tasks.filter(x => x.done).length
-      const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
 
       const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
-      const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence, unavailableReason: '' }
+      const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence }
       const isLatest = payload ? payload.isLatest !== false : true
       const unread = phone.unreadFromLinwei || 0
 
@@ -2756,7 +2683,6 @@ window.__ModuleLoader__.load({
                   doneCount,
                   pendingAppointments,
                   completedAppointments,
-                  apptText,
                 })
               : tab === 'space'
                 ? renderSpaceTab({
@@ -2767,13 +2693,11 @@ window.__ModuleLoader__.load({
                     presence,
                     pendingAppointments,
                     completedAppointments,
-                    schedRows,
-                    activeLabel,
                   })
                 : tab === 'relation'
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
-                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText })
+                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments })
                     : h(SlenderPhone, {
                         ui,
                         gameId,

@@ -11,7 +11,6 @@ function renderOverviewTab({
   doneCount,
   pendingAppointments,
   completedAppointments,
-  apptText,
 }) {
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
@@ -42,8 +41,7 @@ function renderOverviewTab({
         nowDay: Number(day) || 1,
         nowClock: clock,
       }),
-      h(OutfitTags, { text: ext.当前衣着简述 }),
-      apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
+      h(OutfitTags, { text: ext.当前衣着简述 })))
 }
 
 function renderSpaceTab({
@@ -54,10 +52,7 @@ function renderSpaceTab({
   presence,
   pendingAppointments,
   completedAppointments,
-  schedRows,
-  activeLabel,
 }) {
-  const hasUnifiedSchedule = pendingAppointments.length > 0 || completedAppointments.length > 0
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -68,25 +63,16 @@ function renderSpaceTab({
       h('div', { className: 'lw-zone-label' }, '城市室外'),
       h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc })),
 
-    hasUnifiedSchedule || schedRows.length === 0
-      ? h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 日程与约定时间轴'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
-          h(AppointmentList, {
-            list: pendingAppointments,
-            completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
-          }))
-      : h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '今日作息时间轴'),
-            h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
-          h('div', { className: 'lw-sched-list' },
-            schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
-              h('span', { className: 'lw-sched-time' }, r.timeText),
-              h('span', null, r.desc))))))
+    h('div', { className: 'lw-card' },
+      h('div', { className: 'lw-card-hd' },
+        h('span', null, '📅 日程与约定时间轴'),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+      h(AppointmentList, {
+        list: pendingAppointments,
+        completedList: completedAppointments,
+        nowDay: Number(day) || 1,
+        nowClock: clock,
+      })))
 }
 
 function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation }) {
@@ -125,7 +111,7 @@ function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensati
         quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
 }
 
-function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText }) {
+function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments }) {
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -142,8 +128,5 @@ function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppoin
       h('div', { className: 'lw-card-hd' },
         h('span', null, '当前衣着'),
         h('span', { className: 'lw-card-sub' }, '跨日自动换装 / 剧情覆写')),
-      h(OutfitTags, { text: ext.当前衣着简述 }),
-      apptText && pendingAppointments.length === 0
-        ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
-        : null))
+      h(OutfitTags, { text: ext.当前衣着简述 })))
 }

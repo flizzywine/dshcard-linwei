@@ -81,31 +81,6 @@ function getStageTasks(stageIndex, tasks, currentDay) {
   return [{ label: '已进入正式恋爱自由日常', done: true, kind: 'code' }]
 }
 
-function parseScheduleRows(summaryText, clockText) {
-  const nowMin = parseMinutes(clockText)
-  const parts = String(summaryText || '').split(/[；;]/).map(s => s.trim()).filter(Boolean)
-  let activeLabel = '当前时段'
-  const rows = parts.map((part, idx) => {
-    const rangeMatch = /^(\d{1,2}:\d{2})\s*[-–—~]\s*(\d{1,2}:\d{2})\s+(.+)$/.exec(part)
-    const afterMatch = /^(\d{1,2}:\d{2})后\s+(.+)$/.exec(part)
-    let timeText = '全天'
-    let desc = part
-    let isNow = false
-    if (rangeMatch) {
-      timeText = `${rangeMatch[1]}-${rangeMatch[2]}`
-      desc = rangeMatch[3]
-      isNow = nowMin >= parseMinutes(rangeMatch[1]) && nowMin < parseMinutes(rangeMatch[2])
-    } else if (afterMatch) {
-      timeText = `${afterMatch[1]}后`
-      desc = afterMatch[2]
-      isNow = nowMin >= parseMinutes(afterMatch[1]) || nowMin < 7 * 60
-    }
-    if (isNow) activeLabel = timeText
-    return { key: `s${idx}`, timeText, desc, isNow }
-  })
-  return { rows, activeLabel }
-}
-
 function getCycleSensationText(cyclePhase, legacySensation) {
   if (legacySensation && legacySensation !== '—') return String(legacySensation)
   if (cyclePhase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
@@ -114,9 +89,9 @@ function getCycleSensationText(cyclePhase, legacySensation) {
 }
 
 function presenceMeta(context) {
-  const reason = context?.unavailableReason || ''
-  if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
-  if (reason === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
+  const presence = context?.presence || ''
+  if (presence === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
+  if (presence === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
   return { label: '在线', cls: 'is-online' }
 }
 
@@ -183,12 +158,6 @@ function OutfitTags({ text }) {
     list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
 }
 
-function parseApptClockMins(clockText) {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-  if (!m) return 12 * 60
-  return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
-}
-
 function getScheduleItemKind(item) {
   const raw = item?.kind || item?.source
   if (raw === 'routine' || raw === 'plan' || raw === 'appointment') return raw
@@ -206,7 +175,7 @@ function computeAppointmentTiming(item, nowDay, nowClock) {
   const isSoftPlan = kind === 'routine' || kind === 'plan'
   const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
   const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
-  const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
+  const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
   if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
   if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
   if (isSoftPlan || diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }

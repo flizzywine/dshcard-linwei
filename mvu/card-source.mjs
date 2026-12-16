@@ -336,7 +336,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/phone.mjs',
       sourceText: phoneSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】不单开手机 Agent，直接复用主前台对话：提供 phone_wechat 与 phone_moment 两个结构化前台工具、saveTurnData 时间线安全快照、洗浴/入睡 0 Token 状态感知扣押、0 Token 点赞 Fast Path 与醒来后按需唤醒的 turnSection 提醒，配合右侧栏纯文字「随身手机」面板（mvu-plugin/client.js）。',
+        '【只读 · 0 Token · 源码自动生成】不单开手机 Agent，直接复用主前台对话：纯正文投影架构（Single Source of Truth，微信/朋友圈实时投影自当前分支正文与内嵌媒体卡片），提供 phone_wechat 与 phone_moment 两个结构化前台工具、0 Token 点赞 Fast Path 与 turnSection 按需提醒；玩家通过手机发消息一律直通主对话，由前台 AI 结合当前剧情与时间自然决定林微是否回复，配合右侧栏纯文字「随身手机」面板（mvu-plugin/client.js）。',
       fns: [
         applyLinweiWechatTool,
         applyLinweiMomentTool,
@@ -352,7 +352,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/appointments.mjs',
       sourceText: appointmentsSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】统一日程与约定时间轴引擎：自动按工作日/周末幂等预铺「今天 + 明天」高剧情密度节点流（修改/完成/取消后绝不被覆盖复活），向后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list/add/update/complete/cancel/delete），向前台注册只读查询工具 schedule_read，使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 注入跨天连续流前瞻提醒与防跳戏节奏指引，同步推送状态栏「📅 日程与约定」。',
+        '【只读 · 0 Token · 源码自动生成】三层日程流时间轴引擎（routine 底稿 + plan 动态计划 + appointment 双方约定）：自动按工作日/周末幂等预铺「今天 + 明天」高剧情密度节点流（修改/完成/取消后绝不被覆盖复活），支持同日 <= 90 分钟优先级冲突让位与低水位 plan 预填，向后台结算 Agent 注册完整 CRUD 工具 schedule_appointment，向前台注册只读查询工具 schedule_read，使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 注入跨天连续流前瞻提醒与防跳戏节奏指引，同步推送状态栏「📅 日程与约定」。',
       fns: [
         evaluateAppointmentTiming,
         applyAppointmentTool,
@@ -561,7 +561,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       creator: 'DSH Tavern Prototype',
       character_version: '0.5.0-mvu-phone',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机 + 约定提醒版：保持纯文字对话与一体化 5 页签状态栏，接入 ctx.tavern.registerMvuController / registerWorldbookGate、随身手机（phone_wechat / phone_moment + 时间线安全快照 + 洗浴/入睡 0 Token 扣押）与后台约定提醒（schedule_appointment + 到点三档提醒 + 状态栏待履行约定清单），并从真实插件源码自动生成 6 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机（纯正文投影）+ 三层日程流版：保持纯文字对话与一体化 5 页签状态栏，接入 ctx.tavern.registerMvuController / registerWorldbookGate、随身手机（phone_wechat / phone_moment + 纯正文投影）与后台三层日程流（schedule_appointment + 跨天连续流前瞻提醒 + 状态栏日程清单），并从真实插件源码自动生成 6 条 0 Token 只读 [mvu_code] 条目。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',

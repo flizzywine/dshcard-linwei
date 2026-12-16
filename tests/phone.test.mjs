@@ -38,7 +38,7 @@ import {
 } from '../mvu/card-source.mjs'
 import { makeBaseline } from './helpers.mjs'
 
-test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已读回执、phone_moment post/like/comment 及洗浴/入睡护栏', () => {
+test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已读回执、phone_moment post/like/comment（无洗浴/入睡硬拦截）', () => {
   const init = createInitialPhoneState()
   assert.equal(init.messages.length, 0)
   assert.ok(init.moments.length >= 2, '开局应自带 1~2 条贴合人设的初始朋友圈')
@@ -46,18 +46,15 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
 
   const awakeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 星期: '周二', 当前时间: '15:10', 主角位置: '公司', 林微位置: '街角咖啡馆' },
-      日程: { 林微在场状态: '各自独处' },
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '15:10', 主角位置: '公司', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
     }),
   })
   assert.equal(awakeCtx.gameTime, '第2天 15:10')
-  assert.equal(awakeCtx.online, true)
-  assert.equal(awakeCtx.unavailableReason, '')
+  assert.equal(awakeCtx.presence, '各自独处')
 
-  // 玩家清醒时发微信：写入记录并返回主对话自然文本
+  // 玩家发微信：写入记录并返回主对话自然文本
   const sent = applyPlayerWechatMessage(init, { text: '下午画稿还顺利吗？' }, awakeCtx)
   assert.equal(sent.ok, true)
-  assert.equal(sent.held, false)
   assert.equal(sent.triggerMainChat, true)
   assert.ok(sent.mainChatText.includes('下午画稿还顺利吗？'))
   assert.equal(sent.state.messages[0].status, 'unread')
@@ -103,74 +100,61 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
   assert.equal(commented.moment.comments.length, 1)
   assert.equal(commented.moment.comments[0].authorName, '林微')
 
-  // 洗浴中 / 已入睡护栏：默认拦截工具调用，不产生脏数据
-  const bathCtx = extractLinweiPhoneContext({
+  // 深夜/洗浴不再硬拦截工具调用，完全交由前台 AI 按剧情自然决定
+  const lateNightCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '21:55', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
     }),
   })
-  const blockedWechat = applyLinweiWechatTool(commented.state, { text: '洗澡时偷回' }, bathCtx)
-  assert.equal(blockedWechat.ok, false)
-  assert.equal(blockedWechat.blocked, true)
-  assert.equal(blockedWechat.state.messages.length, commented.state.messages.length)
+  const lateWechat = applyLinweiWechatTool(commented.state, { text: '还没睡呢，刚才在看画稿' }, lateNightCtx)
+  assert.equal(lateWechat.ok, true)
+  assert.equal(lateWechat.state.messages.length, commented.state.messages.length + 1)
 
-  const sleepCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
-    }),
-  })
-  const blockedMoment = applyLinweiMomentTool(commented.state, { action: 'post', text: '梦游发圈' }, sleepCtx)
-  assert.equal(blockedMoment.ok, false)
-  assert.equal(blockedMoment.blocked, true)
-  assert.equal(blockedMoment.state.moments.length, commented.state.moments.length)
+  const lateMoment = applyLinweiMomentTool(lateWechat.state, { action: 'post', text: '深夜灵感突然冒出来' }, lateNightCtx)
+  assert.equal(lateMoment.ok, true)
+  assert.equal(lateMoment.state.moments.length, lateWechat.state.moments.length + 1)
 })
 
-test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection 按需唤醒', () => {
+test('随身手机：深夜 00:30 发微信直通主对话（无离线滞留）、点赞 Fast Path 与 turnSection 按需提醒', () => {
   const init = createInitialPhoneState()
-  const bathCtx = extractLinweiPhoneContext({
+  const lateNightCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
     }),
   })
 
-  // 洗浴中发微信：0 Token 扣押，标 unread + heldReason，不触发主对话
-  const held = applyPlayerWechatMessage(init, { text: '洗完澡记得喝杯温水' }, bathCtx)
-  assert.equal(held.ok, true)
-  assert.equal(held.held, true)
-  assert.equal(held.heldReason, '洗浴中')
-  assert.equal(held.triggerMainChat, false)
-  assert.ok(held.notice.includes('正在洗澡'))
-  assert.equal(held.state.messages[0].status, 'unread')
-
-  // 洗浴中 turnSection 必须 0 Token 静默
-  assert.equal(buildPhoneTurnReminder(held.state, bathCtx), '')
+  // 深夜 00:30 发微信：直接进入主对话，不再离线滞留
+  const sentLate = applyPlayerWechatMessage(init, { text: '睡了吗？明天早上记得带伞' }, lateNightCtx)
+  assert.equal(sentLate.ok, true)
+  assert.equal(sentLate.triggerMainChat, true, '深夜 00:30 发微信应直接进入主对话')
+  assert.equal(sentLate.mainChatText, '[手机微信] 我给林微发了条微信：「睡了吗？明天早上记得带伞」')
+  assert.equal(sentLate.state.messages[0].status, 'unread')
 
   // 朋友圈一键点赞 / 取消赞：0 Token Fast Path
-  const targetId = held.state.moments[0].id
-  const likeOn = applyPlayerMomentAction(held.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  const targetId = sentLate.state.moments[0].id
+  const likeOn = applyPlayerMomentAction(sentLate.state, { action: 'toggle_like', momentId: targetId }, lateNightCtx)
   assert.equal(likeOn.ok, true)
   assert.equal(likeOn.liked, true)
   assert.equal(likeOn.triggerMainChat, false)
   assert.ok(likeOn.moment.likes.includes('陈言'))
 
-  const likeOff = applyPlayerMomentAction(likeOn.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  const likeOff = applyPlayerMomentAction(likeOn.state, { action: 'toggle_like', momentId: targetId }, lateNightCtx)
   assert.equal(likeOff.ok, true)
   assert.equal(likeOff.liked, false)
   assert.equal(likeOff.triggerMainChat, false)
   assert.equal(likeOff.moment.likes.includes('陈言'), false)
 
-  // 洗浴中发朋友圈：记录为 seenByLinwei: false，不触发主对话
-  const postWhileBath = applyPlayerMomentAction(
+  // 深夜发朋友圈（syncToChat: true）：直接进入主对话，不再扣押
+  const postLate = applyPlayerMomentAction(
     likeOff.state,
     { action: 'post', text: '煮了热牛奶放在茶几上', location: '客厅沙发', syncToChat: true },
-    bathCtx,
+    lateNightCtx,
   )
-  assert.equal(postWhileBath.ok, true)
-  assert.equal(postWhileBath.held, true)
-  assert.equal(postWhileBath.triggerMainChat, false)
-  assert.equal(postWhileBath.moment.seenByLinwei, false)
+  assert.equal(postLate.ok, true)
+  assert.equal(postLate.triggerMainChat, true)
+  assert.equal(postLate.moment.seenByLinwei, false)
 
-  // 林微洗完澡/醒来后：turnSection 精准提醒未读微信与未查看朋友圈
+  // turnSection 精准提醒未读微信与未查看朋友圈
   const awakeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
       时空: { 累计天数: 2, 当前时间: '07:30', 主角位置: '开放厨房', 林微位置: '开放厨房' },
@@ -178,16 +162,15 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
       系统门控: { 应当注入时空: false, 应当注入日程: false },
     }),
   })
-  const reminder = buildPhoneTurnReminder(postWhileBath.state, awakeCtx)
-  assert.ok(reminder.includes('洗完澡记得喝杯温水'))
-  assert.ok(reminder.includes('发于林微洗浴中时'))
-  assert.ok(reminder.includes(postWhileBath.moment.id))
+  const reminder = buildPhoneTurnReminder(postLate.state, awakeCtx)
+  assert.ok(reminder.includes('睡了吗？明天早上记得带伞'))
+  assert.ok(reminder.includes(postLate.moment.id))
 
   // 林微回复微信并给陈言朋友圈点赞后，turnSection 恢复 0 Token 静默
-  const afterWechat = applyLinweiWechatTool(postWhileBath.state, { text: '早安，昨晚的温水看到了' }, awakeCtx)
+  const afterWechat = applyLinweiWechatTool(postLate.state, { text: '早安，昨晚的提醒看到了' }, awakeCtx)
   const afterLike = applyLinweiMomentTool(
     afterWechat.state,
-    { action: 'like', momentId: postWhileBath.moment.id },
+    { action: 'like', momentId: postLate.moment.id },
     awakeCtx,
   )
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
@@ -201,7 +184,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.ok(wechatModePrompt.includes('1~3 句简短的现场动作、神态或场景续写'))
   assert.equal(wechatModePrompt.includes('不写多余环境描写或故事剧情推进'), false, '不应再死板禁止场景衔接描写')
   assert.ok(wechatModePrompt.includes('严禁在正文里手写复述'))
-  assert.ok(wechatModePrompt.includes('自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片'))
+  assert.ok(wechatModePrompt.includes('自动把你通过 `phone_wechat` 发出的每一条微信消息与照片'))
   assert.equal(wechatModePrompt.includes('Markdown 引用块'), false, '不应再要求模型手写 Markdown 引用块复述微信')
   assert.equal(wechatModePrompt.includes('> **林微**（微信）'), false, '不应再包含 > **林微**（微信）正文复述示例')
   assert.equal(wechatModePrompt.includes('📱 林微回复了微信。'), false, '不应再要求输出机械的「📱 林微回复了微信。」占位')
@@ -226,7 +209,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.ok(momentModePrompt.includes('分支 B'))
 })
 
-test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0 Token 静默、洗浴/入睡拦截与主动调用更新 lastProactiveTurn 与红点', () => {
+test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0 Token 静默与主动调用更新 lastProactiveTurn 与红点', () => {
   const init = createInitialPhoneState()
   assert.equal(init.lastProactiveTurn, -99)
 
@@ -248,24 +231,9 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
       系统门控: { 应当注入时空: true },
     }),
   })
-  const bathCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
-      系统门控: { 应当注入时空: true },
-    }),
-  })
-  const sleepCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
-      系统门控: { 应当注入时空: true },
-    }),
-  })
 
   // 同处一室且非生活节点：0 Token 静默
   assert.equal(buildPhoneTurnReminder(init, quietTogetherCtx, '我倒了杯水坐回沙发', 4), '')
-  // 洗浴中 / 已入睡：即使满足生活节点或独处也绝不触发主动提示
-  assert.equal(buildPhoneTurnReminder(init, bathCtx, '我在客厅看书', 4), '')
-  assert.equal(buildPhoneTurnReminder(init, sleepCtx, '我回卧室准备睡了', 4), '')
 
   // 各自独处：放行自主互动提示
   const apartHint = buildPhoneTurnReminder(init, apartCtx, '我在公司工位伸了个懒腰', 4)
@@ -425,7 +393,7 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   // 5. buildPhoneTurnReminder 包含 photo 引导、自动内嵌提示（无引用块复述）与未读照片提醒
   const wechatReminder = buildPhoneTurnReminder(pCombo.state, awakeCtx, pCombo.mainChatText, 2)
   assert.ok(wechatReminder.includes('photo'), '微信互动提示应引导可选 photo 参数')
-  assert.ok(wechatReminder.includes('拍立得照片'), '微信互动提示应说明拍立得照片自动内嵌渲染')
+  assert.ok(wechatReminder.includes('就地内嵌渲染'), '微信互动提示应说明照片自动内嵌渲染')
   assert.equal(
     wechatReminder.includes('> **林微**（微信 · 照片）'),
     false,
@@ -1747,25 +1715,14 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.equal(lReply.markedReadCount, 2)
   assert.equal(lReply.state.messages.filter(m => m.sender === 'chenyan' && m.status === 'unread').length, 0)
 
-  // 林微处于洗浴中时：陈言仍可发微信并保持未读，林微回复仍被温和拦截
+  // 林微处于洗浴中时：陈言发微信记为未读，且不再对工具做硬拦截（由前台 AI 自然决定是否回复）
   const pBathWechat = applyLinweiWechatTool(
     lReply.state,
     { sender: 'player', text: '我先去阳台收衣服，你洗完澡喊我' },
     bathCtx,
   )
   assert.equal(pBathWechat.ok, true)
-  assert.equal(pBathWechat.held, true)
-  assert.equal(pBathWechat.heldReason, '洗浴中')
   assert.equal(pBathWechat.message.status, 'unread')
-  assert.equal(pBathWechat.message.heldReason, '洗浴中')
-  const lBathBlocked = applyLinweiWechatTool(
-    pBathWechat.state,
-    { sender: 'linwei', text: '好' },
-    bathCtx,
-  )
-  assert.equal(lBathBlocked.ok, false)
-  assert.equal(lBathBlocked.blocked, true)
-  assert.equal(pBathWechat.state.messages.at(-1).status, 'unread', '林微不便看手机时陈言消息应保持未读')
 
   // 2. 纯逻辑：phone_moment({ sender: 'player' }) 支持发动态（含配图入相册）、点赞与评论
   const pMomPost = applyLinweiMomentTool(
@@ -1812,8 +1769,7 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.ok(naturalReminder.includes('sender: "player"'))
   assert.doesNotMatch(naturalReminder, /不抢玩家控制权|严禁擅自替陈言编造/)
   const bathNaturalReminder = buildPhoneTurnReminder(init, bathCtx, '我给林微发微信说先睡了', 2)
-  assert.ok(bathNaturalReminder.includes('洗浴中'))
-  assert.ok(bathNaturalReminder.includes('保持未读'))
+  assert.ok(bathNaturalReminder.includes('sender: "player"'))
   const uiWechatReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上吃什么」', 2)
   assert.ok(uiWechatReminder.includes('严禁') && uiWechatReminder.includes('sender: "player"'))
   assert.doesNotMatch(uiWechatReminder, /防抢控制权|严禁擅自替陈言编造/)
@@ -2360,7 +2316,7 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   assert.equal(rolledBack.phone.messages.length, 2)
 })
 
-test('随身手机纯正文投影引擎（projectPhoneStateFromBranch）：多轮投影、自动已读、离线队列与 UI 偏好按楼层过滤', () => {
+test('随身手机纯正文投影引擎（projectPhoneStateFromBranch）：多轮投影、自动已读与随手拍按楼层过滤', () => {
   const statAwake = {
     stat_data: makeBaseline({
       时空: { 累计天数: 5, 星期: '周五', 当前时间: '21:10', 主角位置: '客厅沙发', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
@@ -2380,41 +2336,24 @@ test('随身手机纯正文投影引擎（projectPhoneStateFromBranch）：多�
   assert.equal(atTurn2.messages[0].text, '明天去美术馆吗')
   assert.equal(atTurn2.messages[0].status, 'unread')
 
-  // 推进到 Turn 3（林微清醒且对话继续推进）：Turn 2 的非扣押消息自动投影为 read
+  // 推进到 Turn 3（后续对话推进）：Turn 2 的未读消息自动投影为 read
   const atTurn3 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 3 })
   assert.equal(atTurn3.messages.length, 1)
-  assert.equal(atTurn3.messages[0].status, 'read', '后续清醒对话推进后，前序未读消息应自动投影为已读')
+  assert.equal(atTurn3.messages[0].status, 'read', '后续对话推进后，前序未读消息应自动投影为已读')
 
-  // 离线滞留 pendingQueue 与随手拍 albumSnaps 按 maxTurn 自动随回退过滤
-  const pendingQueue = [
-    {
-      id: 'msg_held_1',
-      kind: 'wechat',
-      baseTurn: 3,
-      heldReason: '已入睡',
-      message: {
-        id: 'msg_held_1',
-        sender: 'chenyan',
-        text: '睡了吗？明天叫你起床',
-        photo: '',
-        emoji: '',
-        gameTime: '第5天 23:45',
-        day: 5,
-        clock: '23:45',
-        status: 'unread',
-        heldReason: '已入睡',
-        createdAt: '2026-12-16T15:45:00.000Z',
-      },
-    },
-  ]
-  const withQueueAt3 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 3, pendingQueue })
-  assert.equal(withQueueAt3.messages.length, 2)
-  assert.equal(withQueueAt3.messages[1].heldReason, '已入睡')
-  const withQueueAt2 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 2, pendingQueue })
-  assert.equal(withQueueAt2.messages.length, 1, '回退到 Turn 2 时不应混入 Turn 3 产生的离线滞留消息')
+  // 随手拍 albumSnaps 按 maxTurn 自动随回退过滤
+  const uiState = {
+    albumSnaps: [
+      { baseTurn: 3, photo: { caption: '窗外深夜的街灯与细雨', time: '第5天 23:45', location: '客厅沙发', source: 'player' } },
+    ],
+  }
+  const withSnapAt3 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 3, uiState })
+  assert.ok(withSnapAt3.album.some(p => p.caption === '窗外深夜的街灯与细雨'))
+  const withSnapAt2 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 2, uiState })
+  assert.equal(withSnapAt2.album.some(p => p.caption === '窗外深夜的街灯与细雨'), false, '回退到 Turn 2 时不应混入 Turn 3 拍下的随手拍')
 })
 
-test('随身手机宿主集成（纯正文投影）：多轮收发、重生成、切版本、回退、离线 pendingQueue 消化与冷重启 100% 一致', async () => {
+test('随身手机宿主集成（纯正文投影）：多轮收发、重生成、切版本、回退、深夜 00:30 直通主对话与冷重启 100% 一致', async () => {
   const gameId = 'game-pure-projection-full'
   let currentTurn = 1
   let generating = false
@@ -2607,28 +2546,17 @@ test('随身手机宿主集成（纯正文投影）：多轮收发、重生成�
   await new Promise(r => setTimeout(r, 10))
   assert.equal((await getState(host2)).phone.messages.length, 0)
 
-  // 离线睡眠 pendingQueue：深夜发消息扣押 -> 醒来进正文回复后自动消化清空
+  // 回归：深夜 00:30 发微信直接进入主对话，不再离线滞留、绝不写入 phonePendingQueue
+  const statMidnight = makeBaseline({
+    时空: { 累计天数: 6, 星期: '周六', 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
+  })
   currentTurn = 2
-  varsByTurn[2] = { stat_data: statSleeping }
-  const heldRes = await host2.handlers.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '睡着了吗？晚安' })
-  assert.equal(heldRes.held, true)
-  assert.equal(heldRes.triggerMainChat, false)
-  assert.equal(gameDataStore.phonePendingQueue.length, 1)
-  const duringSleep = await getState(host2)
-  assert.equal(duringSleep.phone.messages.at(-1).text, '睡着了吗？晚安')
-  assert.equal(duringSleep.phone.messages.at(-1).heldReason, '已入睡')
-
-  // 次日清醒 Turn 3：turnSection 提醒未读，林微回复后结算自动清空 pendingQueue
-  currentTurn = 3
-  currentKeys[3] = 'k3_wake'
-  userInputsByTurn[3] = '早安，起床了'
-  assistantTextByTurn[3] = '林微醒来看到昨晚的消息，揉着眼睛回了一条。'
-  varsByTurn[3] = { stat_data: statAwake }
-  const wakeReminder = await host2.runTurnSection({ gameId, turn: 3, storyTurn: 3, input: '早安，起床了' })
-  assert.ok(wakeReminder.includes('睡着了吗？晚安'))
-  await host2.tools.get('phone_wechat').execute({ text: '早安！昨晚秒睡了没看到' }, { gameId })
-  await host2.triggerTurnSettled({ gameId, turn: 3, textVersion: 'k3_wake', variables: varsByTurn[3] })
-  assert.equal(gameDataStore.phonePendingQueue, undefined, '林微醒来消化后 pendingQueue 应自动清空回归正文投影')
+  varsByTurn[2] = { stat_data: statMidnight }
+  const lateRes = await host2.handlers.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '睡着了吗？晚安' })
+  assert.equal(lateRes.ok, true)
+  assert.equal(lateRes.triggerMainChat, true, '深夜 00:30 发微信必须直接进入主对话')
+  assert.equal(lateRes.mainChatText, '[手机微信] 我给林微发了条微信：「睡着了吗？晚安」')
+  assert.equal(gameDataStore?.phonePendingQueue, undefined, '彻底移除离线滞留后绝不应写入 phonePendingQueue')
   assert.ok(published.length > 0)
 })
 

@@ -210,7 +210,13 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.equal(clientSource.includes('lw-foot'), false)
   assert.equal(UNIFIED_CSS.includes('.lw-foot'), false)
 
-  // 7) 三层日程流标签渲染：appointment(约定) / plan(计划) / routine(日常)，且软计划超 60m 不标红 overdue
+  // 7) 已移除离线滞留文案与冗余 CSS 类
+  assert.equal(clientSource.includes('留作未读'), false, 'client.js 不应再包含离线滞留提示文案')
+  assert.equal(UNIFIED_CSS.includes('.lw-delay-banner'), false)
+  assert.equal(UNIFIED_CSS.includes('.lw-loc-act'), false)
+  assert.equal(UNIFIED_CSS.includes('.lw-sched-list'), false)
+
+  // 8) 三层日程流标签渲染：appointment(约定) / plan(计划) / routine(日常)，且软计划超 60m 不标红 overdue
   const { renderScheduleItemRow } = mod.__test
   const planRow = renderScheduleItemRow(
     { id: 'pln_1', kind: 'plan', source: 'plan', day: 5, time: '14:00', title: '去旧书店挑画册', location: '街角旧书店', status: 'pending' },

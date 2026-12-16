@@ -106,9 +106,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setCandError('')
       setSelectedCandIdx(-1)
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
@@ -242,9 +240,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setMomentAlbumOpen(false)
       setPosting(false)
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
@@ -264,9 +260,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setCommentText('')
       setCommentTarget('')
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
@@ -443,7 +437,6 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
   const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-  const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
   const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
     ? apptPayload.completedAppointments
@@ -452,10 +445,9 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       : []
   const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
   const doneCount = tasks.filter(x => x.done).length
-  const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
 
   const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
-  const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence, unavailableReason: '' }
+  const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence }
   const isLatest = payload ? payload.isLatest !== false : true
   const unread = phone.unreadFromLinwei || 0
 
@@ -528,7 +520,6 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               doneCount,
               pendingAppointments,
               completedAppointments,
-              apptText,
             })
           : tab === 'space'
             ? renderSpaceTab({
@@ -539,13 +530,11 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
                 presence,
                 pendingAppointments,
                 completedAppointments,
-                schedRows,
-                activeLabel,
               })
             : tab === 'relation'
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText })
+                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments })
                 : h(SlenderPhone, {
                     ui,
                     gameId,

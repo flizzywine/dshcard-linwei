@@ -1560,7 +1560,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.距上次时空注入轮数, 0, '/force 下 unlisted 门控字段 距上次时空注入轮数 不可被后台直改')
   assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.应当注入时空, true, '/force 下 unlisted 门控字段 应当注入时空 不可被后台直改')
 
-  // 6) 玩家状态栏渲染（status-block.html）与正常后台结算完全不受影响
+  // 6) 玩家状态栏渲染（mvu-plugin/client.js）与正常后台结算完全不受影响
   const displayStat = maskMvuStatDataForDisplay(statData, cardVisibility)
   assert.equal('系统门控' in displayStat, false, 'mvuVisibility unlisted 仅隐藏系统门控')
   assert.equal(displayStat.生理周期.周期天数, 27, '状态栏展示视图完整保留生理周期')
@@ -1569,8 +1569,8 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(displayStat.关系.阶段好感上限, 25, '状态栏展示视图完整保留阶段好感上限')
   assert.equal(displayStat.关系.当前阶段任务.破冰谈心, false, '状态栏展示视图完整保留当前阶段任务')
 
-  const statusHtml = readFileSync(new URL('../mvu/status-block.html', import.meta.url), 'utf8')
-  assert.ok(statusHtml.includes('data.生理周期') && statusHtml.includes('rel.阶段好感上限') && statusHtml.includes('rel.当前阶段任务'))
+  const clientJs = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  assert.ok(clientJs.includes('data.生理周期') && clientJs.includes('rel.阶段好感上限') && clientJs.includes('rel.当前阶段任务'))
 
   // 无 foregroundPolicy 的后台读取与结算完全不受影响
   assert.equal(readVariables(chat, { action: 'read', path: '/生理周期/周期天数' }).value, 27)

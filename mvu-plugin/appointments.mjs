@@ -19,6 +19,7 @@ import {
   normalizeTextVersion,
   readGameTimeInfo,
   resolveActiveTurn,
+  resolveToolGameId,
   recordSnapshotInArchive,
   findSnapshotInArchive,
   createTimelineStore,
@@ -33,10 +34,8 @@ export const APPOINTMENTS_MAX_ITEMS = 80
 export const APPOINTMENT_APPROACHING_MINUTES = 30
 export const APPOINTMENT_DUE_GRACE_MINUTES = 60
 export const SOFT_PLAN_FADE_OUT_MINUTES = 90
-export const ROUTINE_FADE_OUT_MINUTES = SOFT_PLAN_FADE_OUT_MINUTES
 export const APPOINTMENT_FADE_OUT_MINUTES = 240
 export const SCHEDULE_CONFLICT_WINDOW_MINUTES = 90
-export const ROUTINE_OVERLAP_MINUTES = SCHEDULE_CONFLICT_WINDOW_MINUTES
 export const PLAN_PREFILL_WINDOW_HOURS = 36
 export const PLAN_PREFILL_WINDOW_MINUTES = PLAN_PREFILL_WINDOW_HOURS * 60
 export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
@@ -45,9 +44,6 @@ export const ROUTINE_LOOKAHEAD_DAYS = 1
 export const SCHEDULE_SOURCE_ROUTINE = 'routine'
 export const SCHEDULE_SOURCE_PLAN = 'plan'
 export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
-export const SCHEDULE_KIND_ROUTINE = SCHEDULE_SOURCE_ROUTINE
-export const SCHEDULE_KIND_PLAN = SCHEDULE_SOURCE_PLAN
-export const SCHEDULE_KIND_APPOINTMENT = SCHEDULE_SOURCE_APPOINTMENT
 
 const SCHEDULE_KIND_PRIORITY = Object.freeze({
   [SCHEDULE_SOURCE_APPOINTMENT]: 3,
@@ -164,8 +160,6 @@ export function isDeprecatedRoutine(item) {
     DEPRECATED_ROUTINE_TITLES.includes(title)
   )
 }
-
-export const isDeprecatedSleepRoutine = isDeprecatedRoutine
 
 export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DEFAULT) {
   const base = {
@@ -358,10 +352,6 @@ export function sortAppointmentsChronologically(items = []) {
   })
 }
 
-export function extractAppointmentsNowContext(variablesOrStatData) {
-  return readGameTimeInfo(variablesOrStatData)
-}
-
 function findConflictInWindow(item, candidates = []) {
   if (!item) return null
   const targetTotal = toTotalMinutes(item.day, item.time)
@@ -373,36 +363,6 @@ function findConflictInWindow(item, candidates = []) {
         other.day === item.day &&
         Math.abs(toTotalMinutes(other.day, other.time) - targetTotal) <= SCHEDULE_CONFLICT_WINDOW_MINUTES,
     ) || null
-  )
-}
-
-/**
- * 判断某条低优先级事项（routine / plan）是否与同日相近时间点（<= 90 分钟）的更高优先级待办冲突。
- * - appointment（最高）压制同窗口 plan 与 routine；
- * - plan（中）压制同窗口 routine；
- * - 高优先级取消/完成/淡出后，低优先级自动回补。
- */
-export function findOverlappingAppointmentForRoutine(routineItem, allItems = [], nowDay = null, nowClock = null) {
-  if (!routineItem) return null
-  const itemKind = getScheduleKind(routineItem)
-  const itemPriority = SCHEDULE_KIND_PRIORITY[itemKind] || 0
-  if (itemPriority >= SCHEDULE_KIND_PRIORITY[SCHEDULE_SOURCE_APPOINTMENT]) return null
-  const rtTotal = toTotalMinutes(routineItem.day, routineItem.time)
-  return (
-    allItems.find(other => {
-      if (!other || other.id === routineItem.id) return false
-      const otherPriority = SCHEDULE_KIND_PRIORITY[getScheduleKind(other)] || 0
-      if (otherPriority <= itemPriority) return false
-      const isOtherActive =
-        nowDay !== null && nowClock !== null
-          ? isActivePendingAppointment(other, nowDay, nowClock)
-          : other.status === 'pending'
-      if (!isOtherActive) return false
-      return (
-        other.day === routineItem.day &&
-        Math.abs(toTotalMinutes(other.day, other.time) - rtTotal) <= SCHEDULE_CONFLICT_WINDOW_MINUTES
-      )
-    }) || null
   )
 }
 
@@ -1062,9 +1022,9 @@ export function registerLinweiAppointmentsModule(ctx) {
 
   async function readNowContext(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
-    if (statData) return extractAppointmentsNowContext(statData)
+    if (statData) return readGameTimeInfo(statData)
     const preset = await resolveOpeningPreset(gameId)
-    return extractAppointmentsNowContext(
+    return readGameTimeInfo(
       preset === OPENING_PRESET_AFTERNOON_PHONE
         ? AFTERNOON_PHONE_FALLBACK_TIME
         : preset === OPENING_PRESET_FRIDAY_SCHEDULE
@@ -1301,15 +1261,6 @@ export function registerLinweiAppointmentsModule(ctx) {
       },
     })
   }
-
-  const resolveToolGameId = (args, execCtx) =>
-    String(
-      execCtx?.agent?.session?.id ||
-        execCtx?.session?.id ||
-        execCtx?.gameId ||
-        args?.gameId ||
-        '',
-    ).trim()
 
   // 2. 前台正文 Agent 轻量只读查询工具（schedule_read，按需查阅，不常驻塞满前台上下文）
   if (typeof tavern.registerTool === 'function') {

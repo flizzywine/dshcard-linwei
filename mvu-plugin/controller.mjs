@@ -72,7 +72,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
  * 仅声明非 codeOnly 的内部/剧透 LLM 变量（所有 codeOnly 基础变量与 derived 派生节点已由引擎默认对前台隐身，无需重复列入）。
  * 配合 hideAllUpdatesFromForeground: true 与 hideDirectoryFromForeground: true，
  * 彻底做到前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，全部状态走动态世界书 + schedule_read；
- * 保留 foregroundHidden 作为旧版引擎与路径级策略兜底，不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
+ * 保留 foregroundHidden 作为旧版引擎与路径级策略兜底，不影响玩家状态栏（mvu-plugin/client.js）、后台结算与世界书动态门控。
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
   '/时空/本轮经过分钟',
@@ -179,7 +179,7 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
  */
 export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperations }) {
   const baseMinutes = parseClockMinutes(baseline?.时空?.当前时间)
-  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
+  const elapsedMinutes = resolveTurnElapsedMinutes({ state, llmOperations, toolOperations })
 
   const nextTotal = baseMinutes + elapsedMinutes
   const daysAdded = Math.floor(nextTotal / 1440)
@@ -314,11 +314,7 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay
   const signals = []
   const heroLoc = String(state?.时空?.主角位置 || '')
   const linweiLoc = String(nextLinweiLoc || state?.时空?.林微位置 || '')
-  const minutes = parseClockMinutes(nextTime || state?.时空?.当前时间)
-  const isBedOrBath =
-    (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) ||
-    (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60))
-  const isTogether = Boolean(heroLoc && heroLoc === linweiLoc && !isBedOrBath)
+  const isTogether = resolvePresenceStatus(nextTime || state?.时空?.当前时间, heroLoc, linweiLoc) === '同处一室'
 
   const tasks = state?.关系?.当前阶段任务 || {}
   let cafeDone = Boolean(tasks.咖啡馆偶遇或约会)
@@ -838,7 +834,6 @@ export function createLinweiMvuController() {
         ...ctx,
         daysAdded: timeRes.daysAdded,
         nextDay: timeRes.nextDay,
-        nextTime: timeRes.nextTime,
       })
       Object.assign(set, dailyRes.set)
       signals.push(...dailyRes.signals)

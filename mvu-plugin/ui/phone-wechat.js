@@ -54,16 +54,12 @@ function renderPhoneWechatView({
         ? h('div', { className: 'lw-empty' },
             '还没有微信聊天记录。',
             h('br'),
-            context.unavailableReason
-              ? `林微此刻${context.unavailableReason}，消息会先留作未读（0 Token）。`
-              : '发一条微信，会在主对话里自然触发林微回复。')
+            '发一条微信，会在主对话里自然触发互动。')
         : messages.map(msg => {
             const self = msg.sender === 'chenyan'
             const hasPhoto = Boolean(msg.photo && String(msg.photo).trim())
             const hasText = Boolean((msg.text && String(msg.text).trim()) || msg.emoji)
-            const unreadTag = self
-              ? (msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读')
-              : ''
+            const unreadTag = self ? (msg.status === 'unread' ? '未读' : '已读') : ''
             return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
               h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
               h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
@@ -147,9 +143,7 @@ function renderPhoneWechatView({
               ref: chatInputRef,
               rows: 1,
               className: 'lw-chat-textarea',
-              placeholder: context.unavailableReason
-                ? `林微${context.unavailableReason}（发后留作未读）…`
-                : (chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…'),
+              placeholder: chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…',
               value: chatDraft, disabled: busy,
               onChange: e => {
                 setChatDraft(e.target.value)

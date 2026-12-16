@@ -17,7 +17,6 @@ import {
   resolveActiveScheduleStream,
   sanitizeAppointmentsState,
   isDeprecatedRoutine,
-  isDeprecatedSleepRoutine,
   WEEKDAY_ROUTINE_TEMPLATES,
   WEEKEND_ROUTINE_TEMPLATES,
   APPOINTMENTS_PLUGIN_NAME,
@@ -769,7 +768,6 @@ test('回归：跨天连续流自然顺接明天节点、移除 23:00 深夜硬�
 
   for (const legacyItem of legacyDeprecatedRoutines) {
     assert.equal(isDeprecatedRoutine(legacyItem), true, `${legacyItem.id} 应被识别为已废弃 routine`)
-    assert.equal(isDeprecatedSleepRoutine(legacyItem), true)
     assert.equal(isActivePendingAppointment(legacyItem, legacyItem.day, '08:00'), false)
   }
   for (const customApt of customAppointments) {
