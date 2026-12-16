@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '661af66c827f'
+    const CLIENT_REVISION = 'c52cac8572c4'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -386,9 +386,12 @@ window.__ModuleLoader__.load({
     .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
     .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
     .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
-    .lw-appt-preview .lw-appt-row { flex-wrap: nowrap; }
-    .lw-appt-preview .lw-appt-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .lw-appt-preview .lw-appt-time { flex-shrink: 0; }
+    .lw-appt-preview li + li { border-top: 1px solid var(--border); padding-top: 5px; }
+    .lw-appt-details { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+    .lw-appt-meta, .lw-appt-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; line-height: 1.5; }
+    .lw-appt-meta { justify-content: space-between; }
+    .lw-appt-who { font-size: 11px; color: var(--ink-2); }
+    .lw-appt-details span { min-width: 0; max-width: 100%; }
     .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
     .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
     .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -1204,7 +1207,12 @@ window.__ModuleLoader__.load({
 
     function ensureStyles() {
       if (typeof document === 'undefined') return
-      if (document.getElementById(STYLE_ID)) return
+      const current = document.getElementById(STYLE_ID)
+      if (current) {
+        // 热替换会复用页面，旧组件插入的样式节点仍在。
+        if (current.textContent !== UNIFIED_CSS) current.textContent = UNIFIED_CSS
+        return
+      }
       const el = document.createElement('style')
       el.id = STYLE_ID
       el.textContent = UNIFIED_CSS
@@ -1385,17 +1393,26 @@ window.__ModuleLoader__.load({
       return { status: 'overdue', diffMinutes: diff, label: '已超时' }
     }
 
+    function scheduleDetails(item) {
+      const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
+      return h('div', { className: 'lw-appt-details' },
+        h('div', { className: 'lw-appt-meta' },
+          h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${item.time}`),
+          h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
+        h('div', { className: 'lw-appt-action' },
+          h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
+          h('span', { className: 'lw-appt-title' }, item.title)))
+    }
+
     function renderScheduleItemRow(item, idx, nowDay, nowClock) {
       const timing = computeAppointmentTiming(item, nowDay, nowClock)
       const st = timing.status || 'upcoming'
       return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
         h('div', { className: 'lw-appt-row' },
-          h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
           h('span', { className: 'lw-appt-badges' },
             h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
             h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
-        h('div', { className: 'lw-appt-title' }, String(item.title || '')),
-        item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+        scheduleDetails(item))
     }
 
     function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock }) {
@@ -1403,11 +1420,9 @@ window.__ModuleLoader__.load({
       const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
       return h(React.Fragment, null,
         scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
-          h('div', { className: 'lw-card-hd' }, '场景预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
+          h('div', { className: 'lw-card-hd' }, '日程预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
           h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
-            h('li', { key: item.id, className: 'lw-appt-row' },
-              h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-              h('span', { className: 'lw-appt-title', title: item.title }, item.title))))),
+            h('li', { key: item.id }, scheduleDetails(item))))),
         items.length === 0 && !completed.length && !scenes.length
           ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
           : items.length > 0 && h('ul', { className: 'lw-appt-list' },

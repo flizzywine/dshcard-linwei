@@ -110,7 +110,7 @@ test('临时场景不进约定面板，重生成前台只读上一轮，取消�
     const { items } = await tool.execute({ action: 'list' })
     const id = items.find(i => i.kind === 'appointment').id
     await tool.execute({ action: 'update', id, time: '19:30' })
-    await tool.execute({ action: 'add', kind: 'scene', day: 1, time: '12:01', title: '临时修伞摊' })
+    await tool.execute({ action: 'add', kind: 'scene', day: 1, time: '12:01', title: '临时修伞摊', location: '街角', participants: ['林微'] })
   }
   await run(3)
   assert.equal(records.get('v2').value.items.find(i => i.kind === 'appointment').time, '17:00')
@@ -201,7 +201,7 @@ test('旧窗口耗尽，代理取消、场景转约定后持久化五条，重�
   const saved = records.get('v2').value
   const scenes = saved.items.filter(i => i.kind === 'scene' && i.status === 'pending')
   assert.equal(scenes.length, 5)
-  assert.deepEqual((await api.view()).scenes, scenes)
+  assert.deepEqual((await api.view()).scenes.map(({ weekday, ...item }) => item), scenes)
   assert.equal((await api.view()).appointments[0].title, add.title)
 })
 
@@ -213,9 +213,76 @@ test('旧局分叉连续重映射版本键仍保留约定，长场景仅披露�
     record.textVersion = 'fork-' + key
     delete record.value.sourceDigest
   }
-  records.get('v3').value.items.find(i => i.draft).title = '楼道停水通知：尚未发生的后续反应'
+  Object.assign(records.get('v3').value.items.find(i => i.draft), { draft: false, participants: [], title: '楼道停水通知：尚未发生的后续反应' })
   const view = await api.view()
   assert.equal(view.appointments.length, 1)
-  assert.equal(view.scenes[0].title, '楼道停水通知')
+  assert.equal(view.scenes[0].title, '楼道停水通知：尚未发生的后续反应')
   assert.doesNotMatch(await api.section({ gameId: 'a', turn: 4 }), /尚未发生的后续反应/)
+})
+
+test('各阶段五条生活安排均有四要素，正文仅见前三条，不替陈言报名', () => {
+  for (const stage of [1, 2, 3, 4]) {
+    const context = { ...now, stage, weekday: '周五', clock: '23:50' }
+    const state = draft(undefined, context)
+    const prompt = reminder(state, context)
+    assert.equal(state.items.length, 5)
+    assert.match(prompt, /周六｜/)
+    state.items.forEach((item, index) => {
+      assert.deepEqual(item.participants, ['林微'])
+      assert.ok(item.location && item.title && item.time && item.day)
+      assert.equal(prompt.includes(`｜${item.location}｜林微｜${item.title}`), index < 3)
+    })
+  }
+})
+
+test('旧程序只更新未来未编辑底稿，保留历史、约定、改期和未记录的字段', () => {
+  const item = { day: 2, time: '08:00', kind: 'scene', status: 'pending', draft: true, title: '楼道停水通知' }
+  const old = { version: 3, stage: 1, cursor: 99999, items: [
+    { ...item, id: 'unmodified' },
+    { ...item, id: 'past', day: 1, time: '06:30' },
+    { ...item, id: 'edited', draft: false, title: '取件' },
+    { ...item, id: 'fixed', kind: 'appointment', draft: false, title: '喝茶' },
+  ] }
+  const original = structuredClone(old)
+  const state = draft(old, now)
+  assert.deepEqual(old, original)
+  assert.ok(!state.items.some(i => i.id === 'unmodified'))
+  for (const id of ['past', 'edited', 'fixed']) {
+    const saved = state.items.find(i => i.id === id)
+    assert.equal(saved.participants, undefined)
+    assert.equal(saved.location, undefined)
+  }
+  assert.match(reminder(state, now), /地点未定｜参与者未记录｜喝茶/)
+  assert.deepEqual(draft(state, now), state)
+})
+
+test('日程工具增查改，个人计划和共同约定保留地点和参与者，改期不改原快照', async () => {
+  const { api, records, run } = host()
+  const results = []
+  api.runTask = async ({ tools: [tool] }) => {
+    const create = { ...add, location: '南门', participants: ['林微', '陈言'] }
+    results.push(await tool.execute(create))
+    results.push(await tool.execute({ ...create, confirmation: '确认' }))
+    results.push(await tool.execute({ ...create, kind: 'scene', confirmation: '确认' }))
+    results.push(await tool.execute({ ...create, kind: 'scene', time: '12:10', participants: ['林微'], title: '取画纸' }))
+    results.push(await tool.execute({ action: 'list' }))
+  }
+  await run(2)
+  assert.deepEqual(results.map(r => r.ok), [false, true, false, true, true])
+  const joint = results[1].item
+  assert.deepEqual(results[4].items.find(i => i.id === joint.id), joint)
+  api.runTask = async ({ tools: [tool] }) => tool.execute({ action: 'update', id: joint.id, time: '16:20' })
+  await run(3)
+  const view = await api.view()
+  assert.deepEqual(view.appointments[0], { ...joint, draft: false, time: '16:20', weekday: '周二' })
+  assert.equal(records.get('v2').value.items.find(i => i.id === joint.id).time, '17:00')
+  assert.match(await api.section({ gameId: 'a', turn: 4 }), /16:20 周二｜南门｜林微、陈言｜钟楼散步/)
+})
+
+test('新增临时活动必须有地点和人物，个人计划转为约定不可沿用未经确认的信息', () => {
+  const state = draft(undefined, now)
+  assert.equal(edit(state, { ...add, kind: 'scene' }, now).ok, false)
+  const { item } = edit(state, { action: 'update', kind: 'appointment', id: state.items[0].id }, now)
+  assert.deepEqual(item.participants, [])
+  assert.equal(item.location, '')
 })

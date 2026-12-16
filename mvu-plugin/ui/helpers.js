@@ -171,17 +171,26 @@ function computeAppointmentTiming(item, nowDay, nowClock) {
   return { status: 'overdue', diffMinutes: diff, label: '已超时' }
 }
 
+function scheduleDetails(item) {
+  const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
+  return h('div', { className: 'lw-appt-details' },
+    h('div', { className: 'lw-appt-meta' },
+      h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${item.time}`),
+      h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
+    h('div', { className: 'lw-appt-action' },
+      h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
+      h('span', { className: 'lw-appt-title' }, item.title)))
+}
+
 function renderScheduleItemRow(item, idx, nowDay, nowClock) {
   const timing = computeAppointmentTiming(item, nowDay, nowClock)
   const st = timing.status || 'upcoming'
   return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
     h('div', { className: 'lw-appt-row' },
-      h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
       h('span', { className: 'lw-appt-badges' },
         h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
         h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
-    h('div', { className: 'lw-appt-title' }, String(item.title || '')),
-    item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+    scheduleDetails(item))
 }
 
 function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock }) {
@@ -189,11 +198,9 @@ function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock })
   const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
   return h(React.Fragment, null,
     scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
-      h('div', { className: 'lw-card-hd' }, '场景预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
+      h('div', { className: 'lw-card-hd' }, '日程预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
       h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
-        h('li', { key: item.id, className: 'lw-appt-row' },
-          h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-          h('span', { className: 'lw-appt-title', title: item.title }, item.title))))),
+        h('li', { key: item.id }, scheduleDetails(item))))),
     items.length === 0 && !completed.length && !scenes.length
       ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
       : items.length > 0 && h('ul', { className: 'lw-appt-list' },

@@ -41,6 +41,8 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.equal(mod.name, 'linwei-mvu-controller')
   assert.deepEqual([...mod.inject], ['tavernUi'])
 
+  const priorStyle = { textContent: 'old styles' }
+  sandbox.document = { getElementById: () => priorStyle }
   const panels = []
   const statusSections = []
   const composerActions = []
@@ -64,6 +66,8 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
       },
     },
   })
+  assert.equal(priorStyle.textContent, mod.__test.UNIFIED_CSS)
+  assert.match(priorStyle.textContent, /lw-appt-meta/)
   assert.equal(panels.length, 0, '不应再注册外部独立随身手机面板 registerPanel')
   assert.equal(composerActions.length, 0, '不应再注册输入框旁多余按钮 registerComposerAction')
   assert.equal(turnViews.length, 0, '不应塞在正文气泡里 registerTurnView')
@@ -215,15 +219,21 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   const preview = flattenText(mod.__test.AppointmentList({
     list: [], scenes: [{ id: 'd1', day: 6, time: '11:00', title: '窗台上迷路的猫' }],
   }))
-  assert.match(preview, /场景预告.*随剧情变化.*11:00.*窗台上迷路的猫/s)
+  assert.match(preview, /日程预告.*随剧情变化.*11:00.*窗台上迷路的猫/s)
   assert.doesNotMatch(preview, /待办|超时|暂无日程与约定/)
+  assert.match(preview, /地点未定.*参与者未记录/s)
+  const rich = flattenText(mod.__test.AppointmentList({
+    list: [], scenes: [{ id: 'd2', day: 6, weekday: '周六', time: '09:45', location: '小区超市', participants: ['林微'], title: '采购日用品' }],
+  }))
+  assert.match(rich, /周六 09:45.*小区超市.*林微.*采购日用品/s)
+  assert.doesNotMatch(rich, /陈言/)
   const { renderScheduleItemRow } = mod.__test
   const aptRow = renderScheduleItemRow(
-    { id: 'apt_1', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', status: 'pending' },
+    { id: 'apt_1', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', participants: ['林微', '陈言'], status: 'pending' },
     1,
     5,
     '15:15',
   )
   assert.equal(aptRow.props.className, 'lw-appt-item is-overdue', 'appointment 超时 75m 仍保持 is-overdue 标红')
-  assert.ok(flattenText(aptRow).includes('约定'))
+  assert.match(flattenText(aptRow), /约定.*14:00.*江边咖啡馆.*林微、陈言.*江边喝咖啡/s)
 })

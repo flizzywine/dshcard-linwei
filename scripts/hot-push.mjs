@@ -227,7 +227,7 @@ export async function hotPushCard({
         `  卡名版本：${card.name || preview?.card?.name || archiveName} (${preview?.card?.version || 'latest'})`,
         `  卡内插件：${pluginNames.length ? pluginNames.join('、') : '无'}${card.pluginError ? `（异常：${card.pluginError}）` : '（已启用）'}`,
         `  客户端已校验：单独脚本 ${revisions.entry}，页面首包 ${revisions.batch}`,
-        '  已打开的页面请先保存草稿，刷新网页再打开原局。同页新开不会重新加载旧版插件。',
+        '  若已打开的页面仍显示旧版，请先保存草稿，刷新网页再打开原局。',
         card.backupPath ? `  自动备份：${card.backupPath}` : null,
       ]
         .filter(Boolean)

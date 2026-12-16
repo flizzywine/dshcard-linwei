@@ -374,9 +374,12 @@ const UNIFIED_CSS = `
 .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
 .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
 .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
-.lw-appt-preview .lw-appt-row { flex-wrap: nowrap; }
-.lw-appt-preview .lw-appt-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lw-appt-preview .lw-appt-time { flex-shrink: 0; }
+.lw-appt-preview li + li { border-top: 1px solid var(--border); padding-top: 5px; }
+.lw-appt-details { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.lw-appt-meta, .lw-appt-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; line-height: 1.5; }
+.lw-appt-meta { justify-content: space-between; }
+.lw-appt-who { font-size: 11px; color: var(--ink-2); }
+.lw-appt-details span { min-width: 0; max-width: 100%; }
 .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -1192,7 +1195,12 @@ inset 0 0 0 5.5px rgba(255, 255, 255, 0.08);
 
 function ensureStyles() {
   if (typeof document === 'undefined') return
-  if (document.getElementById(STYLE_ID)) return
+  const current = document.getElementById(STYLE_ID)
+  if (current) {
+    // 热替换会复用页面，旧组件插入的样式节点仍在。
+    if (current.textContent !== UNIFIED_CSS) current.textContent = UNIFIED_CSS
+    return
+  }
   const el = document.createElement('style')
   el.id = STYLE_ID
   el.textContent = UNIFIED_CSS
