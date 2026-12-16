@@ -1,10 +1,10 @@
-// 《同居女友（林微）》统一日程与约定时间轴引擎（CRUD + 自动日常铺设 + 轻柔到点提醒）
+// 《同居女友（林微）》统一日程与约定时间轴引擎（跨天连续剧情节点流 + CRUD + 前瞻提醒）
 // - 统一时间轴文档：每条事项包含 id / source('routine' | 'appointment') / day / time / title / location / status；
-// - 程序自动按工作日（周一~周五）与周末（周六~周日）幂等铺设日常日程，任何已修改/完成/取消的日常绝不被覆盖复活；
+// - 程序自动按工作日（周一~周五）与周末（周六~周日）幂等预铺「今天 + 明天（nowDay 与 nowDay + 1）」高剧情密度节点，所有日常节点与自定义约定按 (day, time) 排成跨天连续流；任何已修改/完成/取消的节点绝不被覆盖复活；
 // - 后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list / add / update / complete / cancel / delete）与 settlementSection；
 // - 前台正文 Agent 仅注册轻量只读查询工具 schedule_read（按需查今日/未来日程，不塞满常驻上下文）；
 // - 使用 tavern.publishOutput / readOutput 严格绑定 (turn, textVersion) 时间线，确保回退、重生成、切换版本 100% 同步还原；
-// - 前台 turnSection 采用前瞻注入策略：按时间升序取接下来最近的 2 项有效待办，若最近第 1 条未完成约定不在其中则额外追加（每次最多 2~3 条；routine 超时 >90m 自动淡出，同时间约定不重复刷屏，无待办时 0 注入）；
+// - 前台 turnSection 采用跨天连续流前瞻注入策略：按 (day, time) 升序取接下来最近的 2 项有效待办，若最近第 1 条未完成约定不在其中则额外追加（每次最多 2~3 条；routine 超时 >90m 自动淡出，同时间约定不重复刷屏，今晚节点走完后自然顺接明天节点）；
 // - 通过 publishState('appointments') 与 appointments:state RPC 实时同步到状态栏「📅 日程与约定」清单。
 
 import {
@@ -34,27 +34,32 @@ export const ROUTINE_FADE_OUT_MINUTES = 90
 export const APPOINTMENT_FADE_OUT_MINUTES = 240
 export const ROUTINE_OVERLAP_MINUTES = 15
 export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
-export const LATE_NIGHT_REMINDER_MINUTES = 23 * 60
-export const LATE_NIGHT_TRANSITION_HINT =
-  '已入深夜，今日已无待办安排。若当下互动告一段落，可随剧情节奏自然翻篇至次日任意合适时段继续，不必拘泥于固定收尾方式或固定时间点。'
+export const ROUTINE_LOOKAHEAD_DAYS = 1
 
 export const SCHEDULE_SOURCE_ROUTINE = 'routine'
 export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
 
 export const WEEKDAY_ROUTINE_TEMPLATES = Object.freeze([
-  { key: 'draw', time: '09:00', title: '画稿', location: '客厅画架' },
-  { key: 'lunch', time: '12:00', title: '午饭', location: '开放厨房' },
   { key: 'cafe', time: '14:00', title: '街角咖啡馆写生', location: '街角咖啡馆' },
-  { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
-  { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
+  { key: 'dinner', time: '18:30', title: '开放厨房做晚饭', location: '开放厨房' },
+  { key: 'night_draw', time: '21:00', title: '客厅画架收尾插画稿', location: '客厅画架' },
 ])
 
 export const WEEKEND_ROUTINE_TEMPLATES = Object.freeze([
-  { key: 'morning', time: '09:30', title: '睡懒觉/早餐', location: '开放厨房' },
-  { key: 'lunch', time: '12:30', title: '简单午饭', location: '开放厨房' },
-  { key: 'art', time: '14:00', title: '逛展/画画', location: '客厅画架' },
-  { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
-  { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
+  { key: 'market', time: '10:00', title: '街区商店采买早午餐食材', location: '街区商店' },
+  { key: 'sketch', time: '14:30', title: '街角咖啡馆午后采风写生', location: '街角咖啡馆' },
+  { key: 'dinner', time: '18:30', title: '开放厨房做晚饭', location: '开放厨房' },
+])
+
+export const DEPRECATED_ROUTINE_KEYS = Object.freeze(['sleep', 'bath', 'draw', 'lunch', 'morning', 'art'])
+export const DEPRECATED_ROUTINE_TITLES = Object.freeze([
+  '睡觉',
+  '洗澡',
+  '画稿',
+  '午饭',
+  '睡懒觉/早餐',
+  '简单午饭',
+  '逛展/画画',
 ])
 
 function cleanText(value, maxLen) {
@@ -101,18 +106,27 @@ function inferRoutineDayFromKeyOrId(routineKey, id) {
 }
 
 /**
- * 向后兼容判断：识别旧存档中残留的 routine 类型「睡觉」条目。
- * 仅匹配 routine，绝不误伤玩家/剧情主动创建的自定义 appointment。
+ * 向后兼容判断：识别旧存档中残留的已废弃 routine 节点（如旧版睡觉、洗澡、午饭、画稿、睡懒觉/早餐、逛展/画画等）。
+ * 仅匹配 routine，绝不误伤玩家/AI 主动创建的自定义 appointment。
  */
-export function isDeprecatedSleepRoutine(item) {
+export function isDeprecatedRoutine(item) {
   if (!item || typeof item !== 'object') return false
   const source = normalizeSource(item.source, item.id)
   if (source !== SCHEDULE_SOURCE_ROUTINE) return false
   const routineKey = String(item.routineKey || '').trim()
   const id = String(item.id || '').trim()
   const title = cleanText(item.title, 80)
-  return routineKey.endsWith(':sleep') || /^rt_d\d+_sleep$/.test(id) || title === '睡觉'
+  const keySuffix = routineKey.includes(':') ? routineKey.slice(routineKey.lastIndexOf(':') + 1) : ''
+  const idMatch = /^rt_d\d+_(.+)$/.exec(id)
+  const idSuffix = idMatch ? idMatch[1] : ''
+  return (
+    DEPRECATED_ROUTINE_KEYS.includes(keySuffix) ||
+    DEPRECATED_ROUTINE_KEYS.includes(idSuffix) ||
+    DEPRECATED_ROUTINE_TITLES.includes(title)
+  )
 }
+
+export const isDeprecatedSleepRoutine = isDeprecatedRoutine
 
 export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DEFAULT) {
   const base = {
@@ -123,7 +137,7 @@ export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DE
   }
 
   if (openingPreset === OPENING_PRESET_FRIDAY_SCHEDULE) {
-    return ensureDailyRoutines(base, 5, { nowClock: '11:35', completeBeforeClock: true }).state
+    return ensureRoutineWindow(base, 5, { nowClock: '11:35', completeBeforeClock: true }).state
   }
 
   return base
@@ -168,7 +182,7 @@ export function sanitizeAppointmentsState(raw) {
     if (source === SCHEDULE_SOURCE_ROUTINE) {
       const inferredDay = inferRoutineDayFromKeyOrId(routineKey, id)
       if (inferredDay) seededDaysSet.add(inferredDay)
-      if (isDeprecatedSleepRoutine({ id, source, routineKey, title })) continue
+      if (isDeprecatedRoutine({ id, source, routineKey, title })) continue
     }
 
     const status =
@@ -256,6 +270,34 @@ export function ensureDailyRoutines(
   return { state: nextState, added }
 }
 
+/**
+ * [跨天连续流预铺器（今天 + 明天）]
+ * 默认幂等预铺 nowDay 与 nowDay + 1 的剧情节点，让日常节点与自定义约定按 (day, time) 排成一条跨天连续流；
+ * 当今天剩余节点走完后，前瞻自然顺接到明天的下一个剧情节点，不再断流。
+ */
+export function ensureRoutineWindow(
+  currentState,
+  nowDay,
+  { lookaheadDays = ROUTINE_LOOKAHEAD_DAYS, nowClock = null, completeBeforeClock = false } = {},
+) {
+  const baseDay = Math.max(1, Math.floor(Number(nowDay) || 1))
+  const extraDays = Math.max(0, Math.floor(Number(lookaheadDays) || 0))
+  let state = sanitizeAppointmentsState(currentState)
+  const added = []
+
+  for (let offset = 0; offset <= extraDays; offset += 1) {
+    const res = ensureDailyRoutines(
+      state,
+      baseDay + offset,
+      offset === 0 ? { nowClock, completeBeforeClock } : {},
+    )
+    state = res.state
+    if (res.added.length) added.push(...res.added)
+  }
+
+  return { state, added }
+}
+
 export function sortAppointmentsChronologically(items = []) {
   return [...items].sort((a, b) => {
     const d = (Number(a.day) || 1) - (Number(b.day) || 1)
@@ -308,7 +350,7 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   const nowTotal = toTotalMinutes(curDay, nowClock)
   const diff = targetTotal - nowTotal
 
-  if (isDeprecatedSleepRoutine(item)) {
+  if (isDeprecatedRoutine(item)) {
     return { status: 'cancelled', diffMinutes: diff, label: '已取消', faded: true }
   }
   if (item?.status === 'completed') {
@@ -406,8 +448,8 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
   const action = String(args?.action ?? '').trim().toLowerCase()
   const nowIso = new Date().toISOString()
 
-  // 自动幂等铺设当天日常日程（对 list/update/complete/cancel/delete 均可直接命中当天日常）
-  const ensured = ensureDailyRoutines(currentState, nowDay).state
+  // 自动幂等预铺今天 + 明天（nowDay 与 nowDay + 1）剧情节点流
+  const ensured = ensureRoutineWindow(currentState, nowDay).state
 
   if (action === 'list') {
     let viewState = ensured
@@ -677,7 +719,7 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
   const weekday = String(nowContext.weekday || getWeekdayForDay(nowDay))
 
-  let viewState = ensureDailyRoutines(currentState, nowDay).state
+  let viewState = ensureRoutineWindow(currentState, nowDay).state
   const scope = String(args?.scope || 'today').trim().toLowerCase()
   const sourceFilter = String(args?.source || 'all').trim().toLowerCase()
 
@@ -689,8 +731,6 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
     }
     filterDay = parsedDay
     viewState = ensureDailyRoutines(viewState, filterDay).state
-  } else if (scope === 'upcoming') {
-    viewState = ensureDailyRoutines(viewState, nowDay + 1).state
   }
 
   const matched = sortAppointmentsChronologically(
@@ -764,8 +804,8 @@ function formatTurnReminderStatusLabel(timing) {
 
 /**
  * [前台前瞻日程与约定提醒构造器（turnSection）]
- * 收集有效 pending 事项（剔除超时 >90m 淡出 routine、旧存档睡觉日常与同时间重合 routine），按时间升序取最近 2 项并补足最近第 1 条未完成约定；
- * >= 23:00 且当日无剩余活跃待办时追加深夜自由翻篇轻提示；其他时段无待办则 0 注入。
+ * 从跨天连续流中收集有效 pending 事项（剔除超时 >90m 淡出 routine、旧存档已废弃 routine 与同时间重合 routine），
+ * 按 (day, time) 升序取最近 2 项并补足最近第 1 条未完成约定；今晚节点走完后自然跨夜顺接明天节点，无待办时 0 注入。
  */
 export function buildAppointmentTurnReminder(state, nowContext = {}) {
   const clean = sanitizeAppointmentsState(state)
@@ -779,12 +819,8 @@ export function buildAppointmentTurnReminder(state, nowContext = {}) {
     findOverlappingAppointmentForRoutine(item, clean.items)
   ))
 
-  const lateNight =
-    parseClockMinutes(nowClock) >= LATE_NIGHT_REMINDER_MINUTES &&
-    !activePending.some(item => item.day === nowDay)
-
   if (!activePending.length) {
-    return lateNight ? `【深夜节奏轻提示】\n${LATE_NIGHT_TRANSITION_HINT}` : ''
+    return ''
   }
 
   const selected = activePending.slice(0, TURN_REMINDER_LOOKAHEAD_LIMIT)
@@ -800,23 +836,21 @@ export function buildAppointmentTurnReminder(state, nowContext = {}) {
     return `- [${src}] 第${item.day}天 ${item.time}「${item.title}」${loc} · ${formatTurnReminderStatusLabel(timing)}`
   })
 
-  const out = [
+  return [
     '【接下来临近的日程与约定】',
     ...lines,
-    '这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；远期日程与约定仅作背景记忆参考，严禁为了赶去赴约而在本轮擅自跨时段快进；本轮只细腻展开当前时间段的场景，何时推进到后续时段交由玩家决定；如需查看更多日程可调用 `schedule_read`。',
-  ]
-  if (lateNight) out.push(LATE_NIGHT_TRANSITION_HINT)
-  return out.join('\n')
+    '这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；正在展开的当下互动与场景不要强行跳过，一旦当下这一幕自然收束，允许按小说节奏自由跨时段甚至跨夜跃迁到流里的下一个剧情节点；如需查看更多日程可调用 `schedule_read`。',
+  ].join('\n')
 }
 
 /**
  * [后台结算日程与约定上下文构造器（settlementSection）]
- * 向后台结算 Agent 注入当前活跃日程与约定清单及 0 噪音 CRUD 调用纪律。
+ * 向后台结算 Agent 注入跨天连续流（今天 + 明天）的当前活跃日程与约定清单及 0 噪音 CRUD 调用纪律。
  */
 export function buildAppointmentSettlementSection(state, nowContext = {}) {
   const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
-  const clean = ensureDailyRoutines(state, nowDay).state
+  const clean = ensureRoutineWindow(state, nowDay).state
   const pending = sortAppointmentsChronologically(
     clean.items.filter(item => isActivePendingAppointment(item, nowDay, nowClock)),
   )
@@ -1171,7 +1205,7 @@ export function registerLinweiAppointmentsModule(ctx) {
             loadAppointmentsAtMost(gameId, baseTurn),
             readNowContext(gameId, baseTurn > 0 ? baseTurn : 1),
           ])
-          const state = ensureDailyRoutines(rawState, nowContext.day).state
+          const state = ensureRoutineWindow(rawState, nowContext.day).state
           return buildAppointmentTurnReminder(state, nowContext)
         })
       },
@@ -1190,7 +1224,7 @@ export function registerLinweiAppointmentsModule(ctx) {
           loadAppointmentsAtMost(gameId, settledTurn),
           readNowContext(gameId, settledTurn),
         ])
-        const state = ensureDailyRoutines(rawState, nowContext.day).state
+        const state = ensureRoutineWindow(rawState, nowContext.day).state
         cache.set(gameId, {
           turn: settledTurn,
           textVersion: payload?.textVersion ?? null,
@@ -1216,7 +1250,7 @@ export function registerLinweiAppointmentsModule(ctx) {
           loadAppointmentsAtMost(gameId, targetTurn),
           readNowContext(gameId, targetTurn > 0 ? targetTurn : 1),
         ])
-        const state = ensureDailyRoutines(rawState, nowContext.day).state
+        const state = ensureRoutineWindow(rawState, nowContext.day).state
         await publishAppointments(gameId, state, `timeline-${payload?.kind || 'change'}`, targetTurn, nowContext)
       }).catch(() => {})
     })
@@ -1243,12 +1277,12 @@ export function registerLinweiAppointmentsModule(ctx) {
           const nowContext = await readNowContext(gameId, targetTurn > 0 ? targetTurn : 1)
           if (!state) {
             const loaded = await loadAppointmentsAtMost(gameId, targetTurn)
-            state = ensureDailyRoutines(loaded, nowContext.day).state
+            state = ensureRoutineWindow(loaded, nowContext.day).state
             if (isReadingHead) {
               cache.set(gameId, { turn: targetTurn, textVersion: head.textVersion, state })
             }
           } else {
-            state = ensureDailyRoutines(state, nowContext.day).state
+            state = ensureRoutineWindow(state, nowContext.day).state
           }
 
           const pending = sortAppointmentsChronologically(

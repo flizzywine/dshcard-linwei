@@ -29,6 +29,7 @@ export const STAGE_CONFIG = Object.freeze({
 })
 
 export const DEFAULT_TURN_MINUTES = 2
+export const MAX_TURN_ELAPSED_MINUTES = 2880
 export const INITIAL_CYCLE_DAY = 27
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
@@ -122,7 +123,7 @@ export function resolveTurnElapsedMinutes({ state, llmOperations, toolOperations
     raw = fallback
   }
 
-  return Math.max(0, Math.min(720, Math.round(raw)))
+  return Math.max(0, Math.min(MAX_TURN_ELAPSED_MINUTES, Math.round(raw)))
 }
 
 export function parseClockMinutes(clockText) {
@@ -751,7 +752,7 @@ export function normalizeLocationOperations({ operations = [] } = {}) {
  * 并附带 codeDeltas['/时空/本轮经过分钟'] = 0（向引擎声明该路径允许归零回落而不触发 no-effect）：
  * 1) tick 消费完后归零时，auditMvuSettlement 不会因 0 -> 0 报错；
  * 2) 同批其他字段触发 segmented: true 分段回滚时，本条合法耗时仍留在 kept 中绝不蒸发；
- * 3) 依然从虚拟基线 0 解析并限幅 [0, 720]，杜绝脏存档滚雪球。
+ * 3) 依然从虚拟基线 0 解析并限幅 [0, 2880]，杜绝脏存档滚雪球。
  */
 export function normalizeElapsedMinutesOperations({ baseline, state, operations = [], toolOperations = [] } = {}) {
   if (!Array.isArray(operations) || !operations.some(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')) {

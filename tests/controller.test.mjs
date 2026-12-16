@@ -1934,7 +1934,84 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   assert.match(timeRuleEntry.content, /严禁累加历史值/)
   assert.match(timeRuleEntry.content, /剧情快进\/时间跳跃/)
   assert.match(timeRuleEntry.content, /真实分钟差/)
-  assert.match(timeRuleEntry.content, /720/)
+  assert.match(timeRuleEntry.content, /非线性流逝/)
+  assert.match(timeRuleEntry.content, /2880/)
+})
+
+test('非线性时间结算回归：/时空/本轮经过分钟 上限放宽至 2880（1020 分钟跨夜跨时段不截断）且 3 个开场白 limits 一致', async () => {
+  // 1) 3 个开场白的初始变量与卡片内 <initvar> 均将 /时空/本轮经过分钟 上限设为 2880
+  const expectedLimit = { min: 0, max: 2880, integer: true, clamp: true }
+  assert.deepEqual(initialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  assert.deepEqual(afternoonPhoneInitialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  assert.deepEqual(fridayScheduleInitialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+
+  const card = buildMvuCard()
+  const initEntry = card.data.character_book.entries.find(e => e.comment === '[initvar]同居女友初始变量')
+  assert.deepEqual(JSON.parse(initEntry.content).时空.$meta.limits.本轮经过分钟, expectedLimit)
+  for (const altGreeting of card.data.alternate_greetings) {
+    const match = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/.exec(altGreeting)
+    assert.ok(match, '备选开场白应包含 <initvar>')
+    const parsed = JSON.parse(match[1])
+    assert.deepEqual(parsed.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  }
+
+  // 2) 从晚上 21:00 自然翻篇至次日下午 14:00（1020 分钟 > 旧上限 720）：不被截断，精确跨天至次日 14:00
+  const nightBase = makeBaseline({
+    时空: { 累计天数: 1, 星期: '周一', 当前时间: '21:00', 本轮经过分钟: 0, 时段: '夜晚' },
+    生理周期: { 周期天数: 27, 周期阶段: '经前敏感' },
+  })
+  const crossOvernight = runControllerTurn({
+    baseline: nightBase,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 1020 }],
+    turn: 12,
+  })
+  assert.equal(crossOvernight.state.时空.累计天数, 2)
+  assert.equal(crossOvernight.state.时空.星期, '周二')
+  assert.equal(crossOvernight.state.时空.当前时间, '14:00')
+  assert.equal(crossOvernight.state.时空.时段, '午后')
+  assert.equal(crossOvernight.state.时空.本轮经过分钟, 0)
+  assert.equal(crossOvernight.state.生理周期.周期天数, 28)
+
+  // 3) 真实 MVU 结算引擎也放行 1020 分钟且正确 clamp 超过 2880 的值（如 3500 -> 2880，跨 2 天）
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+  const baseWithLimits = structuredClone(initialVariables)
+  baseWithLimits.时空.累计天数 = 1
+  baseWithLimits.时空.当前时间 = '21:00'
+  baseWithLimits.时空.时段 = '夜晚'
+
+  const settled1020 = await mod.resumeVariables({
+    operationId: 'op-nonlinear-1020',
+    chatId: 'c-nonlinear-1020',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-nonlinear-1020',
+    turn: 3,
+    messageId: 3,
+    swipeId: 0,
+    storyText: '夜色渐深，两人各自道别休息，转眼到了第二天下午两点。',
+    currentVariables: { stat_data: baseWithLimits },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 1020 }],
+    },
+  })
+  assert.equal(settled1020.receipt.status, 'updated')
+  assert.equal(settled1020.variables.stat_data.时空.累计天数, 2)
+  assert.equal(settled1020.variables.stat_data.时空.当前时间, '14:00')
+  assert.equal(settled1020.variables.stat_data.时空.时段, '午后')
+  assert.equal(settled1020.variables.stat_data.时空.本轮经过分钟, 0)
+
+  const clampedOverMax = runControllerTurn({
+    baseline: nightBase,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 3500 }],
+    turn: 13,
+  })
+  assert.equal(clampedOverMax.state.时空.累计天数, 3, '超过 2880 分钟应限幅为 2880（恰好跨 2 天）')
+  assert.equal(clampedOverMax.state.时空.当前时间, '21:00')
 })
 
 test('彻底移除 /记忆与扩展/最近事件 且保持旧存档向后兼容', () => {
