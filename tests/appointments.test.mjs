@@ -963,3 +963,245 @@ test('三层日程流：create(kind="plan")、90分钟三层优先级冲突让�
     '超时 >90 分钟的 plan 应自动从前台前瞻消失',
   )
 })
+
+test('回归：卡包热更新致全历史 textVersion 前缀哈希漂移时，日程在重生成/回退中完整保留且与手机共享 gameData 互不覆盖', async () => {
+  const gameId = 'chat-appointments-prefix-drift'
+  let currentTurn = 5
+  const currentKeys = {
+    1: 'apt_k1_v1',
+    5: 'apt_k5_v1',
+    6: 'apt_k6_v1',
+    7: 'apt_k7_v1',
+    8: 'apt_k8_v1',
+  }
+  const turnRawTexts = {
+    1: '开场白 v1 <initvar>day5</initvar>',
+    5: '第5轮：约好今晚 19:30 在小区河边见面。',
+    6: '第6轮：林微发了条微信问晚饭吃什么。',
+    7: '第7轮：两人在小区河边散步完成了约定。',
+    8: '第8轮初版：准备睡前聊会儿天。',
+  }
+  const statTurn = {
+    stat_data: {
+      时空: {
+        累计天数: 5,
+        星期: '周五',
+        当前时间: '20:30',
+        主角位置: '客厅画架',
+        林微位置: '次卧',
+        林微在场状态: '各自独处',
+      },
+      系统门控: { 应当注入时空: false },
+    },
+  }
+  const outputStore = new Map()
+  const attachedMedia = []
+  let gameDataStore = null
+
+  function createMockHost() {
+    const tools = new Map()
+    const settlementTools = new Map()
+    const handlers = new Map()
+    const turnSections = []
+    const onTurnSettledFns = []
+    const onTimelineChangedFns = []
+    const tavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(def) {
+        tools.set(def.name, def)
+      },
+      settlementTool(def) {
+        settlementTools.set(def.name, def)
+      },
+      settlementSection() {},
+      turnSection(def) {
+        turnSections.push(def)
+      },
+      candidateSection() {},
+      handle(name, fn) {
+        handlers.set(name, fn)
+      },
+      on() {},
+      onTurnSettled(fn) {
+        onTurnSettledFns.push(fn)
+      },
+      onTimelineChanged(fn) {
+        onTimelineChangedFns.push(fn)
+      },
+      onGameRemoved() {},
+      async getTurnState() {
+        return {
+          turn: currentTurn,
+          textVersion: currentKeys[currentTurn] || null,
+          generating: false,
+          settling: false,
+          settled: true,
+        }
+      },
+      async getTurn({ turn }) {
+        return {
+          turn,
+          textVersion: currentKeys[turn] || null,
+          rawText: turnRawTexts[turn] || '',
+          text: turnRawTexts[turn] || '',
+          variables: statTurn,
+        }
+      },
+      async readTranscript({ from = 1, to = currentTurn } = {}) {
+        const rows = []
+        for (let t = Math.max(1, from); t <= Math.min(currentTurn, to); t += 1) {
+          if (turnRawTexts[t]) {
+            rows.push({
+              index: t - 1,
+              turn: t,
+              role: 'assistant',
+              greeting: t === 1,
+              text: turnRawTexts[t],
+              sourceText: turnRawTexts[t],
+              variables: statTurn,
+              createdAt: 1700000000000 + t * 1000,
+            })
+          }
+        }
+        return { gameId, chatId: gameId, rows }
+      },
+      async attach({ turn, textVersion, item }) {
+        const rec = {
+          id: `media_${attachedMedia.length + 1}`,
+          owner: 'linwei-mvu-controller',
+          turn,
+          textVersion,
+          ...structuredClone(item),
+          createdAt: Date.now() + attachedMedia.length,
+        }
+        attachedMedia.push(rec)
+        return { id: rec.id }
+      },
+      async list({ turn } = {}) {
+        return attachedMedia
+          .filter(item => turn === undefined || item.turn === turn)
+          .map(item => ({
+            ...structuredClone(item),
+            current: currentKeys[item.turn] === item.textVersion,
+          }))
+      },
+      async readOutput({ turn }) {
+        for (let t = turn; t >= 1; t -= 1) {
+          const key = currentKeys[t]
+          if (key && outputStore.has(`${t}:${key}`)) {
+            return outputStore.get(`${t}:${key}`)
+          }
+        }
+        return null
+      },
+      async publishOutput({ turn, name, value }) {
+        const key = currentKeys[turn] || `auto_${turn}`
+        const rec = { turn, textVersion: key, name, value: structuredClone(value) }
+        outputStore.set(`${turn}:${key}`, rec)
+        return { turn, textVersion: key }
+      },
+      async readGameData() {
+        return gameDataStore ? structuredClone(gameDataStore) : null
+      },
+      async saveGameData({ data }) {
+        gameDataStore = structuredClone(data)
+      },
+      async publishState() {},
+      async publishStreamingMedia() {},
+      async clearStreamingMedia() {},
+    }
+    linweiPlugin.apply({ tavern })
+    return {
+      tools,
+      settlementTools,
+      handlers,
+      runAppointmentsTurnSection: async payload => {
+        const sec = turnSections.find(s => s.name === 'linwei-appointments-reminder')
+        return sec ? sec.text(payload) : ''
+      },
+      triggerTurnSettled: async payload => {
+        for (const fn of onTurnSettledFns) await fn(payload)
+      },
+      triggerTimelineChanged: payload => {
+        for (const fn of onTimelineChangedFns) fn(payload)
+      },
+    }
+  }
+
+  const host1 = createMockHost()
+  // 第5轮：创建约定 apt_1
+  const addRes = await host1.settlementTools.get('schedule_appointment').execute({
+    gameId,
+    turn: 5,
+    arguments: { action: 'create', kind: 'appointment', day: 5, time: '19:30', title: '小区河边散步', location: '小区河边' },
+  })
+  assert.equal(addRes.ok, true)
+
+  // 第6轮：手机模块写入微信并结算（验证 phone 与 appointments 共享 gameData 互不覆盖）
+  currentTurn = 6
+  const wechatRes = JSON.parse(
+    await host1.tools.get('phone_wechat').execute({ text: '晚饭想吃面条吗？' }, { gameId }),
+  )
+  assert.equal(wechatRes.ok, true)
+  await host1.triggerTurnSettled({ gameId, turn: 6, textVersion: currentKeys[6], variables: statTurn })
+
+  // 第7轮：标记 apt_1 已完成
+  currentTurn = 7
+  const doneRes = await host1.settlementTools.get('schedule_appointment').execute({
+    gameId,
+    turn: 7,
+    arguments: { action: 'complete', id: addRes.id },
+  })
+  assert.equal(doneRes.ok, true)
+  await host1.triggerTurnSettled({ gameId, turn: 7, textVersion: currentKeys[7], variables: statTurn })
+
+  // 模拟热推更新第1轮开场白导致第1~8轮全部 textVersion 前缀漂移
+  turnRawTexts[1] = '开场白 v2 <initvar>day5_updated</initvar>'
+  currentKeys[1] = 'apt_k1_v2'
+  currentKeys[5] = 'apt_k5_v2'
+  currentKeys[6] = 'apt_k6_v2'
+  currentKeys[7] = 'apt_k7_v2'
+  currentKeys[8] = 'apt_k8_v2_regen'
+  turnRawTexts[8] = '第8轮重生成：约明天上午十点去美术馆。'
+  currentTurn = 8
+
+  // 冷重载插件后，在第8轮重生成时后台结算新增第6天约定：必须继承第7轮已完成状态，而不是重置为空初始态
+  const host2 = createMockHost()
+  const addNextRes = await host2.settlementTools.get('schedule_appointment').execute({
+    gameId,
+    turn: 8,
+    arguments: { action: 'create', kind: 'appointment', day: 6, time: '10:00', title: '去市立美术馆看插画展', location: '市立美术馆' },
+  })
+  assert.equal(addNextRes.ok, true)
+
+  const aptState = await host2.handlers.get('linwei-mvu-controller/appointments:state')({ gameId })
+  assert.ok(
+    aptState.completedAppointments.some(i => i.title === '小区河边散步'),
+    '前缀漂移后重生成第8轮，第7轮已完成的「小区河边散步」必须完整保留',
+  )
+  assert.ok(
+    aptState.appointments.some(i => i.title === '去市立美术馆看插画展'),
+    '第8轮新增的「去市立美术馆看插画展」应正常存在',
+  )
+
+  // 同时验证手机微信数据毫发无损（未因 appointments 写入 gameData 而被覆盖）
+  const phoneState = await host2.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(phoneState.phone.messages.length, 1, '手机微信记录应与日程归档和平共存于 gameData，绝不互相覆盖')
+  assert.equal(phoneState.phone.messages[0].text, '晚饭想吃面条吗？')
+
+  // 验证热推漂移后回退到第5轮，apt_1 应精准恢复为 pending（未完成）
+  currentTurn = 5
+  host2.triggerTimelineChanged({ gameId, kind: 'rollback', turn: 5, textVersion: currentKeys[5] })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const aptAtTurn5 = await host2.handlers.get('linwei-mvu-controller/appointments:state')({ gameId })
+  assert.equal(
+    aptAtTurn5.completedAppointments.some(i => i.title === '小区河边散步'),
+    false,
+    '回退到第5轮后，「小区河边散步」不应处于已完成状态',
+  )
+  assert.ok(
+    aptAtTurn5.allAppointments.some(i => i.title === '小区河边散步' && i.status === 'pending'),
+    '回退到第5轮应精准还原第5轮时的待办状态',
+  )
+})

@@ -19,6 +19,8 @@ import {
   normalizeTextVersion,
   readGameTimeInfo,
   resolveActiveTurn,
+  recordSnapshotInArchive,
+  findSnapshotInArchive,
   createTimelineStore,
 } from './timeline-store.mjs'
 
@@ -1047,7 +1049,16 @@ export function registerLinweiAppointmentsModule(ctx) {
   const cache = new Map() // gameId -> { turn, textVersion, state }
   const fallbackOutputs = new Map() // gameId -> Map<`${turn}:${textVersion}`, state>（仅当宿主无 publishOutput 时兜底）
   const timeline = createTimelineStore(tavern)
-  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset, readTurnTextVersion } = timeline
+  const {
+    withGameLock,
+    readGameData,
+    flushGameData,
+    readTurnHead,
+    readTurnStatData,
+    resolveOpeningPreset,
+    readTurnTextVersion,
+    readTurnSourceDigest,
+  } = timeline
 
   async function readNowContext(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
@@ -1067,21 +1078,49 @@ export function registerLinweiAppointmentsModule(ctx) {
     return createInitialAppointmentsState(preset)
   }
 
-  async function loadAppointmentsAtMost(gameId, maxTurn) {
+  async function loadAppointmentsAtMost(gameId, maxTurn, { allowAutoCommit = true } = {}) {
     if (maxTurn < 1) return createOpeningAppointmentsState(gameId)
 
     if (typeof tavern.readOutput === 'function') {
+      let rec = null
       try {
-        const rec = await tavern.readOutput({
+        rec = await tavern.readOutput({
           gameId,
           turn: maxTurn,
           plugin: APPOINTMENTS_PLUGIN_NAME,
           name: APPOINTMENTS_OUTPUT_NAME,
         })
-        if (rec?.value && typeof rec.value === 'object') {
-          return sanitizeAppointmentsState(rec.value)
-        }
       } catch {}
+      const hasRec = Boolean(rec?.value && typeof rec.value === 'object')
+      const recTurn = hasRec ? (Number(rec.turn) > 0 ? Math.floor(Number(rec.turn)) : maxTurn) : 0
+      if (hasRec && recTurn >= maxTurn) {
+        return sanitizeAppointmentsState(rec.value)
+      }
+      // 前缀哈希漂移自愈（例如热推更新开场白导致历史轮次 textVersion 漂移）：
+      // 按 (turn, sourceDigest) 从共享 gameData 归档中精确恢复 <= maxTurn 的最新日程状态并重锚。
+      const gameData = await readGameData(gameId)
+      const archived = await findSnapshotInArchive(gameData?.appointmentsArchive, {
+        maxTurn,
+        minTurnExclusive: recTurn,
+        readSourceDigest: t => readTurnSourceDigest(gameId, t),
+      })
+      if (archived?.state) {
+        const recovered = sanitizeAppointmentsState(archived.state)
+        if (allowAutoCommit && typeof tavern.publishOutput === 'function') {
+          try {
+            await tavern.publishOutput({
+              gameId,
+              turn: archived.turn,
+              name: APPOINTMENTS_OUTPUT_NAME,
+              value: recovered,
+            })
+          } catch {}
+        }
+        return recovered
+      }
+      if (hasRec) {
+        return sanitizeAppointmentsState(rec.value)
+      }
       return createOpeningAppointmentsState(gameId)
     }
 
@@ -1096,7 +1135,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     return createOpeningAppointmentsState(gameId)
   }
 
-  async function commitAppointments(gameId, clean, { turn, textVersion } = {}) {
+  async function commitAppointments(gameId, clean, { turn, textVersion, sourceDigest } = {}) {
     const anchoredTurn = Math.max(1, Math.floor(Number(turn) || 1))
     let anchoredKey = normalizeTextVersion(textVersion)
 
@@ -1117,6 +1156,24 @@ export function registerLinweiAppointmentsModule(ctx) {
         fallbackOutputs.set(gameId, bucket)
       }
       bucket.set(`${anchoredTurn}:${anchoredKey}`, structuredClone(clean))
+    }
+
+    const anchoredSourceDigest =
+      typeof sourceDigest === 'string' && sourceDigest
+        ? sourceDigest
+        : await readTurnSourceDigest(gameId, anchoredTurn)
+    if (anchoredSourceDigest) {
+      const gameData = await readGameData(gameId)
+      const nextArchive = recordSnapshotInArchive(gameData.appointmentsArchive, {
+        turn: anchoredTurn,
+        sourceDigest: anchoredSourceDigest,
+        textVersion: anchoredKey,
+        state: clean,
+      })
+      if (nextArchive) {
+        gameData.appointmentsArchive = nextArchive
+        await flushGameData(gameId)
+      }
     }
 
     cache.set(gameId, { turn: anchoredTurn, textVersion: anchoredKey, state: clean })
