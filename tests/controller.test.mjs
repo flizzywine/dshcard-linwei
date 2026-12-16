@@ -530,11 +530,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (4) + derived DAG (11) + coManaged (3)
+  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (11) + coManaged (4)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 11)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 3)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与好感')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
@@ -644,6 +644,7 @@ test('兼容旧局兜底：缺少 系统门控 顶层键时控制器安全跳过
     关系: { 好感度: 15, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
   })
   delete legacyBaseline.系统门控
+  delete legacyBaseline.经济
   assert.deepEqual(Object.keys(legacyBaseline), ['时空', '生理周期', '关系', '记忆与扩展'])
 
   const res = runControllerTurn({
@@ -1059,7 +1060,7 @@ function makeEngineController() {
 test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
   const ctrl = createLinweiMvuController()
   assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(
       LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),

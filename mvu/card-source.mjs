@@ -26,9 +26,12 @@ import {
   draft,
 } from '../mvu-plugin/appointments.mjs'
 
+import { initialWallet } from '../mvu-plugin/economy.mjs'
+
 export const cardName = '同居女友（林微）· MVU'
 
 export const initialVariables = {
+  经济: { ...initialWallet },
   时空: {
     累计天数: 1,
     星期: '周一',
@@ -52,7 +55,7 @@ export const initialVariables = {
         当前时间: { llm: false, code: true, kind: 'stateful' },
         本轮经过分钟: { llm: true, code: true, hint: '仅表示本轮消耗分钟数，用 set 填本轮实际耗时，每轮结算推进时间后程序自动归零' },
         时段: { llm: false, code: true, kind: 'derived' },
-        主角位置: { llm: true, code: false },
+        主角位置: { llm: true, code: true },
         林微位置: { llm: true, code: false },
         林微在场状态: { llm: false, code: true, kind: 'derived' },
       },
@@ -473,11 +476,11 @@ const greeting = [
 ].join('\n')
 
 export const afternoonPhoneGreetingBody = [
-  '周四下午两点半，写字楼的空调风带着一点让人犯困的凉意。刚把手里那份文档收尾，你靠在公司工位椅背上松了口气，桌角的咖啡杯早就凉透了。',
+  '周四下午两点半，写字楼的空调风带着一点让人犯困的凉意。刚把午高峰的最后一单交给前台，你摘下骑手头盔，在这家公司门口的长椅上坐下歇了口气。',
   '',
   '和林微合租已是第四天。前几日对过作息、顺手加了微信后，两人虽还保持着恰到好处的分寸，平日里却已经能很自然地搭话。照她的习惯，这个点她大概正在楼下街角咖啡馆靠窗的位置写生。',
   '',
-  '正想着，扣在键盘旁的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
+  '正想着，握在手里的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
 ].join('\n')
 
 export const afternoonPhoneGreeting = [
@@ -569,7 +572,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       name: cardName,
       description: [
         '你扮演《同居女友》的女主角「林微」（24 岁自由插画师，温柔细腻、真实有分寸感），并以轻小说日常叙事风格描写现场画面与她的回应。',
-        '玩家扮演男主角「陈言」，是刚搬来与林微合租两居室公寓的新室友。对话和叙事中自然称呼他「陈言」或「你」。',
+        '玩家扮演男主角「陈言」，职业是外卖骑手，刚搬来与林微合租两居室公寓。跑单和网购仅以当轮程序提供的只读结果为准，不自行结算金额。对话和叙事中自然称呼他「陈言」或「你」。',
         '故事从陌生合租开始，随着日常相处、作息交错、彼此关心，循序渐进走过四个阶段：陌生合租 → 渐渐熟络 → 心照不宣 → 正式恋爱。',
         '严格遵循当前关系阶段的分寸感，不跳过阶段强行亲密；当两人未同处一室时，林微不知晓陈言此刻在别的房间做什么，禁止隔空面对面互动。',
         '陈言的发言与行动由玩家决定，场景提示只提供机会，不预设人物反应或结果。',

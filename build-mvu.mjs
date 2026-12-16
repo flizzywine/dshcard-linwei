@@ -22,6 +22,7 @@ export const CLIENT_UI_MODULES = [
   'phone-wechat.js',
   'phone-moments.js',
   'inline-cards.js',
+  'economy.js',
   'entry.js',
 ]
 
@@ -36,7 +37,8 @@ function indentBlock(source, spaces = 4) {
 }
 
 export async function assembleClientBundle() {
-  const parts = []
+  const shared = await readFile(path.join(pluginDir, 'economy.mjs'), 'utf8')
+  const parts = [indentBlock(shared.replace(/^export /gm, ''))]
   for (const file of CLIENT_UI_MODULES) {
     const raw = await readFile(path.join(uiDir, file), 'utf8')
     parts.push(`    // --- module: ui/${file} ---\n${indentBlock(raw, 4)}`)
@@ -46,7 +48,7 @@ export async function assembleClientBundle() {
   const assembled = [
     '// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.',
     `// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（${CLIENT_UI_MODULES.join(', ')}）。`,
-    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机）',
+    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 7 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 外卖 / 网购）',
     'window.__ModuleLoader__.load({',
     "  id: 'linwei-mvu-controller',",
     '  factory: require => {',

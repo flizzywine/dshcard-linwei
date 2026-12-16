@@ -7,10 +7,13 @@ import { readTurnStatData, readGameTimeInfo } from './timeline-store.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
 import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
+import { economyAction, prepareEconomy } from './economy.mjs'
+
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
 
 export function apply(ctx) {
+  ctx.tavern.registerPlayerAction?.({ name: economyAction, prepare: prepareEconomy })
   ctx.tavern.registerMvuController({
     ...createLinweiMvuController(),
     foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],

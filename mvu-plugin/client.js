@@ -1,13 +1,111 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
-// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机）
+// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, economy.js, entry.js）。
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 7 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 外卖 / 网购）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'a05a2f6e1fba'
+    const CLIENT_REVISION = '3b1f8bdc8ecc'
+
+    // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
+    const economyAction = 'linwei-economy'
+    const initialWallet = { 余额分: 50000, 今日收入分: 0, 今日完成单数: 0, 累计收入分: 0 }
+    const products = [
+      ['奶茶', 1800], ['草莓蛋糕', 6800], ['玫瑰花束', 9900], ['巧克力礼盒', 12800],
+      ['专业画笔套装', 25800], ['香水', 39900], ['连衣裙', 59900], ['银质项链', 89900],
+      ['数位板', 249900], ['新款手机', 599900],
+    ]
+    const yuan = cents => (cents < 0 ? '−¥' : '¥') + (Math.abs(cents) / 100).toFixed(2).replace(/\.00$/, '')
+    const merchants = ['阿福面馆', '茶里巷', '稻香便当', '街角咖啡馆', '禾木烧腊', '麦香烘焙', '青柚果坊']
+    const destinations = ['梧桐里北门', '云庭公寓', '市立美术馆', '创意园东门', '青禾大厦', '江畔花园', '滨河书店', '星光广场']
+    function startMinute(stat) {
+      const [hour, minute] = stat.时空.当前时间.split(':').map(Number)
+      return hour * 60 + minute
+    }
+    function deliveryBatch(stat, hours = 0) {
+      const start = startMinute(stat)
+      const seed = stat.时空.累计天数 * 1440 + start
+      let elapsed = 0
+      return Array.from({ length: hours ? hours * 3 : 3 }, (_, id) => {
+        const n = seed + id * 37
+        const km10 = 8 + n * 17 % 39
+        const minutes = hours ? 20 : 10 + Math.round(km10 / 3)
+        const minute = (start + (hours ? elapsed : 0)) % 1440
+        const peak = (minute >= 660 && minute < 840) || (minute >= 1020 && minute < 1200)
+        elapsed += minutes
+        return {
+          id, merchant: merchants[n % merchants.length], destination: destinations[n % destinations.length],
+          km10, minutes, peak, cents: 400 + km10 * 15 + (peak ? 300 : 0),
+        }
+      })
+    }
+
+    function walletAfter(stat, receipt, nextDay) {
+      const wallet = { ...(stat.经济 || initialWallet) }
+      if (nextDay !== stat.时空.累计天数) {
+        wallet.今日收入分 = 0
+        wallet.今日完成单数 = 0
+      }
+      if (receipt) {
+        wallet.余额分 += receipt.delta
+        let minute = startMinute(stat)
+        for (const order of receipt.orders) {
+          minute += order.minutes
+          wallet.累计收入分 += order.cents
+          if (stat.时空.累计天数 + Math.floor(minute / 1440) === nextDay) {
+            wallet.今日收入分 += order.cents
+            wallet.今日完成单数++
+          }
+        }
+      }
+      return wallet
+    }
+
+    function quoteEconomy(stat, draft) {
+      const { kind, hours, ids, quantities } = draft
+      let orders = [], items = [], delta = 0
+      if (kind === 'shop') {
+        if (!Array.isArray(quantities) || quantities.length !== products.length ||
+            !products.every((_, i) => Number.isInteger(quantities[i]) && quantities[i] >= 0 && quantities[i] <= 99))
+          throw Error('商品数量无效')
+        items = products.map(([name, cents], i) => ({ name, cents, count: quantities[i] })).filter(item => item.count)
+        for (const item of items) delta -= item.cents * item.count
+      } else if (kind === 'delivery') {
+        if (![0, 1, 2, 4].includes(hours) || !Array.isArray(ids) || ids.length > 3 ||
+            (hours && ids.length) || new Set(ids).size !== ids.length ||
+            !ids.every(id => [0, 1, 2].includes(id))) throw Error('订单选择无效')
+        orders = deliveryBatch(stat, hours).filter(order => hours || ids.includes(order.id))
+        for (const order of orders) delta += order.cents
+      } else throw Error('未知操作')
+      const minutes = orders.reduce((sum, order) => sum + order.minutes, 0)
+      const balance = (stat.经济 || initialWallet).余额分 + delta
+      const end = startMinute(stat) + minutes
+      const endTime = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':')
+      const endDay = stat.时空.累计天数 + Math.floor(end / 1440)
+      return { kind, orders, items, minutes, delta, balance, endTime, endDay, destination: orders.at(-1)?.destination || '' }
+    }
+
+    function prepareEconomy({ payload, state }) {
+      const stat = state.variables?.stat_data
+      if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
+          || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
+          || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+      const receipt = quoteEconomy(stat, payload)
+      const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt
+      if (!delta || !Number.isSafeInteger(balance)) throw Error('请先选择订单或商品')
+      if (balance < 0) throw Error('余额不足')
+      const list = items.map(i => i.name + '×' + i.count).join('、')
+      const routes = orders.map(i => i.merchant + '→' + i.destination + ' ' + yuan(i.cents)).join('、')
+      const text = orders.length
+        ? '我接了外卖单，骑车配送，' + (payload.hours ? '连续跑' + payload.hours + '小时' : '把接到的' + orders.length + '单送完') + '，最后一单送到' + destination + '。'
+        : '我在网上下单买了' + list + '，确认付款。'
+      const detail = orders.length
+        ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
+        : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。'
+      return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
+    }
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -265,13 +363,15 @@ window.__ModuleLoader__.load({
     /* 5 Tabs */
     .lw-tabs {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(12, minmax(0, 1fr));
       gap: 3px;
       padding: 5px 6px;
       border-bottom: 1px solid var(--border);
       background: var(--bg-sub);
     }
+    .lw-tab-btn:nth-child(n+5) { grid-column: span 4; }
     .lw-tab-btn {
+      grid-column: span 3;
       position: relative;
       appearance: none;
       border: 1px solid transparent;
@@ -292,6 +392,27 @@ window.__ModuleLoader__.load({
       justify-content: center;
       gap: 3px;
     }
+    .lw-econ, .lw-routes, .lw-checkout { display: grid; gap: 7px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .lw-econ button { appearance: none; cursor: pointer; font: inherit; color: var(--ink); background: var(--bg-sub); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+    .lw-econ button:hover:not(:disabled) { border-color: var(--violet); }
+    .lw-econ button[aria-pressed=true] { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
+    .lw-econ button:disabled { opacity: .48; cursor: default; }
+    .lw-econ b { color: var(--emerald); }
+    .lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+    .lw-cash { background: var(--bg-hero); border-radius: 10px; padding: 9px 11px; line-height: 1.6; }
+    .lw-cash strong { display: block; font-size: 18px; color: var(--ink); }
+    .lw-cash > :last-child { text-align: right; }
+    .lw-route { display: grid; grid-template-columns: 1fr auto; text-align: left; gap: 3px; }
+    .lw-route b { grid-row: span 2; align-self: center; }
+    .lw-route small { color: var(--ink-3); font-size: 11px; }
+    .lw-product { display: grid; grid-template-columns: 1fr auto 26px 18px 26px; align-items: center; gap: 4px; text-align: center; }
+    .lw-product > :first-child { text-align: left; }
+    .lw-product button { padding: 3px; font-size: 14px; }
+    .lw-product b { color: var(--ink); margin-right: 4px; }
+    .lw-shifts button { flex: 1; }
+    .lw-econ .lw-confirm { background: #6351cf; color: white; flex: 2; font-weight: 600; }
+    .lw-checkout { position: sticky; bottom: 0; padding: 9px 0 3px; background: var(--bg-card); border-top: 1px solid var(--border); }
+    .lw-econ [role=alert] { color: var(--rose); }
     .lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
     .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
     .lw-tab-dot {
@@ -359,7 +480,7 @@ window.__ModuleLoader__.load({
     .lw-kind-llm { background: var(--bg-pill); color: var(--ink-3); border: 1px solid var(--border); }
 
     /* 5-phase Cycle cards (no ruler) */
-    .lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .lw-cycle-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
     .lw-cycle-item {
       position: relative; overflow: hidden; padding: 8px 4px 6px; border-radius: 8px;
       text-align: center; font-size: 10.5px; border: 1px solid var(--border-soft);
@@ -2189,6 +2310,95 @@ window.__ModuleLoader__.load({
                   !photo && location ? h('div', { className: 'lw-inline-loc' }, `📍 ${location}`) : null)))
     }
 
+    // --- module: ui/economy.js ---
+    function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
+      const shop = kind === 'shop'
+      const stat = payload.statData
+      const wallet = stat.经济 || initialWallet
+      const [quantities, setQuantities] = useState(products.map(() => 0))
+      const [ids, setIds] = useState([])
+      const [hours, setHours] = useState(0)
+      const [status, setStatus] = useState('')
+      const [error, setError] = useState('')
+      const pending = useRef(false)
+      const request = useRef(null)
+      const draft = { kind, quantities, ids, hours }
+      const quote = quoteEconomy(stat, draft)
+      const locked = turnBusy || !isLatest || !!status || !ui.submitAction
+      const button = (label, onClick, options = {}) => h('button', {
+        type: 'button', onClick, disabled: locked, ...options,
+      }, label)
+      const toggle = id => {
+        setHours(0)
+        setIds(ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id])
+      }
+      const change = (i, step) => setQuantities(quantities.map((n, j) => j === i ? n + step : n))
+      const clear = () => {
+        setQuantities(products.map(() => 0))
+        setIds([])
+        setHours(0)
+        setError('')
+      }
+      const confirm = async () => {
+        if (pending.current || locked || !quote.delta || quote.balance < 0) return
+        pending.current = true
+        setStatus('正在提交…')
+        setError('')
+        try {
+          const key = JSON.stringify(draft)
+          if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
+          const result = await ui.submitAction({
+            gameId, name: economyAction, requestId: request.current.id,
+            payload: {
+              ...draft, turn: payload.turn, textVersion: payload.textVersion || null,
+              day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
+            },
+          })
+          if (!result?.ok) throw Error('提交未确认，请检查正文')
+          setStatus('已提交，等待结算')
+        } catch (err) {
+          pending.current = false
+          setError(err.message || '提交失败')
+          setStatus('')
+        }
+      }
+      const batch = deliveryBatch(stat)
+      return h('div', { className: 'lw-econ' },
+        h('div', { className: 'lw-cash' },
+          h('div', null, '可用余额', h('strong', null, yuan(wallet.余额分))),
+          h('div', null, '今日 ' + wallet.今日完成单数 + ' 单 · ' + yuan(wallet.今日收入分),
+            h('div', null, '累计收入 ' + yuan(wallet.累计收入分)))),
+        shop ? products.map(([name, cents], i) =>
+          h('div', { className: 'lw-product', key: name },
+            h('span', null, name), h('b', null, yuan(cents)),
+            button('−', () => change(i, -1), { 'aria-label': '减少' + name, disabled: locked || !quantities[i] }),
+            h('span', null, quantities[i]),
+            button('+', () => change(i, 1), { 'aria-label': '增加' + name, disabled: locked || quantities[i] >= 99 })))
+          : h('div', { className: 'lw-routes' },
+            h('div', null, '自选订单 · 可多选', batch[0].peak && h('b', null, '　高峰每单 +¥3')),
+            ...batch.map(o => button([
+              h('span', { key: 'route' }, o.merchant + ' → ' + o.destination),
+              h('b', { key: 'price' }, '+' + yuan(o.cents)),
+              h('small', { key: 'time' }, (o.km10 / 10).toFixed(1) + ' km · ' + o.minutes + ' 分钟'),
+            ], () => toggle(o.id), { key: o.id, className: 'lw-route', 'aria-pressed': ids.includes(o.id) })),
+            h('div', null, '或连续跑单 · 每小时 3 单'),
+            h('div', { className: 'lw-shifts' }, ...[1, 2, 4].map(n => button(n + ' 小时', () => {
+              setIds([])
+              setHours(hours === n ? 0 : n)
+            }, { key: n, 'aria-pressed': hours === n })))),
+        h('div', { className: 'lw-checkout' },
+          h('div', { className: 'lw-totals' },
+            shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
+            h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '收入 ' + yuan(quote.delta))),
+          error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
+            !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
+          h('div', { className: 'lw-shifts' },
+            button('清空', clear, { disabled: locked || !quote.delta }),
+            button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认出发'), confirm, {
+              className: 'lw-confirm', disabled: locked || !quote.delta || quote.balance < 0,
+            }))))
+    }
+
     // --- module: ui/entry.js ---
     // 《同居女友（林微）· MVU》主面板、随身手机外壳与 registerStatusSection / registerMediaRenderer 装配入口
 
@@ -2590,6 +2800,7 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('overview')
       const [payload, setPayload] = useState(null)
       const [apptPayload, setApptPayload] = useState(null)
+      const [turnBusy, setTurnBusy] = useState(false)
       const [histOpen, setHistOpen] = useState(false)
 
       useEffect(() => {
@@ -2624,6 +2835,7 @@ window.__ModuleLoader__.load({
         let stopTurn = null
         try {
           stopTurn = ui.watchTurnState?.(gameId, state => {
+            setTurnBusy(!!state.busy || state.settled === false)
             if (state.greeting && !stopStage) {
               stopStage = ui.watchStage?.(gameId, () => {
                 safeLoadPhone()
@@ -2731,7 +2943,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
                   cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-          // 5 Tabs
+          // 7 Tabs
           h('div', { className: 'lw-tabs', role: 'tablist' },
             [
               ['overview', '概览'],
@@ -2739,6 +2951,8 @@ window.__ModuleLoader__.load({
               ['relation', '关系周期'],
               ['memory', '日程穿搭'],
               ['phone', '随身手机'],
+              ['delivery', '外卖'],
+              ['shop', '网购'],
             ].map(([id, label]) => h('button', {
               key: id,
               type: 'button',
@@ -2777,7 +2991,14 @@ window.__ModuleLoader__.load({
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
                     ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                    : h(SlenderPhone, {
+                    : tab === 'delivery' || tab === 'shop'
+                      ? data.时空?.当前时间
+                        ? h(EconomyTab, {
+                            key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+                            ui, gameId, payload, kind: tab, isLatest, turnBusy,
+                          })
+                        : h('div', { role: 'status' }, '等待本局时空初始化…')
+                      : h(SlenderPhone, {
                         ui,
                         gameId,
                         phone,
@@ -2838,6 +3059,7 @@ window.__ModuleLoader__.load({
           renderSpaceTab,
           renderMemoryTab,
           UnifiedStatusBar,
+          EconomyTab,
           SlenderPhone,
           PolaroidPhotoCard,
           InlineWechatMediaCard,

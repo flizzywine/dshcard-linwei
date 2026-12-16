@@ -253,13 +253,15 @@ const UNIFIED_CSS = `
 /* 5 Tabs */
 .lw-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 3px;
   padding: 5px 6px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-sub);
 }
+.lw-tab-btn:nth-child(n+5) { grid-column: span 4; }
 .lw-tab-btn {
+  grid-column: span 3;
   position: relative;
   appearance: none;
   border: 1px solid transparent;
@@ -280,6 +282,27 @@ const UNIFIED_CSS = `
   justify-content: center;
   gap: 3px;
 }
+.lw-econ, .lw-routes, .lw-checkout { display: grid; gap: 7px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lw-econ button { appearance: none; cursor: pointer; font: inherit; color: var(--ink); background: var(--bg-sub); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.lw-econ button:hover:not(:disabled) { border-color: var(--violet); }
+.lw-econ button[aria-pressed=true] { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
+.lw-econ button:disabled { opacity: .48; cursor: default; }
+.lw-econ b { color: var(--emerald); }
+.lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.lw-cash { background: var(--bg-hero); border-radius: 10px; padding: 9px 11px; line-height: 1.6; }
+.lw-cash strong { display: block; font-size: 18px; color: var(--ink); }
+.lw-cash > :last-child { text-align: right; }
+.lw-route { display: grid; grid-template-columns: 1fr auto; text-align: left; gap: 3px; }
+.lw-route b { grid-row: span 2; align-self: center; }
+.lw-route small { color: var(--ink-3); font-size: 11px; }
+.lw-product { display: grid; grid-template-columns: 1fr auto 26px 18px 26px; align-items: center; gap: 4px; text-align: center; }
+.lw-product > :first-child { text-align: left; }
+.lw-product button { padding: 3px; font-size: 14px; }
+.lw-product b { color: var(--ink); margin-right: 4px; }
+.lw-shifts button { flex: 1; }
+.lw-econ .lw-confirm { background: #6351cf; color: white; flex: 2; font-weight: 600; }
+.lw-checkout { position: sticky; bottom: 0; padding: 9px 0 3px; background: var(--bg-card); border-top: 1px solid var(--border); }
+.lw-econ [role=alert] { color: var(--rose); }
 .lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
 .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
 .lw-tab-dot {
@@ -347,7 +370,7 @@ const UNIFIED_CSS = `
 .lw-kind-llm { background: var(--bg-pill); color: var(--ink-3); border: 1px solid var(--border); }
 
 /* 5-phase Cycle cards (no ruler) */
-.lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.lw-cycle-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .lw-cycle-item {
   position: relative; overflow: hidden; padding: 8px 4px 6px; border-radius: 8px;
   text-align: center; font-size: 10.5px; border: 1px solid var(--border-soft);

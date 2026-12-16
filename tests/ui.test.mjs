@@ -77,8 +77,8 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.equal(statusSections[0].title, '林微状态与手机')
   assert.equal(typeof statusSections[0].render, 'function')
 
-  // 校验一体化 5 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
-  assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(5, minmax(0, 1fr))'))
+  // 校验一体化 7 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
+  assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(12, minmax(0, 1fr))'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('width: min(320px, 100%);'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('height: 576px;'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-iphone'))
@@ -286,4 +286,62 @@ test('随手拍回车只预览，重拍保留配文，取消不发送，确认�
   assert.deepEqual(sent, [['像鲸鱼吗？', '一朵白云']])
   control('取消').onClick()
   assert.deepEqual([state.plusView, state.snapDraft, state.snapCaption, sent.length], ['', '', '', 1])
+})
+
+test('经济页签本地取消不发送，余额不足拦截，提交防双击且失败重试复用请求号', async () => {
+  let mod, cursor = 0
+  const hooks = [], buttons = [], calls = []
+  const react = {
+    createElement(type, props, ...children) {
+      if (type === 'button') buttons.push({ ...props, text: children[0] })
+    },
+    useState(value) {
+      const index = cursor++
+      if (!(index in hooks)) hooks[index] = value
+      return [hooks[index], next => { hooks[index] = next }]
+    },
+    useRef(value) {
+      const index = cursor++
+      return hooks[index] ||= { current: value }
+    },
+  }
+  vm.runInNewContext(readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8'), {
+    window: { __ModuleLoader__: { load(def) { mod = def.factory(() => react) } } },
+    crypto: globalThis.crypto,
+  })
+  const props = {
+    gameId: 'one', kind: 'shop', isLatest: true,
+    payload: { turn: 1, textVersion: 'abc', statData: { 时空: { 当前时间: '12:00', 累计天数: 1 } } },
+    ui: { async submitAction(input) {
+      calls.push(input)
+      if (calls.length === 1) throw Error('网络中断')
+      return { ok: true }
+    } },
+  }
+  const button = name => {
+    cursor = buttons.length = 0
+    mod.__test.EconomyTab(props)
+    return buttons.find(b => b.text === name || b['aria-label'] === name)
+  }
+  button('增加连衣裙').onClick()
+  assert.ok(button('确认购买').disabled)
+  button('清空').onClick()
+  button('增加专业画笔套装').onClick()
+  assert.equal(calls.length, 0)
+  const submit = button('确认购买').onClick
+  await Promise.all([submit(), submit()])
+  assert.equal(calls.length, 1)
+  await button('确认购买').onClick()
+  assert.equal(calls[0].requestId, calls[1].requestId)
+  assert.equal(calls[0].payload.quantities[4], 1)
+  assert.ok(button('已提交，等待结算').disabled)
+  hooks.length = 0
+  props.kind = 'delivery'
+  button('1 小时').onClick()
+  buttons.find(b => b.className === 'lw-route').onClick()
+  assert.equal(button('1 小时')['aria-pressed'], false)
+  button('4 小时').onClick()
+  await button('确认出发').onClick()
+  assert.equal(calls[2].payload.hours, 4)
+  assert.equal(calls[2].payload.ids.length, 0)
 })

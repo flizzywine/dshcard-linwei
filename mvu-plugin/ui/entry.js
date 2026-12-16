@@ -398,6 +398,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const [tab, setTab] = useState('overview')
   const [payload, setPayload] = useState(null)
   const [apptPayload, setApptPayload] = useState(null)
+  const [turnBusy, setTurnBusy] = useState(false)
   const [histOpen, setHistOpen] = useState(false)
 
   useEffect(() => {
@@ -432,6 +433,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
     let stopTurn = null
     try {
       stopTurn = ui.watchTurnState?.(gameId, state => {
+        setTurnBusy(!!state.busy || state.settled === false)
         if (state.greeting && !stopStage) {
           stopStage = ui.watchStage?.(gameId, () => {
             safeLoadPhone()
@@ -539,7 +541,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
               cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-      // 5 Tabs
+      // 7 Tabs
       h('div', { className: 'lw-tabs', role: 'tablist' },
         [
           ['overview', '概览'],
@@ -547,6 +549,8 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
           ['relation', '关系周期'],
           ['memory', '日程穿搭'],
           ['phone', '随身手机'],
+          ['delivery', '外卖'],
+          ['shop', '网购'],
         ].map(([id, label]) => h('button', {
           key: id,
           type: 'button',
@@ -585,7 +589,14 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
                 ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                : h(SlenderPhone, {
+                : tab === 'delivery' || tab === 'shop'
+                  ? data.时空?.当前时间
+                    ? h(EconomyTab, {
+                        key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+                        ui, gameId, payload, kind: tab, isLatest, turnBusy,
+                      })
+                    : h('div', { role: 'status' }, '等待本局时空初始化…')
+                  : h(SlenderPhone, {
                     ui,
                     gameId,
                     phone,
@@ -646,6 +657,7 @@ function createLinweiClientPlugin() {
       renderSpaceTab,
       renderMemoryTab,
       UnifiedStatusBar,
+      EconomyTab,
       SlenderPhone,
       PolaroidPhotoCard,
       InlineWechatMediaCard,

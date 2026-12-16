@@ -1,6 +1,8 @@
 // 《同居女友（林微）》纯文字 MVU 轻量程序控制模块（Single Source of Truth）
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
+import { walletAfter } from './economy.mjs'
+
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
 export const VALID_SCENE_LOCATIONS = Object.freeze([
   '客厅沙发',
@@ -62,12 +64,14 @@ export const PERIOD_OUTFITS = Object.freeze([
  */
 export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   codeOnly: [
+    '/经济',
     '/时空/累计天数',
     '/时空/当前时间',
     '/关系/阶段索引',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
   ],
   coManaged: [
+    '/时空/主角位置',
     '/时空/本轮经过分钟',
     '/关系/好感度',
     '/记忆与扩展/预留扩展/当前衣着简述',
@@ -836,7 +840,21 @@ export function createLinweiMvuController() {
       const operations = []
       const signals = []
 
-      const timeRes = advanceTimeAndDay(ctx)
+      // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
+      const receipt = ctx.playerAction?.data?.economy
+      const delivery = receipt?.kind === 'delivery'
+      const timeRes = delivery ? {
+        nextTime: receipt.endTime,
+        nextDay: receipt.endDay,
+        daysAdded: receipt.endDay - ctx.baseline.时空.累计天数,
+      } : advanceTimeAndDay(ctx)
+      if (delivery) {
+        set['/时空/主角位置'] = receipt.destination
+        ctx = { ...ctx, state: { ...ctx.state, 时空: { ...ctx.state.时空, 主角位置: receipt.destination } } }
+      }
+      const wallet = walletAfter(ctx.baseline, receipt, timeRes.nextDay)
+      if (ctx.state.经济) set['/经济'] = wallet
+      else operations.push({ op: 'add', path: '/经济', value: wallet })
       set['/时空/当前时间'] = timeRes.nextTime
       set['/时空/本轮经过分钟'] = 0
       if (timeRes.daysAdded > 0) set['/时空/累计天数'] = timeRes.nextDay
