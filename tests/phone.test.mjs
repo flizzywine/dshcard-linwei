@@ -2660,14 +2660,16 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   // 3. 提示词防重复与自然语言同步指引校验
   const naturalReminder = buildPhoneTurnReminder(init, awakeCtx, '我掏出手机给林微发微信问她晚上吃什么', 2)
   assert.ok(naturalReminder.includes('sender: "player"'))
-  assert.ok(naturalReminder.includes('不抢玩家控制权'))
+  assert.doesNotMatch(naturalReminder, /不抢玩家控制权|严禁擅自替陈言编造/)
   const bathNaturalReminder = buildPhoneTurnReminder(init, bathCtx, '我给林微发微信说先睡了', 2)
   assert.ok(bathNaturalReminder.includes('洗浴中'))
   assert.ok(bathNaturalReminder.includes('保持未读'))
   const uiWechatReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上吃什么」', 2)
   assert.ok(uiWechatReminder.includes('严禁') && uiWechatReminder.includes('sender: "player"'))
+  assert.doesNotMatch(uiWechatReminder, /防抢控制权|严禁擅自替陈言编造/)
   const uiMomentReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机朋友圈] 我发了条新朋友圈：「下班了」', 2)
   assert.ok(uiMomentReminder.includes('严禁') && uiMomentReminder.includes('sender: "player"'))
+  assert.doesNotMatch(uiMomentReminder, /防抢控制权|严禁擅自替陈言编造/)
 
   // 4. 宿主集成：自然语言输入 → 同轮 player+linwei 微信与 player 朋友圈流式锚点 + 结算绑定 + 重生成/回退对齐
   const gameId = 'game_player_sender_01'
@@ -2757,9 +2759,11 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.deepEqual(wechatTool.parameters.properties.sender.enum, ['linwei', 'player'])
   assert.deepEqual(momentTool.parameters.properties.sender.enum, ['linwei', 'player'])
   assert.ok(wechatTool.instruction.includes('sender: "player"'))
-  assert.ok(wechatTool.instruction.includes('不抢玩家控制权'))
+  assert.ok(wechatTool.instruction.includes('防重复发送'))
+  assert.doesNotMatch(wechatTool.instruction, /不抢玩家控制权|严禁擅自替陈言编造/)
   assert.ok(momentTool.instruction.includes('sender: "player"'))
-  assert.ok(momentTool.instruction.includes('不抢玩家控制权'))
+  assert.ok(momentTool.instruction.includes('防重复发送'))
+  assert.doesNotMatch(momentTool.instruction, /不抢玩家控制权|严禁擅自替陈言编造/)
 
   // 先落盘 Turn 1 空基线
   await onTurnSettledFn({ gameId, turn: 1, textVersion: 'v1', variables: baseStat })

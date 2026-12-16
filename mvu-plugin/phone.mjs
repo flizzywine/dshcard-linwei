@@ -732,7 +732,7 @@ const PHONE_WECHAT_TURN_GUIDE = [
   '- 分支 B · 此刻选择不回手机（如害羞、赌气、手头正忙、或两人就在对面懒得打字直接抬头开口）：',
   '  1. 不调用 phone_wechat；',
   '  2. 改为输出正常正文，生动描写她看到消息后为何不回、或直接抬头开口回应你的真实反应。',
-  '- 防重复与防抢控制权：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机微信]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送，也严禁擅自替陈言编造玩家未表达过的微信内容。',
+  '- 防重复发送：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机微信]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送。',
 ].join('\n')
 
 const PHONE_MOMENT_TURN_GUIDE = [
@@ -745,7 +745,7 @@ const PHONE_MOMENT_TURN_GUIDE = [
   '- 分支 B · 此刻选择不在手机上回应（如害羞、手头正忙、或恰好同处一室直接当面聊起）：',
   '  1. 不调用 phone_moment / phone_wechat；',
   '  2. 改为输出正常正文，生动描写她刷到这条动态后的真实神态或当面反应。',
-  '- 防重复与防抢控制权：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机朋友圈]` 前缀），该动态/评论已写入手机，**严禁**再传 `sender: "player"` 重复发送，也严禁擅自替陈言编造玩家未表达过的朋友圈互动。',
+  '- 防重复发送：玩家本轮已通过右侧手机 UI 直接发送（输入带 `[手机朋友圈]` 前缀），该动态/评论已写入手机，**严禁**再传 `sender: "player"` 重复发送。',
 ].join('\n')
 
 const PHONE_NATURAL_PLAYER_REGEX =
@@ -757,7 +757,7 @@ function buildNaturalPlayerSyncGuide(ctxInfo) {
     : '若林微随后要通过手机回复或互动，可再以默认 `sender: "linwei"` 调用 `phone_wechat` / `phone_moment`（会自动将陈言刚才的未读消息标为已读）。'
   return [
     '【随身手机 · 玩家自然语言同步指引】',
-    '- 玩家本轮在主输入框用自然语言描述了陈言发微信/照片或发朋友圈/点赞/评论：请先调用 `phone_wechat` 或 `phone_moment` 并传 `sender: "player"`，忠实按玩家表达的内容帮陈言同步写入手机并就地渲染内嵌卡片（严禁擅自替陈言编造玩家从未表达过的内容，不抢玩家控制权）。',
+    '- 玩家本轮在主输入框用自然语言描述了陈言发微信/照片或发朋友圈/点赞/评论，或剧情自然需要陈言通过手机发言/互动时：可调用 `phone_wechat` 或 `phone_moment` 并传 `sender: "player"`，将陈言的微信或朋友圈内容同步写入手机并就地渲染内嵌卡片。',
     `- ${unavailableTip}`,
   ].join('\n')
 }
@@ -822,7 +822,7 @@ export function buildPhoneTurnReminder(
       const sceneTrigger = Boolean(ctxInfo.isApart || ctxInfo.isLifeNode)
       if (cooldownOk && sceneTrigger) {
         blocks.push(
-          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动以林微身份（默认 `sender: "linwei"`）调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述；严禁擅自传 `sender: "player"` 替陈言编造玩家未表达的消息或动态）；若当下没什么想发，完全不必勉强，照常写正文即可。',
+          '[随身手机 · 自主互动] 此刻林微清醒且适合随手用手机（当前为各自独处或新时段节点）。若符合她此刻的心情、作息与关系阶段，可以顺手主动以林微身份（默认 `sender: "linwei"`）调用 phone_wechat 给陈言发条微信，或调用 phone_moment 发条日常朋友圈（适合分享画面时可附带可选 photo 参数模拟发照片；工具发出的内容会自动内嵌渲染在正文对应位置，无需在正文手写复述）；若当下没什么想发，完全不必勉强，照常写正文即可。',
         )
       }
     }
@@ -1668,7 +1668,7 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_wechat',
       description:
-        '通过手机微信发送或回复一条消息（默认以林微身份发给陈言；仅当玩家在主输入框用自然语言描述陈言发微信/照片时，可传 sender: "player" 帮陈言同步到手机；支持单轮连发、纯文字模拟发照片，林微回复时自动把陈言此前未读微信标为已读）。',
+        '通过手机微信发送或回复一条消息（默认以林微身份发给陈言；当玩家用自然语言描述陈言发微信/照片，或剧情自然需要同步陈言微信发言时，可传 sender: "player" 写入手机；支持单轮连发、纯文字模拟发照片，林微回复时自动把陈言此前未读微信标为已读）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1677,7 +1677,7 @@ export function registerLinweiPhoneModule(ctx) {
             type: 'string',
             enum: ['linwei', 'player'],
             description:
-              '发送方身份，默认 "linwei"（林微）。仅当玩家在主输入框用自然语言描述了陈言发微信/照片时，才可传 "player"（陈言）同步到手机；若本轮输入已带 [手机微信] 前缀则严禁再传 "player"。',
+              '发送方身份，默认 "linwei"（林微）。当玩家用自然语言描述陈言发微信/照片或剧情自然需要同步陈言发言时，可传 "player"（陈言）同步到手机；若本轮输入已带 [手机微信] 前缀则严禁再传 "player" 重复发送。',
           },
           text: {
             type: 'string',
@@ -1699,8 +1699,8 @@ export function registerLinweiPhoneModule(ctx) {
       instruction: [
         '【随身手机工具 · phone_wechat】',
         '- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（默认 sender="linwei"，可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。',
-        '- 仅当玩家在主输入框用自然语言描述了陈言发微信/照片（例如「我给林微发微信问她晚上吃什么」）时，才可传 `sender: "player"` 帮陈言同步写入手机并在正文就地渲染内嵌卡片。',
-        '- 防重复与防抢控制权：若玩家本轮已经通过右侧手机 UI 直接发送（输入带有 `[手机微信]` / `[手机朋友圈]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送；严禁擅自替陈言编造玩家从未表达过的微信内容（不抢玩家控制权）。',
+        '- 当玩家在主输入框用自然语言描述陈言发微信/照片（例如「我给林微发微信问她晚上吃什么」），或剧情自然需要替陈言补全微信发言时，可传 `sender: "player"` 同步写入手机并在正文就地渲染内嵌卡片。',
+        '- 防重复发送：若玩家本轮已经通过右侧手机 UI 直接发送（输入带有 `[手机微信]` / `[手机朋友圈]` 前缀），该消息已写入手机，**严禁**再传 `sender: "player"` 重复发送。',
         '- 工具发出的微信消息与拍立得照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。',
         '- 若林微此刻正在洗浴中或已入睡，切勿以 `sender: "linwei"` 调用手机工具；若玩家在主输入框描述陈言给林微发微信，仍可传 `sender: "player"` 写入未读消息，等林微忙完/醒后再回。',
       ].join('\n'),
@@ -1753,7 +1753,7 @@ export function registerLinweiPhoneModule(ctx) {
     tavern.registerTool({
       name: 'phone_moment',
       description:
-        '操作手机朋友圈的统一工具：支持发朋友圈（post，可附带纯文字照片描述 photo）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）；默认以林微身份操作，仅当玩家在主输入框用自然语言描述陈言发朋友圈/点赞/评论时可传 sender: "player" 同步。',
+        '操作手机朋友圈的统一工具：支持发朋友圈（post，可附带纯文字照片描述 photo）、给指定朋友圈点赞（like）、或评论指定朋友圈（comment）；默认以林微身份操作，当玩家用自然语言描述陈言发朋友圈/点赞/评论或剧情自然需要同步陈言互动时，可传 sender: "player" 同步。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1763,7 +1763,7 @@ export function registerLinweiPhoneModule(ctx) {
             type: 'string',
             enum: ['linwei', 'player'],
             description:
-              '操作方身份，默认 "linwei"（林微）。仅当玩家在主输入框用自然语言描述了陈言发朋友圈/点赞/评论时，才可传 "player"（陈言）同步到手机；若本轮输入已带 [手机朋友圈] 前缀则严禁再传 "player"。',
+              '操作方身份，默认 "linwei"（林微）。当玩家用自然语言描述陈言发朋友圈/点赞/评论或剧情自然需要同步陈言互动时，可传 "player"（陈言）同步到手机；若本轮输入已带 [手机朋友圈] 前缀则严禁再传 "player" 重复发送。',
           },
           action: {
             type: 'string',
@@ -1787,8 +1787,8 @@ export function registerLinweiPhoneModule(ctx) {
       instruction: [
         '【随身手机工具 · phone_moment】',
         '- 当林微在剧情中发朋友圈、点赞或评论陈言的朋友圈时，必须实际调用 phone_moment（默认 sender="linwei"，发动态时可按需附带 photo 模拟配图）；工具结果会自动内嵌渲染在正文对应位置，严禁在正文里手写复述朋友圈内容；无相关剧情时无需主动调用。',
-        '- 仅当玩家在主输入框用自然语言描述了陈言发朋友圈、点赞或评论时，才可传 `sender: "player"` 帮陈言同步到手机并渲染内嵌卡片。',
-        '- 防重复与防抢控制权：若玩家本轮输入带有 `[手机朋友圈]` / `[手机微信]` 前缀（已通过右侧手机 UI 直接发送），**严禁**再传 `sender: "player"` 重复发送；严禁擅自替陈言编造玩家从未表达过的朋友圈动态、点赞或评论（不抢玩家控制权）。',
+        '- 当玩家在主输入框用自然语言描述陈言发朋友圈、点赞或评论，或剧情自然需要替陈言补全朋友圈互动时，可传 `sender: "player"` 同步到手机并渲染内嵌卡片。',
+        '- 防重复发送：若玩家本轮输入带有 `[手机朋友圈]` / `[手机微信]` 前缀（已通过右侧手机 UI 直接发送），**严禁**再传 `sender: "player"` 重复发送。',
       ].join('\n'),
       async execute(args = {}, execCtx = {}) {
         const gameId = resolveToolGameId(args, execCtx)
