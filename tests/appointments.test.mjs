@@ -45,6 +45,7 @@ function host() {
   const versions = ['','opening','v2','v3']
   const calls = []
   const api = {
+    member(def) { this.resident = def },
     turnSection(def) { this.section = def.text },
     onTurnSettled(fn) { this.settle = fn },
     handle(_, fn) { this.view = () => fn({ gameId: 'a' }) },
@@ -141,4 +142,26 @@ test('跨日只将起始时钟交给结算，独立任务同时接收起止日�
   } })
   assert.deepEqual(sections.map(s => s.name), ['linwei-clock'])
   assert.match(await sections[0].text({ gameId: 'a', turn: 2 }), /第1天 19:34/)
+})
+
+test('开局直接预览底稿，逐轮复用独立成员，仅加载当前任务，旧局不要求已有成员绑定', async () => {
+  const { api, calls, records, run } = host()
+  const opening = await api.view()
+  assert.ok(opening.scenes.length >= 6)
+  assert.deepEqual(opening.appointments, [])
+  assert.equal(calls.length, 0)
+  assert.equal(records.size, 0)
+  assert.deepEqual(api.resident, { name: 'calendar', title: '日程安排' })
+  const original = api.runTask
+  api.runTask = async task => {
+    await original(task)
+    return { traceSessionId: task.gameId + ':' + task.member }
+  }
+  await Promise.all([run(2), run(3)])
+  assert.deepEqual(calls.map(t => [t.turn, t.member, t.history]), [
+    [2, 'calendar', 'current-task'], [3, 'calendar', 'current-task'],
+  ])
+  assert.deepEqual([...records.values()].map(r => r.value.traceSessionId), ['a:calendar', 'a:calendar'])
+  assert.deepEqual((await api.view()).scenes, opening.scenes)
+  assert.equal((await api.view()).appointments.length, 1)
 })

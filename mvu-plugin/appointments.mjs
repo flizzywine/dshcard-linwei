@@ -130,6 +130,9 @@ export function registerLinweiAppointmentsModule(ctx) {
   const tavern = ctx?.tavern
   if (!tavern) return
 
+  // 宿主按插件、对局和成员保存会话。每轮清空模型上下文，日程只从当前分支的快照恢复。
+  const member = 'calendar'
+  tavern.member?.({ name: member, title: '日程安排' })
   const timeline = createTimelineStore(tavern)
   async function context(gameId, turn) {
     let stat = await timeline.readTurnStatData(gameId, Math.max(1, turn))
@@ -175,12 +178,13 @@ export function registerLinweiAppointmentsModule(ctx) {
     const raw = await load(gameId, turn)
     if (raw?.processed === textVersion && raw.processedTurn === turn) return
     const now = await context(gameId, turn)
-    const state = draft(raw, now)
     const request = await tavern.getRequestContext({ gameId, turn })
     const previous = turn > 1 ? await tavern.getTurn({ gameId, turn: turn - 1 }) : null
     const start = await context(gameId, Math.max(1, turn - 1))
+    const state = draft(raw || draft(undefined, start), now)
+    if (signal.aborted) return
     const result = await tavern.runTask({
-      gameId, turn, taskName: 'linwei-calendar', title: '日程安排', system, signal, tools: [scheduleTool(state, now, [request?.input, text].join('\n'))],
+      gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', system, signal, tools: [scheduleTool(state, now, [request?.input, text].join('\n'))],
       prompt: JSON.stringify({ 本轮开始: start.gameTime, 本轮结束: now.gameTime, 结束时星期: now.weekday, 关系阶段: now.stage,
         上一幕: previous?.text?.slice(-1200), 玩家输入: request?.input, 已完成正文: text }),
     })
@@ -204,8 +208,10 @@ export function registerLinweiAppointmentsModule(ctx) {
     const target = turn > 0 ? Math.min(turn, head.turn) : head.turn
     const nowContext = await context(gameId, target)
     const state = draft(await load(gameId, target), nowContext)
+    const upcoming = pending(state, nowContext)
     return { ok: true, turn: target, latestTurn: head.turn, isLatest: target === head.turn,
-      nowContext, appointments: pending(state, nowContext).filter(i => i.kind === 'appointment'),
+      nowContext, scenes: upcoming.filter(i => i.kind === 'scene' && i.draft),
+      appointments: upcoming.filter(i => i.kind === 'appointment'),
       completedAppointments: state.items.filter(i => i.status === 'completed' && i.kind === 'appointment').sort(chronological) }
   })
 }

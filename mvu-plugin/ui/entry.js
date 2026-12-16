@@ -388,27 +388,52 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   useEffect(() => {
     if (!gameId) return
     let alive = true
+    let phoneRead = 0, appointmentRead = 0
     const safeLoadPhone = () => {
+      const request = ++phoneRead
       if (!gameId || !alive) return
       call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-        .then(res => { if (alive && res) setPayload(res) })
+        .then(res => { if (alive && request === phoneRead && res) setPayload(res) })
         .catch(() => {})
     }
     const safeLoadAppts = () => {
+      const request = ++appointmentRead
       if (!gameId || !alive) return
       call(ui, 'appointments:state', { gameId, ...(turn ? { turn } : {}) })
-        .then(res => { if (alive && res) setApptPayload(res) })
+        .then(res => { if (alive && request === appointmentRead && res) setApptPayload(res) })
         .catch(() => {})
     }
     safeLoadPhone()
     safeLoadAppts()
     let stopPhone = null
     let stopAppts = null
+    // 切换开场白不会触发日程任务。结算后的底稿也无需等待模型。
+    let stopStage = null
+    let stopTurn = null
+    try {
+      stopTurn = ui.watchTurnState?.(gameId, state => {
+        if (state.greeting && !stopStage) {
+          stopStage = ui.watchStage?.(gameId, () => {
+            safeLoadPhone()
+            safeLoadAppts()
+          })
+        } else if (!state.greeting) {
+          stopStage?.()
+          stopStage = null
+          if (state.settled) {
+            safeLoadPhone()
+            safeLoadAppts()
+          }
+        }
+      })
+    } catch {}
     try { stopPhone = ui.watchState?.(gameId, 'phone', safeLoadPhone) } catch {}
     try { stopAppts = ui.watchState?.(gameId, 'appointments', safeLoadAppts) } catch {}
     return () => {
       alive = false
       try { stopPhone?.() } catch {}
+      try { stopStage?.() } catch {}
+      try { stopTurn?.() } catch {}
       try { stopAppts?.() } catch {}
     }
   }, [ui, gameId, turn, settled])
@@ -437,6 +462,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
   const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
+  const scenes = apptPayload?.scenes || []
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
   const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
     ? apptPayload.completedAppointments
@@ -518,7 +544,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               presence,
               tasks,
               doneCount,
-              pendingAppointments,
+              pendingAppointments, scenes,
               completedAppointments,
             })
           : tab === 'space'
@@ -528,13 +554,13 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
                 heroLoc,
                 linweiLoc,
                 presence,
-                pendingAppointments,
+                pendingAppointments, scenes,
                 completedAppointments,
               })
             : tab === 'relation'
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments })
+                ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
                 : h(SlenderPhone, {
                     ui,
                     gameId,
@@ -566,7 +592,7 @@ function createLinweiClientPlugin() {
             title: '林微状态与手机',
             render({ gameId }) {
               if (!gameId) return null
-              return h(UnifiedStatusBar, { ui, gameId })
+              return h(UnifiedStatusBar, { key: gameId, ui, gameId })
             },
           })
         } catch {}

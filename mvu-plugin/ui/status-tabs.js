@@ -9,7 +9,7 @@ function renderOverviewTab({
   presence,
   tasks,
   doneCount,
-  pendingAppointments,
+  pendingAppointments, scenes,
   completedAppointments,
 }) {
   return h(React.Fragment, null,
@@ -34,9 +34,9 @@ function renderOverviewTab({
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
         h('span', null, '📅 日程与约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : '暂无待办')),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
       h(AppointmentList, {
-        list: pendingAppointments,
+        list: pendingAppointments, scenes,
         completedList: completedAppointments,
         nowDay: Number(day) || 1,
         nowClock: clock,
@@ -50,7 +50,7 @@ function renderSpaceTab({
   heroLoc,
   linweiLoc,
   presence,
-  pendingAppointments,
+  pendingAppointments, scenes,
   completedAppointments,
 }) {
   return h(React.Fragment, null,
@@ -66,9 +66,9 @@ function renderSpaceTab({
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
         h('span', null, '📅 日程与约定时间轴'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
       h(AppointmentList, {
-        list: pendingAppointments,
+        list: pendingAppointments, scenes,
         completedList: completedAppointments,
         nowDay: Number(day) || 1,
         nowClock: clock,
@@ -111,14 +111,14 @@ function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensati
         quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
 }
 
-function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments }) {
+function renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments }) {
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
         h('span', null, '📅 日程与约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
       h(AppointmentList, {
-        list: pendingAppointments,
+        list: pendingAppointments, scenes,
         completedList: completedAppointments,
         nowDay: Number(day) || 1,
         nowClock: clock,

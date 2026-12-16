@@ -1394,17 +1394,20 @@ window.__ModuleLoader__.load({
         item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
     }
 
-    function AppointmentList({ list, completedList, nowDay, nowClock }) {
+    function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock }) {
       const items = Array.isArray(list) ? list.filter(Boolean) : []
       const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
-      if (items.length === 0 && completed.length === 0) {
-        return h('div', { className: 'lw-appt-empty' }, '暂无日程与约定')
-      }
       return h(React.Fragment, null,
-        items.length === 0
-          ? h('div', { className: 'lw-appt-empty' }, '当前暂无待办日程与约定')
-          : h('ul', { className: 'lw-appt-list' },
+        items.length === 0 && !completed.length && !scenes.length
+          ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
+          : items.length > 0 && h('ul', { className: 'lw-appt-list' },
               items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
+        scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
+          h('div', { className: 'lw-card-hd' }, '场景预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
+          h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
+            h('li', { key: item.id, className: 'lw-appt-row' },
+              h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
+              h('span', { className: 'lw-appt-title' }, item.title))))),
         completed.length > 0
           ? h('details', { className: 'lw-appt-done-details' },
               h('summary', { className: 'lw-appt-done-summary' },
@@ -1486,7 +1489,7 @@ window.__ModuleLoader__.load({
       presence,
       tasks,
       doneCount,
-      pendingAppointments,
+      pendingAppointments, scenes,
       completedAppointments,
     }) {
       return h(React.Fragment, null,
@@ -1511,9 +1514,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
             h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : '暂无待办')),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
           h(AppointmentList, {
-            list: pendingAppointments,
+            list: pendingAppointments, scenes,
             completedList: completedAppointments,
             nowDay: Number(day) || 1,
             nowClock: clock,
@@ -1527,7 +1530,7 @@ window.__ModuleLoader__.load({
       heroLoc,
       linweiLoc,
       presence,
-      pendingAppointments,
+      pendingAppointments, scenes,
       completedAppointments,
     }) {
       return h(React.Fragment, null,
@@ -1543,9 +1546,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
             h('span', null, '📅 日程与约定时间轴'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
           h(AppointmentList, {
-            list: pendingAppointments,
+            list: pendingAppointments, scenes,
             completedList: completedAppointments,
             nowDay: Number(day) || 1,
             nowClock: clock,
@@ -1588,14 +1591,14 @@ window.__ModuleLoader__.load({
             quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
     }
 
-    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments }) {
+    function renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments }) {
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
             h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
           h(AppointmentList, {
-            list: pendingAppointments,
+            list: pendingAppointments, scenes,
             completedList: completedAppointments,
             nowDay: Number(day) || 1,
             nowClock: clock,
@@ -2535,27 +2538,52 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!gameId) return
         let alive = true
+        let phoneRead = 0, appointmentRead = 0
         const safeLoadPhone = () => {
+          const request = ++phoneRead
           if (!gameId || !alive) return
           call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-            .then(res => { if (alive && res) setPayload(res) })
+            .then(res => { if (alive && request === phoneRead && res) setPayload(res) })
             .catch(() => {})
         }
         const safeLoadAppts = () => {
+          const request = ++appointmentRead
           if (!gameId || !alive) return
           call(ui, 'appointments:state', { gameId, ...(turn ? { turn } : {}) })
-            .then(res => { if (alive && res) setApptPayload(res) })
+            .then(res => { if (alive && request === appointmentRead && res) setApptPayload(res) })
             .catch(() => {})
         }
         safeLoadPhone()
         safeLoadAppts()
         let stopPhone = null
         let stopAppts = null
+        // 切换开场白不会触发日程任务。结算后的底稿也无需等待模型。
+        let stopStage = null
+        let stopTurn = null
+        try {
+          stopTurn = ui.watchTurnState?.(gameId, state => {
+            if (state.greeting && !stopStage) {
+              stopStage = ui.watchStage?.(gameId, () => {
+                safeLoadPhone()
+                safeLoadAppts()
+              })
+            } else if (!state.greeting) {
+              stopStage?.()
+              stopStage = null
+              if (state.settled) {
+                safeLoadPhone()
+                safeLoadAppts()
+              }
+            }
+          })
+        } catch {}
         try { stopPhone = ui.watchState?.(gameId, 'phone', safeLoadPhone) } catch {}
         try { stopAppts = ui.watchState?.(gameId, 'appointments', safeLoadAppts) } catch {}
         return () => {
           alive = false
           try { stopPhone?.() } catch {}
+          try { stopStage?.() } catch {}
+          try { stopTurn?.() } catch {}
           try { stopAppts?.() } catch {}
         }
       }, [ui, gameId, turn, settled])
@@ -2584,6 +2612,7 @@ window.__ModuleLoader__.load({
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
       const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
+      const scenes = apptPayload?.scenes || []
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
         ? apptPayload.completedAppointments
@@ -2665,7 +2694,7 @@ window.__ModuleLoader__.load({
                   presence,
                   tasks,
                   doneCount,
-                  pendingAppointments,
+                  pendingAppointments, scenes,
                   completedAppointments,
                 })
               : tab === 'space'
@@ -2675,13 +2704,13 @@ window.__ModuleLoader__.load({
                     heroLoc,
                     linweiLoc,
                     presence,
-                    pendingAppointments,
+                    pendingAppointments, scenes,
                     completedAppointments,
                   })
                 : tab === 'relation'
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
-                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments })
+                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
                     : h(SlenderPhone, {
                         ui,
                         gameId,
@@ -2713,7 +2742,7 @@ window.__ModuleLoader__.load({
                 title: '林微状态与手机',
                 render({ gameId }) {
                   if (!gameId) return null
-                  return h(UnifiedStatusBar, { ui, gameId })
+                  return h(UnifiedStatusBar, { key: gameId, ui, gameId })
                 },
               })
             } catch {}

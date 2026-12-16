@@ -1592,17 +1592,19 @@ export function registerLinweiPhoneModule(ctx) {
     readTurnSourceDigest,
   } = timeline
 
-  async function readCurrentContext(gameId, turnHint = 0) {
+  async function readStatusData(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
-    if (statData) return extractLinweiPhoneContext(statData)
+    if (statData) return statData
     const preset = await resolveOpeningPreset(gameId)
-    return extractLinweiPhoneContext(
-      preset === OPENING_PRESET_AFTERNOON_PHONE
+    return preset === OPENING_PRESET_AFTERNOON_PHONE
         ? AFTERNOON_PHONE_FALLBACK_STAT_DATA
         : preset === OPENING_PRESET_FRIDAY_SCHEDULE
           ? FRIDAY_SCHEDULE_FALLBACK_STAT_DATA
-          : preset === OPENING_PRESET_BOX ? BOX_OPENING_STAT : null,
-    )
+          : preset === OPENING_PRESET_BOX ? BOX_OPENING_STAT : null
+  }
+
+  async function readCurrentContext(gameId, turnHint = 0) {
+    return extractLinweiPhoneContext(await readStatusData(gameId, turnHint))
   }
 
   async function readAllTranscriptRows(gameId, maxTurn) {
@@ -2172,10 +2174,8 @@ export function registerLinweiPhoneModule(ctx) {
         const { state, head, turn: resolvedTurn } = await projectPhoneState(gameId, {
           turnOverride: requestedTurn,
         })
-        const statData = await readTurnStatData(gameId, resolvedTurn || head.turn)
-        const context = statData
-          ? extractLinweiPhoneContext(statData)
-          : await readCurrentContext(gameId, resolvedTurn || head.turn)
+        const statData = await readStatusData(gameId, resolvedTurn || head.turn)
+        const context = extractLinweiPhoneContext(statData)
         return {
           phone: state,
           context,

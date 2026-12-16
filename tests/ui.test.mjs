@@ -212,6 +212,11 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.equal(UNIFIED_CSS.includes('.lw-loc-act'), false)
   assert.equal(UNIFIED_CSS.includes('.lw-sched-list'), false)
 
+  const preview = flattenText(mod.__test.AppointmentList({
+    list: [], scenes: [{ id: 'd1', day: 6, time: '11:00', title: '窗台上迷路的猫' }],
+  }))
+  assert.match(preview, /场景预告.*随剧情变化.*11:00.*窗台上迷路的猫/s)
+  assert.doesNotMatch(preview, /待办|超时|暂无日程与约定/)
   const { renderScheduleItemRow } = mod.__test
   const aptRow = renderScheduleItemRow(
     { id: 'apt_1', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', status: 'pending' },
