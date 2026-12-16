@@ -4,7 +4,7 @@
 // - 后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list / add / update / complete / cancel / delete）与 settlementSection；
 // - 前台正文 Agent 仅注册轻量只读查询工具 schedule_read（按需查今日/未来日程，不塞满常驻上下文）；
 // - 使用 tavern.publishOutput / readOutput 严格绑定 (turn, textVersion) 时间线，确保回退、重生成、切换版本 100% 同步还原；
-// - 前台 turnSection 对临近/到点事项注入统一轻柔非强制提示（远期 0 噪音，routine 超时 >90m 自动淡出，同时间约定不重复刷屏）；
+// - 前台 turnSection 采用前瞻注入策略：按时间升序取接下来最近的 2 项有效待办，若最近第 1 条未完成约定不在其中则额外追加（每次最多 2~3 条；routine 超时 >90m 自动淡出，同时间约定不重复刷屏，无待办时 0 注入）；
 // - 通过 publishState('appointments') 与 appointments:state RPC 实时同步到状态栏「📅 日程与约定」清单。
 
 import {
@@ -32,6 +32,7 @@ export const APPOINTMENT_APPROACHING_MINUTES = 30
 export const APPOINTMENT_DUE_GRACE_MINUTES = 60
 export const ROUTINE_FADE_OUT_MINUTES = 90
 export const ROUTINE_OVERLAP_MINUTES = 15
+export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
 
 export const SCHEDULE_SOURCE_ROUTINE = 'routine'
 export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
@@ -739,64 +740,73 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
   }
 }
 
+function formatTurnReminderStatusLabel(timing) {
+  if (timing.status === 'overdue') {
+    return `已超时 ${Math.abs(timing.diffMinutes)} 分钟`
+  }
+  if (timing.status === 'due') {
+    return '已到点'
+  }
+  if (timing.status === 'approaching') {
+    return `即将到点，约 ${timing.diffMinutes} 分钟后`
+  }
+  if (timing.diffMinutes < 60) {
+    return `稍后，约 ${timing.diffMinutes} 分钟后`
+  }
+  const hours = Number((timing.diffMinutes / 60).toFixed(1))
+  return `稍后，约 ${hours} 小时后`
+}
+
 /**
- * [前台统一轻柔到点提醒构造器（turnSection）]
- * - 远期事项（diff > 30 分钟）：0 噪音不注入；
- * - 临近（0 < diff <= 30）或到点（-60 <= diff <= 0）的待办事项（无论 routine 还是 appointment）：
- *   统一注入简明非强制提示词；若 routine 与同时间待办 appointment 重合则跳过 routine 避免重复刷屏；
- * - 约定超时（source === 'appointment' 且 diff < -60）：保留简洁超时未履约提示；
- * - routine 超时超过合理窗口（diff < -90）：自动淡出不再反复刷屏提醒。
+ * [前台前瞻日程与约定提醒构造器（turnSection）]
+ * - 先收集所有当前仍有效的 pending 事项（剔除超时 >90 分钟自然淡出的 routine，保留超时的 appointment 以提醒爽约，
+ *   并剔除与同时间待办 appointment 重合的 routine），按目标时间（day * 1440 + minutes）升序排序（同时间 appointment 优先）；
+ * - 选出注入条目（每次最多 2~3 条）：
+ *   a) 排序后接下来最近的 2 项待办事项（不再受 diff <= 30 分钟门槛限制）；
+ *   b) 排序后最近的第 1 条未完成双方约定（source === 'appointment'），若不在上述 2 项中则追加进来（去重）；
+ * - 若完全没有任何有效待办事项，返回空字符串（0 噪音不注入）。
  */
 export function buildAppointmentTurnReminder(state, nowContext = {}) {
   const clean = sanitizeAppointmentsState(state)
   const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
 
-  const pending = sortAppointmentsChronologically(
+  const activePending = sortAppointmentsChronologically(
     clean.items.filter(item => item.status === 'pending'),
-  )
-  if (!pending.length) return ''
-
-  const lines = []
-  for (const item of pending) {
+  ).filter(item => {
     if (
       item.source === SCHEDULE_SOURCE_ROUTINE &&
       findOverlappingAppointmentForRoutine(item, clean.items)
     ) {
-      continue
+      return false
     }
-
     const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    if (timing.status === 'upcoming') continue
+    return !timing.faded
+  })
 
-    const locPart = item.location ? `（${item.location}）` : ''
-    const sourceLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+  if (!activePending.length) return ''
 
-    if (timing.status === 'approaching' || timing.status === 'due') {
-      const timeHint =
-        timing.status === 'approaching'
-          ? `（约 ${timing.diffMinutes} 分钟后）`
-          : timing.diffMinutes === 0
-            ? '（正好到点）'
-            : `（已到点 ${Math.abs(timing.diffMinutes)} 分钟）`
-      lines.push(
-        `- [${sourceLabel}] 到了该「${item.time} ${item.title}${locPart}」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。${timeHint}`,
-      )
-    } else if (timing.status === 'overdue') {
-      if (item.source === SCHEDULE_SOURCE_APPOINTMENT) {
-        lines.push(
-          `- ⚠️ [约定超时] 第${item.day}天 ${item.time}「${item.title}」${locPart}已超时 ${Math.abs(timing.diffMinutes)} 分钟；林微可自然表达失落、询问或决定是否改期/放弃。`,
-        )
-      } else if (!timing.faded) {
-        lines.push(
-          `- [${sourceLabel}] 到了该「${item.time} ${item.title}${locPart}」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。（已过 ${Math.abs(timing.diffMinutes)} 分钟）`,
-        )
-      }
-    }
+  const selected = activePending.slice(0, TURN_REMINDER_LOOKAHEAD_LIMIT)
+  const nearestAppointment = activePending.find(
+    item => item.source === SCHEDULE_SOURCE_APPOINTMENT,
+  )
+  if (nearestAppointment && !selected.some(item => item.id === nearestAppointment.id)) {
+    selected.push(nearestAppointment)
   }
 
-  if (!lines.length) return ''
-  return ['【日程与约定时间提醒】', ...lines].join('\n')
+  const lines = selected.map(item => {
+    const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
+    const sourceLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+    const locPart = item.location ? `（${item.location}）` : ''
+    const statusLabel = formatTurnReminderStatusLabel(timing)
+    return `- [${sourceLabel}] 第${item.day}天 ${item.time}「${item.title}」${locPart} · ${statusLabel}`
+  })
+
+  return [
+    '【接下来临近的日程与约定】',
+    ...lines,
+    '这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；如需查看更多日程可调用 `schedule_read`。',
+  ].join('\n')
 }
 
 /**
@@ -1141,7 +1151,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     })
   }
 
-  // 4. 前台 turnSection 统一轻柔到点提醒（远期 0 噪音，仅临近/到点/约定超时注入）
+  // 4. 前台 turnSection 前瞻日程与约定提醒（最近 2 项待办 + 额外补足最近第 1 条未完成约定，无待办时 0 注入）
   if (typeof tavern.turnSection === 'function') {
     tavern.turnSection({
       name: 'linwei-appointments-reminder',

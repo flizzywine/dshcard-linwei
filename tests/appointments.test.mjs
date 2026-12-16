@@ -77,7 +77,7 @@ test('统一日程日常自动铺设：区分工作日与周末，且对修改/�
   assert.equal(reSeeded.state.items.filter(i => i.day === 1).length, 6)
 })
 
-test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻柔提醒、远期静默、routine 超时淡出与重叠去重', () => {
+test('后台完整 CRUD（list/add/update/complete/cancel/delete）、前瞻注入、routine 超时淡出与重叠去重', () => {
   const nowCtx = { day: 4, clock: '14:30' }
   let state = createInitialAppointmentsState()
 
@@ -132,30 +132,34 @@ test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻�
   assert.equal(listDay4Routines.ok, true)
   assert.equal(listDay4Routines.count, 6)
 
-  // 5) 远期事项（diff > 30）前台 0 噪音静默，且 routine 超时 >90m（09:00 画稿、12:00 午饭、14:00 写生在 17:59 均已过 >90m）自动淡出不刷屏
-  assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '17:59' }), '')
+  // 5) 前瞻注入：不再受 diff <= 30 门槛限制；17:59 时 routine 超时 >90m（09:00/12:00/14:00）自动淡出，
+  //    同时间 18:30 做晚饭与 apt_1 重合去重，仅注入接下来最近的 2 项（18:30 apt_1 + 22:00 洗澡），不注入远期 apt_2
+  const lookahead1759 = buildAppointmentTurnReminder(state, { day: 4, clock: '17:59' })
+  assert.ok(lookahead1759.includes('[约定] 第4天 18:30「一起吃晚饭」（开放厨房） · 稍后，约 31 分钟后'))
+  assert.ok(lookahead1759.includes('[日常] 第4天 22:00「洗澡」（浴室） · 稍后，约 4 小时后'))
+  assert.equal(lookahead1759.includes('画稿'), false, '超时 >90 分钟的 routine 应自动淡出')
+  assert.equal(lookahead1759.includes('做晚饭'), false, '同时间点已有约定，日常「做晚饭」不应重复提醒')
+  assert.equal(lookahead1759.includes('周末去逛画展'), false, '最近第 1 条约定 apt_1 已在 top 2 中，不应再追加 apt_2')
+  assert.ok(lookahead1759.includes('schedule_read'))
+
   const settleText = buildAppointmentSettlementSection(state, { day: 4, clock: '17:59' })
   assert.ok(settleText.includes('apt_1'))
   assert.ok(settleText.includes('apt_2'))
   assert.ok(settleText.includes('平时 0 调用'))
 
-  // 6) 统一轻柔非强制提醒 + 同时间点 routine(18:30 做晚饭) 与 appointment(18:30 一起吃晚饭) 不重复刷屏
+  // 6) 临近提醒 + 同时间点 routine(18:30 做晚饭) 与 appointment(18:30 一起吃晚饭) 不重复刷屏
   const approaching = buildAppointmentTurnReminder(state, { day: 4, clock: '18:00' })
-  assert.ok(
-    approaching.includes(
-      '到了该「18:30 一起吃晚饭（开放厨房）」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。',
-    ),
-  )
+  assert.ok(approaching.includes('[约定] 第4天 18:30「一起吃晚饭」（开放厨房） · 即将到点，约 30 分钟后'))
+  assert.ok(approaching.includes('[日常] 第4天 22:00「洗澡」（浴室） · 稍后，约 4 小时后'))
+  assert.ok(approaching.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃'))
   assert.equal(approaching.includes('做晚饭'), false, '同时间点已有约定，日常「做晚饭」不应重复提醒')
-  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 保持前台静默')
+  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 不应被注入')
 
   // 7) 到点（-60 <= diff <= 0）与约定超时（diff < -60）
   const dueExact = buildAppointmentTurnReminder(state, { day: 4, clock: '18:30' })
-  assert.ok(dueExact.includes('到了该「18:30 一起吃晚饭（开放厨房）」的时候了'))
-  assert.ok(dueExact.includes('正好到点'))
+  assert.ok(dueExact.includes('[约定] 第4天 18:30「一起吃晚饭」（开放厨房） · 已到点'))
   const overdue = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
-  assert.ok(overdue.includes('约定超时'))
-  assert.ok(overdue.includes('61 分钟'))
+  assert.ok(overdue.includes('[约定] 第4天 18:30「一起吃晚饭」（开放厨房） · 已超时 61 分钟'))
 
   // 8) update 推迟约定 apt_1 到 20:00 -> 19:31 再次变为临近提醒（diff = +29）
   const updApt = applyAppointmentTool(state, { action: 'update', id: 'apt_1', time: '20:00' }, { day: 4, clock: '19:31' })
@@ -163,7 +167,7 @@ test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻�
   assert.equal(updApt.appointment.time, '20:00')
   state = updApt.state
   const rescheduledReminder = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
-  assert.ok(rescheduledReminder.includes('到了该「20:00 一起吃晚饭（开放厨房）」的时候了'))
+  assert.ok(rescheduledReminder.includes('[约定] 第4天 20:00「一起吃晚饭」（开放厨房） · 即将到点，约 29 分钟后'))
 
   // 9) complete / cancel 与非法输入拦截
   const rComp = applyAppointmentTool(state, { action: 'complete', id: 'apt_1' }, { day: 4, clock: '20:10' })
@@ -188,7 +192,7 @@ test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻�
   assert.equal(toTotalMinutes(2, '00:00') - toTotalMinutes(1, '23:30'), 30)
 })
 
-test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已完成、12:00 临近提醒立即可触发、19:00 远期前台静默', () => {
+test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已完成、前瞻注入 12:00 约定与 14:00 日常、19:00 不重复塞入', () => {
   const state = createInitialAppointmentsState(OPENING_PRESET_FRIDAY_SCHEDULE)
   const nowCtx = { day: 5, weekday: '周五', clock: '11:35' }
 
@@ -209,11 +213,12 @@ test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已�
   assert.equal(apt2.time, '19:00')
   assert.equal(apt2.title, '晚饭后去江边散步')
 
-  // 3) 前台 11:35 提醒：仅注入 12:00 临近约定（diff=25m），同时间 12:00 午饭日常不重复提醒，19:00 散步静默
+  // 3) 前台 11:35 前瞻注入：取最近 2 项（12:00 约定 + 14:00 写生日常），12:00 午饭日常去重，最近约定已在前 2 项故不追加 19:00 散步
   const reminder = buildAppointmentTurnReminder(state, nowCtx)
-  assert.ok(reminder.includes('到了该「12:00 一起在客厅吃午饭（客厅）」的时候了'))
-  assert.equal(reminder.includes('晚饭后去江边散步'), false, '远期约定 19:00 应保持前台静默')
-  assert.equal(reminder.includes('12:00 午饭'), false, '与 12:00 约定重合的日常午饭不应重复刷屏')
+  assert.ok(reminder.includes('[约定] 第5天 12:00「一起在客厅吃午饭」（客厅） · 即将到点，约 25 分钟后'))
+  assert.ok(reminder.includes('[日常] 第5天 14:00「街角咖啡馆写生」（街角咖啡馆） · 稍后，约 2.4 小时后'))
+  assert.equal(reminder.includes('晚饭后去江边散步'), false, '最近第 1 条约定已在前 2 项中，19:00 散步不应被塞入')
+  assert.equal(reminder.includes('12:00「午饭」'), false, '与 12:00 约定重合的日常午饭不应重复刷屏')
 
   // 4) 前台只读 schedule_read 查阅今天与明天（周六）安排
   const readToday = queryScheduleRead(state, { scope: 'today' }, nowCtx)
@@ -366,13 +371,14 @@ test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read 
   assert.ok(fgReadT2.items.some(i => i.id === 'apt_1'))
   assert.ok(fgReadT2.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE))
 
-  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 注入统一轻柔提醒
+  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 前瞻注入最近 2 项
   headTurn = 3
   activeKeys.set(3, 'v3a')
   turnStats.set(3, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:35' } })
   const fgReminderT3 = await apptTurnSec.text({ gameId, turn: 3, storyTurn: 3 })
-  assert.ok(fgReminderT3.includes('到了该「18:30 一起在厨房吃晚饭（开放厨房）」的时候了'))
-  assert.ok(fgReminderT3.includes('这不是必须的，结合当前剧情可以选择执行、推迟或放弃'))
+  assert.ok(fgReminderT3.includes('[约定] 第1天 18:30「一起在厨房吃晚饭」（开放厨房） · 即将到点，约 20 分钟后'))
+  assert.ok(fgReminderT3.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃'))
+  assert.ok(fgReminderT3.includes('schedule_read'))
 
   // Turn 3 (v3a) 后台结算新增 apt_2（第 2 天 10:00 看画展）
   const addRes2 = await apptTool.execute({
@@ -445,4 +451,68 @@ test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read 
     (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
     ['apt_1'],
   )
+})
+
+test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 条未完成约定仅补最近 1 条且去重、routine 超时淡出、无待办 0 注入', () => {
+  // 1) 无待办时 0 注入
+  assert.equal(buildAppointmentTurnReminder(createInitialAppointmentsState(), { day: 5, clock: '10:00' }), '')
+
+  // 2) 远期事项（距今 3 小时）也会取接下来 2 项前瞻注入；同时存在 3 条未完成约定时，仅额外补最近第 1 条（共 3 条）
+  let state = ensureDailyRoutines(createInitialAppointmentsState(), 5).state
+  // 完成 09:00 画稿、12:00 午饭，此时当前 11:00，最近 2 项日常是 14:00 写生（3 小时后）与 18:30 做晚饭（7.5 小时后）
+  state = applyAppointmentTool(state, { action: 'complete', id: 'rt_d5_draw' }, { day: 5, clock: '11:00' }).state
+  state = applyAppointmentTool(state, { action: 'complete', id: 'rt_d5_lunch' }, { day: 5, clock: '11:00' }).state
+  // 新增 3 条未完成双方约定，均排在前 2 项日常之后
+  state = applyAppointmentTool(
+    state,
+    { action: 'add', day: 5, time: '19:30', title: '江边夜跑', location: '江边步道' },
+    { day: 5, clock: '11:00' },
+  ).state
+  state = applyAppointmentTool(
+    state,
+    { action: 'add', day: 6, time: '10:00', title: '美术馆看展', location: '市美术馆' },
+    { day: 5, clock: '11:00' },
+  ).state
+  state = applyAppointmentTool(
+    state,
+    { action: 'add', day: 6, time: '20:00', title: '看露天电影', location: '广场' },
+    { day: 5, clock: '11:00' },
+  ).state
+
+  const reminder3Items = buildAppointmentTurnReminder(state, { day: 5, clock: '11:00' })
+  const bulletLines3 = reminder3Items.split('\n').filter(line => line.startsWith('- '))
+  assert.equal(bulletLines3.length, 3, '前 2 项日常 + 额外补最近第 1 条未完成约定，共 3 条')
+  assert.ok(bulletLines3[0].includes('[日常] 第5天 14:00「街角咖啡馆写生」（街角咖啡馆） · 稍后，约 3 小时后'))
+  assert.ok(bulletLines3[1].includes('[日常] 第5天 18:30「做晚饭」（开放厨房） · 稍后，约 7.5 小时后'))
+  assert.ok(bulletLines3[2].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 8.5 小时后'))
+  assert.equal(reminder3Items.includes('美术馆看展'), false, '第 2 条未完成约定不应注入')
+  assert.equal(reminder3Items.includes('看露天电影'), false, '第 3 条未完成约定不应注入')
+  assert.ok(reminder3Items.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；如需查看更多日程可调用 `schedule_read`'))
+
+  // 3) 当最近第 1 条约定已在前 2 项中时去重（不重复也不顺延补第 2 条约定），仅输出 2 条
+  //    此时 17:00：14:00 写生已超时 180 分钟（>90m）自动淡出，前 2 项变为 18:30 做晚饭 + 19:30 江边夜跑
+  const reminder2Items = buildAppointmentTurnReminder(state, { day: 5, clock: '17:00' })
+  const bulletLines2 = reminder2Items.split('\n').filter(line => line.startsWith('- '))
+  assert.equal(bulletLines2.length, 2, '最近约定已在前 2 项中，应去重且不再补第 2 条约定')
+  assert.equal(reminder2Items.includes('街角咖啡馆写生'), false, '超时 >90 分钟的 routine 应自动淡出，不占前瞻名额')
+  assert.ok(bulletLines2[0].includes('[日常] 第5天 18:30「做晚饭」（开放厨房） · 稍后，约 1.5 小时后'))
+  assert.ok(bulletLines2[1].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 2.5 小时后'))
+  assert.equal(reminder2Items.includes('美术馆看展'), false)
+
+  // 4) routine 全部超时 >90 分钟淡出且无其他待办时，返回空字符串（0 注入）；但超时 >90 分钟的 appointment 仍保留提醒爽约
+  const onlyFadedRoutineState = ensureDailyRoutines(createInitialAppointmentsState(), 5).state
+  assert.equal(
+    buildAppointmentTurnReminder(onlyFadedRoutineState, { day: 6, clock: '02:00' }),
+    '',
+    '所有日常均超时 >90 分钟淡出且无其他待办时应 0 注入',
+  )
+
+  const overdueAptState = applyAppointmentTool(
+    onlyFadedRoutineState,
+    { action: 'add', day: 5, time: '20:00', title: '一起去夜市' },
+    { day: 5, clock: '18:00' },
+  ).state
+  const overdueReminder = buildAppointmentTurnReminder(overdueAptState, { day: 6, clock: '02:00' })
+  assert.ok(overdueReminder.includes('[约定] 第5天 20:00「一起去夜市」 · 已超时 360 分钟'))
+  assert.equal(overdueReminder.includes('睡觉'), false, '已超时 >90 分钟的 23:30 睡觉日常应已淡出')
 })
