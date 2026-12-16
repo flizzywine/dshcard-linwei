@@ -1,6 +1,6 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
@@ -416,12 +416,6 @@ window.__ModuleLoader__.load({
     .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
     .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
     .lw-appt-box.has-appt { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
-    .lw-mem-details { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-card); padding: 6px 9px; }
-    .lw-mem-details summary { cursor: pointer; font-size: 11.5px; font-weight: 700; color: var(--ink-2); list-style: none; display: flex; justify-content: space-between; align-items: center; }
-    .lw-mem-details summary::-webkit-details-marker { display: none; }
-    .lw-mem-list { margin: 8px 0 2px; padding: 0 0 0 12px; border-left: 2px solid var(--rose-border); display: flex; flex-direction: column; gap: 6px; list-style: none; }
-    .lw-mem-item { position: relative; font-size: 11.5px; line-height: 1.5; color: var(--ink-2); }
-    .lw-mem-item::before { content: ""; position: absolute; left: -16px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--rose); }
 
     /* ========== Tab 5: 细长竖屏拟真 iPhone（居中显示，不撑宽） ========== */
     .lw-phone-stage {
@@ -1466,8 +1460,8 @@ window.__ModuleLoader__.load({
     function RoomGrid({ rooms, heroLoc, linweiLoc }) {
       const list = rooms.slice()
       if (rooms === OUT_ROOMS) {
-        if (heroLoc && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
-        if (linweiLoc && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
+        if (heroLoc && heroLoc !== '—' && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
+        if (linweiLoc && linweiLoc !== '—' && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
       }
       return h('div', { className: 'lw-room-grid' },
         list.map(room => {
@@ -1606,7 +1600,7 @@ window.__ModuleLoader__.load({
     }
 
     // --- module: ui/status-tabs.js ---
-    // 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 记忆穿搭）
+    // 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 日程穿搭）
 
     function renderOverviewTab({
       ext,
@@ -1733,7 +1727,7 @@ window.__ModuleLoader__.load({
             quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
     }
 
-    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories }) {
+    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText }) {
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1753,17 +1747,7 @@ window.__ModuleLoader__.load({
           h(OutfitTags, { text: ext.当前衣着简述 }),
           apptText && pendingAppointments.length === 0
             ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
-            : null),
-
-        h('div', { className: 'lw-card' },
-          h('details', { className: 'lw-mem-details', open: true },
-            h('summary', null,
-              h('span', null, '关键记忆时间线'),
-              h('span', { className: 'lw-card-sub' }, `${memories.length} 条`)),
-            h('ul', { className: 'lw-mem-list' },
-              memories.length === 0
-                ? h('li', { className: 'lw-mem-item' }, '暂无关键记忆记录。')
-                : memories.map((item, i) => h('li', { key: `m${i}`, className: 'lw-mem-item' }, String(item)))))))
+            : null))
     }
 
     // --- module: ui/phone-wechat.js ---
@@ -2751,12 +2735,10 @@ window.__ModuleLoader__.load({
       const stageName = str(rel.关系阶段, '陌生合租')
       const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
       const cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限 ?? 25)))
-      const mood = str(rel.林微心境, '礼貌克制')
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
       const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
       const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
-      const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
         ? apptPayload.completedAppointments
@@ -2801,8 +2783,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
             h('div', { className: 'lw-rel-col' },
               h('div', { className: 'lw-rel-top' },
-                h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`),
-                h('span', { className: 'lw-pill' }, `心境：${mood}`)),
+                h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`)),
               h('div', null,
                 h('div', { className: 'lw-aff-meta' },
                   h('span', null, '♥ 好感度'),
@@ -2817,7 +2798,7 @@ window.__ModuleLoader__.load({
               ['overview', '概览'],
               ['space', '时空作息'],
               ['relation', '关系周期'],
-              ['memory', '记忆穿搭'],
+              ['memory', '日程穿搭'],
               ['phone', '随身手机'],
             ].map(([id, label]) => h('button', {
               key: id,
@@ -2859,7 +2840,7 @@ window.__ModuleLoader__.load({
                 : tab === 'relation'
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
-                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
+                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText })
                     : h(SlenderPhone, {
                         ui,
                         gameId,
@@ -2923,6 +2904,11 @@ window.__ModuleLoader__.load({
           MEDIA_WECHAT_KIND,
           MEDIA_MOMENT_KIND,
           UNIFIED_CSS,
+          HOME_ROOMS,
+          OUT_ROOMS,
+          RoomGrid,
+          renderSpaceTab,
+          renderMemoryTab,
           UnifiedStatusBar,
           SlenderPhone,
           PolaroidPhotoCard,

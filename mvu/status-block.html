@@ -205,7 +205,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     <div class="rel-col">
       <div class="rel-top">
         <span class="pill pill-rose" id="h-stage">阶段 1/4 · 陌生合租</span>
-        <span class="pill" id="h-mood">心境：礼貌克制</span>
       </div>
       <div>
         <div class="aff-meta">
@@ -224,7 +223,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     <button type="button" class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">概览</button>
     <button type="button" class="tab-btn" data-tab="space" role="tab" aria-selected="false">时空作息</button>
     <button type="button" class="tab-btn" data-tab="relation" role="tab" aria-selected="false">关系周期</button>
-    <button type="button" class="tab-btn" data-tab="memory" role="tab" aria-selected="false">记忆穿搭</button>
+    <button type="button" class="tab-btn" data-tab="memory" role="tab" aria-selected="false">日程穿搭</button>
   </div>
 
   <div class="body">
@@ -259,8 +258,8 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 
       <div class="card">
         <div class="card-hd">
-          <span>最近进展 · 衣着与约定</span>
-          <span class="card-sub" id="ov-mem-count">关键记忆 1 条</span>
+          <span>衣着与约定</span>
+          <span class="card-sub">跨日自动换装</span>
         </div>
         <p class="event-text" id="ov-event">等待 MVU 初始化…</p>
         <div class="outfit-tags" id="ov-outfit"></div>
@@ -313,33 +312,15 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
       </div>
     </div>
 
-    <!-- Tab 4: 记忆穿搭 -->
+    <!-- Tab 4: 日程穿搭 -->
     <div class="tab-pane" data-pane="memory">
       <div class="card">
         <div class="card-hd">
-          <span>最近事件</span>
-          <span class="card-sub" id="mem-time-tag">第 1 天 12:00</span>
-        </div>
-        <p class="event-text" id="mem-event">等待 MVU 初始化…</p>
-      </div>
-
-      <div class="card">
-        <div class="card-hd">
           <span>当前衣着与待办约定</span>
-          <span class="card-sub">跨日自动换装 / 剧情覆写</span>
+          <span class="card-sub" id="mem-time-tag">第 1 天 12:00</span>
         </div>
         <div class="outfit-tags" id="mem-outfit"></div>
         <div class="appt-box" id="mem-appt">待办约定：无</div>
-      </div>
-
-      <div class="card">
-        <details class="mem-details" open>
-          <summary>
-            <span>关键记忆时间线</span>
-            <span class="card-sub" id="mem-list-count">0 条</span>
-          </summary>
-          <ul class="mem-list" id="mem-list"></ul>
-        </details>
       </div>
     </div>
   </div>
@@ -614,25 +595,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     });
   }
 
-  function renderMemories(container, memories) {
-    container.replaceChildren();
-    var list = Array.isArray(memories) ? memories.filter(Boolean) : [];
-    if (!list.length) {
-      var empty = document.createElement('li');
-      empty.className = 'mem-item';
-      empty.textContent = '暂无关键记忆记录。';
-      container.appendChild(empty);
-      return 0;
-    }
-    list.forEach(function (item) {
-      var li = document.createElement('li');
-      li.className = 'mem-item';
-      li.textContent = String(item);
-      container.appendChild(li);
-    });
-    return list.length;
-  }
-
   function render() {
     var payload = Mvu.getMvuData({ type: 'message', message_id: 'latest' });
     var data = payload && payload.stat_data;
@@ -656,7 +618,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     var stageName = str(rel.关系阶段, '陌生合租');
     var aff = Math.max(0, Math.min(100, Number(rel.好感度) || 0));
     var cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限) || 25));
-    var mood = str(rel.林微心境, '礼貌克制');
     var cyclePhase = str(cyc.周期阶段, '平稳');
     var cycleDay = Number(cyc.周期天数) || 1;
     var delayNote = sch.陪伴延后说明 && sch.陪伴延后说明 !== '无' ? String(sch.陪伴延后说明) : '';
@@ -676,7 +637,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
     cycMini.className = 'pill' + (cyclePhase === '生理期' ? ' pill-rose' : cyclePhase === '经前敏感' ? ' pill-amber' : '');
 
     document.getElementById('h-stage').textContent = '阶段 ' + stageIdx + '/4 · ' + stageName;
-    document.getElementById('h-mood').textContent = '心境：' + mood;
     document.getElementById('h-aff-text').textContent = aff + ' / ' + cap + (aff >= cap && cap < 100 ? '（已达上限）' : '');
     document.getElementById('h-aff-bar').style.width = Math.min(100, aff) + '%';
     var capMark = document.getElementById('h-aff-cap');
@@ -709,7 +669,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 
     var eventText = str(mem.最近事件, '暂无最新事件');
     document.getElementById('ov-event').textContent = eventText;
-    document.getElementById('mem-event').textContent = eventText;
     document.getElementById('mem-time-tag').textContent = '第 ' + day + ' 天 ' + clock;
 
     renderOutfitTags(document.getElementById('ov-outfit'), ext.当前衣着简述);
@@ -728,10 +687,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
       memAppt.className = 'appt-box';
       memAppt.textContent = '待办约定：暂无';
     }
-
-    var memCount = renderMemories(document.getElementById('mem-list'), mem.关键记忆);
-    document.getElementById('ov-mem-count').textContent = '关键记忆 ' + memCount + ' 条';
-    document.getElementById('mem-list-count').textContent = memCount + ' 条';
 
     // Space & Schedule
     document.getElementById('sp-status').textContent = presence;

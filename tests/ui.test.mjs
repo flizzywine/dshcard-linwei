@@ -108,3 +108,78 @@ test('client.js 状态栏升级校验：统一展示「📅 日程与约定」�
     assert.ok(clientSource.includes(`'${badge}'`), `client.js 应支持动态状态徽标「${badge}」`)
   }
 })
+
+test('client.js 精简与自由真实地名回归：移除林微心境/关键记忆/固定外出格，并动态渲染列表外新地名卡片', () => {
+  const clientSource = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  assert.equal(clientSource.includes('林微心境'), false, 'client.js 不应再读取或渲染林微心境')
+  assert.equal(clientSource.includes('关键记忆'), false, 'client.js 不应再读取或渲染关键记忆')
+  assert.equal(clientSource.includes('心境：'), false, 'client.js 顶部不应再渲染心境胶囊')
+  assert.equal(clientSource.includes("'外出'"), false, 'client.js 城市室外不应包含固定「外出」格子')
+
+  const script = new vm.Script(clientSource, { filename: 'mvu-plugin/client.js' })
+  let loadedModule = null
+  script.runInNewContext({
+    window: { __ModuleLoader__: { load(def) { loadedModule = def } } },
+    document: undefined,
+  })
+  const h = (type, props, ...children) => ({
+    type,
+    props: props || {},
+    children: children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false),
+  })
+  const fakeReact = {
+    Fragment: 'Fragment',
+    createElement: h,
+    useState: init => [init, () => {}],
+    useEffect: () => {},
+    useCallback: fn => fn,
+    useRef: init => ({ current: init }),
+  }
+  const mod = loadedModule.factory(id => (id === 'react' ? fakeReact : null))
+  const { HOME_ROOMS, OUT_ROOMS, RoomGrid, renderMemoryTab } = mod.__test
+
+  assert.equal(HOME_ROOMS.includes('外出'), false)
+  assert.equal(OUT_ROOMS.includes('外出'), false)
+
+  const flattenText = node => {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(flattenText).join(' ')
+    return (node.children || []).map(flattenText).join(' ')
+  }
+
+  // 1) 两人都在常用地标内：城市室外仅渲染 4 张常用地标卡，无「外出」
+  const gridDefault = RoomGrid({ rooms: OUT_ROOMS, heroLoc: '客厅画架', linweiLoc: '街角咖啡馆' })
+  assert.equal(gridDefault.children.length, 4)
+  assert.equal(flattenText(gridDefault).includes('外出'), false)
+
+  // 2) 陈言与林微同在列表外新地名「市立美术馆」：动态多渲染 1 张卡片并同时标出陈言与林微
+  const gridSameCustom = RoomGrid({ rooms: OUT_ROOMS, heroLoc: '市立美术馆', linweiLoc: '市立美术馆' })
+  assert.equal(gridSameCustom.children.length, 5)
+  const museumCell = gridSameCustom.children[4]
+  assert.equal(museumCell.props.className, 'lw-room-cell has-both')
+  assert.ok(flattenText(museumCell).includes('市立美术馆'))
+  assert.ok(flattenText(museumCell).includes('陈言'))
+  assert.ok(flattenText(museumCell).includes('林微'))
+
+  // 3) 两人分别在不同新地名（江边 vs 火锅店）：动态多渲染 2 张卡片分别标注
+  const gridSplitCustom = RoomGrid({ rooms: OUT_ROOMS, heroLoc: '江边', linweiLoc: '火锅店' })
+  assert.equal(gridSplitCustom.children.length, 6)
+  assert.equal(gridSplitCustom.children[4].props.className, 'lw-room-cell has-hero')
+  assert.ok(flattenText(gridSplitCustom.children[4]).includes('江边'))
+  assert.equal(gridSplitCustom.children[5].props.className, 'lw-room-cell has-linwei')
+  assert.ok(flattenText(gridSplitCustom.children[5]).includes('火锅店'))
+
+  // 4) 日程穿搭页签仅保留日程与当前衣着，不再渲染关键记忆区块
+  const memTabTree = renderMemoryTab({
+    day: '1',
+    clock: '12:00',
+    ext: { 当前衣着简述: '奶白针织开衫' },
+    pendingAppointments: [],
+    completedAppointments: [],
+    apptText: '',
+  })
+  const memTabText = flattenText(memTabTree)
+  assert.ok(memTabText.includes('当前衣着'))
+  assert.equal(memTabText.includes('关键记忆'), false)
+})

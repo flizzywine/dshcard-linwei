@@ -440,12 +440,10 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const stageName = str(rel.关系阶段, '陌生合租')
   const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
   const cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限 ?? 25)))
-  const mood = str(rel.林微心境, '礼貌克制')
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
   const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
   const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
-  const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
   const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
     ? apptPayload.completedAppointments
@@ -490,8 +488,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
             h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
         h('div', { className: 'lw-rel-col' },
           h('div', { className: 'lw-rel-top' },
-            h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`),
-            h('span', { className: 'lw-pill' }, `心境：${mood}`)),
+            h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`)),
           h('div', null,
             h('div', { className: 'lw-aff-meta' },
               h('span', null, '♥ 好感度'),
@@ -506,7 +503,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
           ['overview', '概览'],
           ['space', '时空作息'],
           ['relation', '关系周期'],
-          ['memory', '记忆穿搭'],
+          ['memory', '日程穿搭'],
           ['phone', '随身手机'],
         ].map(([id, label]) => h('button', {
           key: id,
@@ -548,7 +545,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
             : tab === 'relation'
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
+                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText })
                 : h(SlenderPhone, {
                     ui,
                     gameId,
@@ -612,6 +609,11 @@ function createLinweiClientPlugin() {
       MEDIA_WECHAT_KIND,
       MEDIA_MOMENT_KIND,
       UNIFIED_CSS,
+      HOME_ROOMS,
+      OUT_ROOMS,
+      RoomGrid,
+      renderSpaceTab,
+      renderMemoryTab,
       UnifiedStatusBar,
       SlenderPhone,
       PolaroidPhotoCard,

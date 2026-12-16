@@ -1,4 +1,4 @@
-// 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 记忆穿搭）
+// 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 日程穿搭）
 
 function renderOverviewTab({
   ext,
@@ -125,7 +125,7 @@ function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensati
         quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
 }
 
-function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories }) {
+function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText }) {
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -145,15 +145,5 @@ function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppoin
       h(OutfitTags, { text: ext.当前衣着简述 }),
       apptText && pendingAppointments.length === 0
         ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
-        : null),
-
-    h('div', { className: 'lw-card' },
-      h('details', { className: 'lw-mem-details', open: true },
-        h('summary', null,
-          h('span', null, '关键记忆时间线'),
-          h('span', { className: 'lw-card-sub' }, `${memories.length} 条`)),
-        h('ul', { className: 'lw-mem-list' },
-          memories.length === 0
-            ? h('li', { className: 'lw-mem-item' }, '暂无关键记忆记录。')
-            : memories.map((item, i) => h('li', { key: `m${i}`, className: 'lw-mem-item' }, String(item)))))))
+        : null))
 }

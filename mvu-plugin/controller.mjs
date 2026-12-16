@@ -14,7 +14,6 @@ export const VALID_SCENE_LOCATIONS = Object.freeze([
   '街区商店',
   '公司',
   '晚风游乐场',
-  '外出',
 ])
 const VALID_SCENE_LOCATION_SET = new Set(VALID_SCENE_LOCATIONS)
 const LOCATION_PATHS = new Set(['/时空/主角位置', '/时空/林微位置'])
@@ -31,7 +30,6 @@ export const STAGE_CONFIG = Object.freeze({
 
 export const DEFAULT_TURN_MINUTES = 2
 export const INITIAL_CYCLE_DAY = 27
-export const KEY_MEMORY_MAX_ITEMS = 10
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
 export const DAILY_AFFECTION_GAIN_CAP = 5
@@ -685,17 +683,12 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   next.关系.阶段索引 = 1
   next.关系.关系阶段 = STAGE_CONFIG[1].name
   next.关系.阶段好感上限 = STAGE_CONFIG[1].cap
-  next.关系.林微心境 = '放松温和'
   next.关系.当前阶段任务.好感达标 = false
   next.关系.当前阶段任务.破冰谈心 = false
   next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
   next.关系.当前阶段任务.真诚安抚烦恼 = false
   next.关系.当前阶段任务.正式告白回应 = false
 
-  next.记忆与扩展.关键记忆 = [
-    '初见合租：第1天12:00在客厅画架旁初次对作息',
-    '日常熟络：合租前三天相处顺利，彼此加了微信常随手聊日常',
-  ]
   next.记忆与扩展.预留扩展.当前衣着简述 = NORMAL_OUTFITS[1]
 
   next.系统门控.应当注入时空 = true
@@ -738,17 +731,12 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.关系.阶段索引 = 2
   next.关系.关系阶段 = STAGE_CONFIG[2].name
   next.关系.阶段好感上限 = STAGE_CONFIG[2].cap
-  next.关系.林微心境 = '放松温和'
   next.关系.当前阶段任务.好感达标 = false
   next.关系.当前阶段任务.破冰谈心 = false
   next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
   next.关系.当前阶段任务.真诚安抚烦恼 = false
   next.关系.当前阶段任务.正式告白回应 = false
 
-  next.记忆与扩展.关键记忆 = [
-    '初见合租：第1天12:00在客厅画架旁初次对作息',
-    '渐渐熟络：合租第五天，彼此作息已经合拍，约好中午一起在客厅吃午饭、晚饭后去江边散步',
-  ]
   next.记忆与扩展.预留扩展.当前衣着简述 = isPeriod ? PERIOD_OUTFITS[0] : NORMAL_OUTFITS[2]
 
   next.系统门控.应当注入时空 = true
@@ -758,115 +746,6 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.系统门控.今日好感统计日 = day
 
   return next
-}
-
-const KEY_MEMORY_PATH = '/记忆与扩展/关键记忆'
-
-function isKeyMemoryPath(path) {
-  const ptr = normalizePointer(path)
-  return ptr === KEY_MEMORY_PATH || ptr.startsWith(`${KEY_MEMORY_PATH}/`)
-}
-
-function flattenKeyMemoryValues(value, out = []) {
-  if (Array.isArray(value)) {
-    for (const item of value) flattenKeyMemoryValues(item, out)
-  } else if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed) out.push(trimmed)
-  }
-  return out
-}
-
-function cleanKeyMemoryList(list) {
-  const flat = flattenKeyMemoryValues(list)
-  const deduped = []
-  const seen = new Set()
-  for (const item of flat) {
-    if (seen.has(item)) continue
-    seen.add(item)
-    deduped.push(item)
-  }
-  return deduped.slice(-KEY_MEMORY_MAX_ITEMS)
-}
-
-function isSameStringArray(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-  for (let i = 0; i < a.length; i += 1) {
-    if (typeof a[i] !== 'string' || a[i] !== b[i]) return false
-  }
-  return true
-}
-
-/**
- * [关键记忆数组规范化]
- * 优雅兼容并清洗 LLM 对 /记忆与扩展/关键记忆 的常见误写：
- * - add /stat_data/记忆与扩展/关键记忆/-、add .../2、insert .../2、单字符串 replace、或误套二维数组 [["..."]]；
- * - 统一折叠转换为合法的扁平字符串数组 replace（去重、去空、保留最新 10 条），
- *   彻底避免数组语法细节触发分段回滚或二维数组结构畸变。
- */
-export function normalizeKeyMemoryOperations({ state, operations = [] } = {}) {
-  if (!Array.isArray(operations) || !operations.some(op => isKeyMemoryPath(op?.path))) {
-    return Array.isArray(operations) ? operations : []
-  }
-
-  const rawCurrent = state?.记忆与扩展?.关键记忆
-  let working = cleanKeyMemoryList(rawCurrent)
-  const nonMemoryOps = []
-  let insertPos = -1
-
-  for (const op of operations) {
-    if (!isKeyMemoryPath(op?.path)) {
-      nonMemoryOps.push(op)
-      continue
-    }
-    if (insertPos === -1) insertPos = nonMemoryOps.length
-    const ptr = normalizePointer(op.path)
-    if (ptr === KEY_MEMORY_PATH) {
-      if (op.op === 'remove') {
-        working = []
-      } else if (op.op === 'replace') {
-        if (Array.isArray(op.value)) {
-          working = flattenKeyMemoryValues(op.value)
-        } else {
-          working.push(...flattenKeyMemoryValues(op.value))
-        }
-      } else {
-        working.push(...flattenKeyMemoryValues(op.value))
-      }
-      continue
-    }
-
-    const seg = ptr.slice(KEY_MEMORY_PATH.length + 1).split('/')[0]
-    if (op.op === 'remove') {
-      if (/^\d+$/.test(seg)) {
-        const idx = Number(seg)
-        if (idx >= 0 && idx < working.length) working.splice(idx, 1)
-      }
-      continue
-    }
-
-    const items = flattenKeyMemoryValues(op.value)
-    if (op.op === 'replace' && /^\d+$/.test(seg)) {
-      const idx = Number(seg)
-      if (idx >= 0 && idx < working.length) working.splice(idx, 1, ...items)
-      else working.push(...items)
-    } else if (/^\d+$/.test(seg)) {
-      const idx = Math.max(0, Math.min(working.length, Number(seg)))
-      working.splice(idx, 0, ...items)
-    } else {
-      working.push(...items)
-    }
-  }
-
-  const normalized = cleanKeyMemoryList(working)
-  if (!isSameStringArray(rawCurrent, normalized)) {
-    nonMemoryOps.splice(insertPos, 0, {
-      op: 'replace',
-      path: '/stat_data/记忆与扩展/关键记忆',
-      value: normalized,
-    })
-  }
-  return nonMemoryOps
 }
 
 const LOCATION_ALIAS_RULES = Object.freeze([
@@ -884,9 +763,10 @@ const LOCATION_ALIAS_RULES = Object.freeze([
 ])
 
 /**
- * [地点口语同义词/模糊简称归一化]
- * 仅对不在合法枚举（VALID_SCENE_LOCATIONS）内的字符串做安全映射，已是合法枚举的值保持原样；
- * 未命中任何明确同义词规则的未知字符串原样返回，交由引擎 $meta.limits 严格校验。
+ * [地点口语同义词归一化与自由真实地名保留]
+ * 1) 已在常用地标（VALID_SCENE_LOCATIONS）内的标准名保持原样；
+ * 2) 命中口语同义词/模糊简称（如「咖啡屋/咖啡店」「便利店/超市」「游乐园」「厨房」「办公室/工位」）时安全映射为对应常用地标名；
+ * 3) 未命中同义词规则的新真实地名（如「市立美术馆」「江边」「火锅店」）原样保留（仅去首尾空白），支持自由真实地点。
  */
 export function normalizeSceneLocation(rawValue) {
   if (typeof rawValue !== 'string') return rawValue
@@ -896,13 +776,13 @@ export function normalizeSceneLocation(rawValue) {
   for (const rule of LOCATION_ALIAS_RULES) {
     if (rule.pattern.test(trimmed)) return rule.target
   }
-  return rawValue
+  return trimmed
 }
 
 /**
  * [位置操作归一化]
- * 在 modulate 阶段拦截 /时空/主角位置 与 /时空/林微位置 的非精确口语简称（如「咖啡屋」「咖啡店」「便利店」「厨房」「工位」等），
- * 安全归一化为合法枚举名，避免被 strictSet / $meta.limits 拒收或触发回退。
+ * 在 modulate 阶段拦截 /时空/主角位置 与 /时空/林微位置 的口语简称（如「咖啡屋」「咖啡店」「便利店」「厨房」「工位」等），
+ * 归一化为常用地标名，同时对列表外的新真实地名（如「市立美术馆」「江边」「火锅店」）原样保留。
  */
 export function normalizeLocationOperations({ operations = [] } = {}) {
   if (!Array.isArray(operations) || !operations.some(op => LOCATION_PATHS.has(normalizePointer(op?.path)))) {
@@ -982,12 +862,8 @@ export function createLinweiMvuController() {
     hideDirectoryFromForeground: true,
     modulate(ctx) {
       const res = modulateAffectionProposal(ctx)
-      const memNormalized = normalizeKeyMemoryOperations({
-        state: ctx?.state,
-        operations: Array.isArray(res?.operations) ? res.operations : [],
-      })
       const locNormalized = normalizeLocationOperations({
-        operations: memNormalized,
+        operations: Array.isArray(res?.operations) ? res.operations : [],
       })
       const elapsedNormalized = normalizeElapsedMinutesOperations({
         baseline: ctx?.baseline,

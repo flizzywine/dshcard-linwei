@@ -178,8 +178,8 @@ function TaskList({ list }) {
 function RoomGrid({ rooms, heroLoc, linweiLoc }) {
   const list = rooms.slice()
   if (rooms === OUT_ROOMS) {
-    if (heroLoc && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
-    if (linweiLoc && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
+    if (heroLoc && heroLoc !== '—' && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
+    if (linweiLoc && linweiLoc !== '—' && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
   }
   return h('div', { className: 'lw-room-grid' },
     list.map(room => {
