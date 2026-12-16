@@ -124,7 +124,7 @@ async function createTavernClient(endpoint, fetchImpl = fetch) {
     }
   }
 
-  return async function request(route, body, { binary = false } = {}) {
+  async function request(route, body, { binary = false } = {}) {
     const target = `${endpoint.origin}/api/dsh-tavern/${route}`
     const headers = {
       Origin: endpoint.origin,
@@ -150,6 +150,34 @@ async function createTavernClient(endpoint, fetchImpl = fetch) {
     }
     return result
   }
+  request.script = async url => {
+    const target = new URL(url, endpoint.origin)
+    if (target.origin !== endpoint.origin || !target.pathname.startsWith('/plugins/')) {
+      throw new Error('插件脚本地址异常')
+    }
+    const response = await fetchImpl(target, {
+      headers: { cookie: cookieHeader() }, redirect: 'error', signal: AbortSignal.timeout(15000),
+    })
+    if (!response.ok) throw new Error(`读取插件脚本失败（HTTP ${response.status}）`)
+    return response.text()
+  }
+  return request
+}
+
+// 单独加载与整页首包使用不同的版本 URL。同名插件已注册不代表两个入口都更新了。
+export async function verifyClient(request, source) {
+  const id = 'linwei-mvu-controller'
+  const { graph, settled } = await request('pagePluginGraph', {})
+  const entry = graph?.entries?.find(item => item.id === id)
+  const batch = graph?.batches?.find(item => item.entries.includes(id))
+  if (!settled || !entry?.url || !batch?.url) throw new Error('林微客户端尚未就绪')
+  for (const item of [entry, batch]) {
+    if (!(await request.script(item.url)).includes(source)) {
+      throw new Error(`林微${item === entry ? '单独脚本' : '页面首包'}与本次构建不符（${item.rev}）`)
+    }
+  }
+  return { entry: entry.rev, batch: batch.rev }
+
 }
 
 export async function hotPushCard({
@@ -182,6 +210,12 @@ export async function hotPushCard({
     })
     committed = true
 
+    let revisions
+    try {
+      revisions = await verifyClient(request, await readFile(path.join(repoRoot, 'mvu-plugin/client.js'), 'utf8'))
+    } catch (error) {
+      throw new Error(`卡已覆盖，客户端校验失败：${error.message}`)
+    }
     const card = imported?.card || {}
     const elapsedMs = Date.now() - startedAt
     const pluginNames = Array.isArray(card.plugins) ? card.plugins.map(p => p.name).filter(Boolean) : []
@@ -192,6 +226,8 @@ export async function hotPushCard({
         `  覆盖路径：${card.path || replacePath}${card.updated ? ' [updated]' : ''}`,
         `  卡名版本：${card.name || preview?.card?.name || archiveName} (${preview?.card?.version || 'latest'})`,
         `  卡内插件：${pluginNames.length ? pluginNames.join('、') : '无'}${card.pluginError ? `（异常：${card.pluginError}）` : '（已启用）'}`,
+        `  客户端已校验：单独脚本 ${revisions.entry}，页面首包 ${revisions.batch}`,
+        '  已打开的页面请先保存草稿，刷新网页再打开原局。同页新开不会重新加载旧版插件。',
         card.backupPath ? `  自动备份：${card.backupPath}` : null,
       ]
         .filter(Boolean)

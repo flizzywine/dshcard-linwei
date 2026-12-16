@@ -2,6 +2,7 @@
 // 一键打包《同居女友（林微）· MVU》为带内嵌程序控制插件的标准 .dshcard 卡包：
 //   node build-mvu.mjs [输出路径(.dshcard 或 .json)]
 // 打包前会自动按顺序拼装 mvu-plugin/ui/*.js 生成运行时单文件 mvu-plugin/client.js（不将 ui/ 散文件打入 .dshcard）。
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,6 +42,7 @@ export async function assembleClientBundle() {
     parts.push(`    // --- module: ui/${file} ---\n${indentBlock(raw, 4)}`)
   }
 
+  const revision = createHash('sha256').update(parts.join('\n\n')).digest('hex').slice(0, 12)
   const assembled = [
     '// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.',
     `// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（${CLIENT_UI_MODULES.join(', ')}）。`,
@@ -51,6 +53,7 @@ export async function assembleClientBundle() {
     "    const React = require('react')",
     '    const { useState, useEffect, useRef } = React',
     '    const h = React.createElement',
+    `    const CLIENT_REVISION = '${revision}'`,
     '',
     parts.join('\n\n'),
     '',

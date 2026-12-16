@@ -493,7 +493,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const quietSensation = !sensation || sensation === '平稳'
 
   return h('div', { className: 'lw-panel-root' },
-    h('div', { className: 'lw-panel', role: 'region', 'aria-label': '同居女友状态与随身手机' },
+    h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '同居女友状态与随身手机' },
       // Header
       h('div', { className: 'lw-hero' },
         h('div', { className: 'lw-clock-col' },
