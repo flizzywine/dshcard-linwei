@@ -188,16 +188,16 @@ function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock })
   const items = Array.isArray(list) ? list.filter(Boolean) : []
   const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
   return h(React.Fragment, null,
-    items.length === 0 && !completed.length && !scenes.length
-      ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
-      : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-          items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
     scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
       h('div', { className: 'lw-card-hd' }, '场景预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
       h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
         h('li', { key: item.id, className: 'lw-appt-row' },
           h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-          h('span', { className: 'lw-appt-title' }, item.title))))),
+          h('span', { className: 'lw-appt-title', title: item.title }, item.title))))),
+    items.length === 0 && !completed.length && !scenes.length
+      ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
+      : items.length > 0 && h('ul', { className: 'lw-appt-list' },
+          items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
     completed.length > 0
       ? h('details', { className: 'lw-appt-done-details' },
           h('summary', { className: 'lw-appt-done-summary' },

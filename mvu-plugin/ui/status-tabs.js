@@ -15,6 +15,16 @@ function renderOverviewTab({
   return h(React.Fragment, null,
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
+        h('span', null, '📅 日程与约定'),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
+      h(AppointmentList, {
+        list: pendingAppointments, scenes,
+        completedList: completedAppointments,
+        nowDay: Number(day) || 1,
+        nowClock: clock,
+      })),
+    h('div', { className: 'lw-card' },
+      h('div', { className: 'lw-card-hd' },
         h('span', null, '空间与在场'),
         h('span', { className: 'lw-card-sub' }, presence === '同处一室' ? '同处一室 · 可当面互动' : `${presence} · 非同室`)),
       h('div', { className: 'lw-ov-loc' },
@@ -29,18 +39,7 @@ function renderOverviewTab({
       h('div', { className: 'lw-card-hd' },
         h('span', null, '当前阶段任务'),
         h('span', { className: 'lw-card-sub' }, `${doneCount}/${tasks.length} 已达成`)),
-      h(TaskList, { list: tasks })),
-
-    h('div', { className: 'lw-card' },
-      h('div', { className: 'lw-card-hd' },
-        h('span', null, '📅 日程与约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
-      h(AppointmentList, {
-        list: pendingAppointments, scenes,
-        completedList: completedAppointments,
-        nowDay: Number(day) || 1,
-        nowClock: clock,
-      }),
+      h(TaskList, { list: tasks }),
       h(OutfitTags, { text: ext.当前衣着简述 })))
 }
 

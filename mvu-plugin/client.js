@@ -385,6 +385,9 @@ window.__ModuleLoader__.load({
     .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
     .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
     .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
+    .lw-appt-preview .lw-appt-row { flex-wrap: nowrap; }
+    .lw-appt-preview .lw-appt-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lw-appt-preview .lw-appt-time { flex-shrink: 0; }
     .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
     .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
     .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -1398,16 +1401,16 @@ window.__ModuleLoader__.load({
       const items = Array.isArray(list) ? list.filter(Boolean) : []
       const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
       return h(React.Fragment, null,
-        items.length === 0 && !completed.length && !scenes.length
-          ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
-          : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-              items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
         scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
           h('div', { className: 'lw-card-hd' }, '场景预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
           h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
             h('li', { key: item.id, className: 'lw-appt-row' },
               h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-              h('span', { className: 'lw-appt-title' }, item.title))))),
+              h('span', { className: 'lw-appt-title', title: item.title }, item.title))))),
+        items.length === 0 && !completed.length && !scenes.length
+          ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
+          : items.length > 0 && h('ul', { className: 'lw-appt-list' },
+              items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
         completed.length > 0
           ? h('details', { className: 'lw-appt-done-details' },
               h('summary', { className: 'lw-appt-done-summary' },
@@ -1495,6 +1498,16 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
+            h('span', null, '📅 日程与约定'),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
+          h(AppointmentList, {
+            list: pendingAppointments, scenes,
+            completedList: completedAppointments,
+            nowDay: Number(day) || 1,
+            nowClock: clock,
+          })),
+        h('div', { className: 'lw-card' },
+          h('div', { className: 'lw-card-hd' },
             h('span', null, '空间与在场'),
             h('span', { className: 'lw-card-sub' }, presence === '同处一室' ? '同处一室 · 可当面互动' : `${presence} · 非同室`)),
           h('div', { className: 'lw-ov-loc' },
@@ -1509,18 +1522,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-card-hd' },
             h('span', null, '当前阶段任务'),
             h('span', { className: 'lw-card-sub' }, `${doneCount}/${tasks.length} 已达成`)),
-          h(TaskList, { list: tasks })),
-
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
-          h(AppointmentList, {
-            list: pendingAppointments, scenes,
-            completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
-          }),
+          h(TaskList, { list: tasks }),
           h(OutfitTags, { text: ext.当前衣着简述 })))
     }
 

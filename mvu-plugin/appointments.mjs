@@ -25,10 +25,21 @@ export function migrate(raw = {}) {
     items.push({ ...old, kind, source: kind, status })
   }
   return { version: 3, nextSeq: raw.nextSeq || 1, stage: raw.stage, through: raw.through || 0,
-    processed: raw.processed, items }
+    processed: raw.processed, cursor: raw.cursor, items }
 }
 
-// 每局每天独立抽签，读面板、重试、回退均不重掷。只重排尚未发生且未经 Agent 编辑的底稿。
+const previewSize = 5
+const sceneLabel = item => (item.title.split(/[：。；（]/)[0] || item.title).slice(0, 18)
+function futureScenes(state, now) {
+  const seen = new Set()
+  return pending(state, now).filter(i => {
+    if (i.kind !== 'scene' || at(i) <= at(now) || seen.has(sceneLabel(i))) return false
+    seen.add(sceneLabel(i))
+    return true
+  })
+}
+
+// 游标独立于改期后的时间和有限历史。旧版 through 只表示已抽过的天数。
 export function draft(raw, { day, clock, stage, gameId }) {
   const state = migrate(raw)
   const now = at({ day, clock })
@@ -36,20 +47,32 @@ export function draft(raw, { day, clock, stage, gameId }) {
     state.items = state.items.filter(i => !i.draft || i.status !== 'pending' || at(i) <= now)
     state.stage = stage
     state.through = day - 1
+    state.cursor = undefined
   }
-  for (let d = Math.max(day, state.through + 1); d <= day + 2; d++) {
+  const future = futureScenes(state, { day, clock })
+  const reserved = new Set(future.map(sceneLabel))
+  const retired = new Set(state.items.filter(i => i.kind === 'scene' && i.status !== 'pending')
+    .sort(chronological).slice(-previewSize).map(sceneLabel))
+  let cursor = Math.max(now, state.cursor ?? ((state.through + 1) * 1440 - 1),
+    ...future.filter(i => i.draft).map(at))
+  // 每天随机保留两到三个时段。仅追加缺口，避开约定和最近的题材。
+  for (let d = Math.floor(cursor / 1440); reserved.size < previewSize; d++) {
     const draw = key => parseInt(computeTextDigest([gameId, stage, d, key].join(':')).slice(0, 8), 16) / 2 ** 32
-    const recent = new Set(state.items.filter(i => i.day >= d - 2).map(i => i.title))
-    const choices = pools[stage - 1].filter(title => !recent.has(title))
-    for (let slot = 0; slot < 3 && choices.length; slot++) {
+    const skip = Math.floor(draw('rest') * 4)
+    const recent = new Set(state.items.filter(i => i.day >= d - 2 && i.day <= d).map(i => i.title))
+    const choices = pools[stage - 1].filter(title => !recent.has(title) && !reserved.has(title) && !retired.has(title))
+    for (let slot = 0; slot < 3 && choices.length && reserved.size < previewSize; slot++) {
+      if (slot === skip) continue
       const time = formatClockMinutes(480 + slot * 300 + Math.floor(draw('time' + slot) * 42) * 5)
       const item = { id: 'd' + [stage, d, slot].join('-'), day: d, time, kind: 'scene', source: 'scene',
         draft: true, status: 'pending', location: '' }
-      if (at(item) < now || state.items.some(i => i.id === item.id || (i.status === 'pending' && at(i) === at(item)))) continue
+      if (at(item) <= cursor || state.items.some(i => i.id === item.id ||
+        (i.status === 'pending' && Math.abs(at(i) - at(item)) < 60))) continue
       item.title = choices.splice(Math.floor(draw(slot) * choices.length), 1)[0]
+      reserved.add(item.title)
       state.items.push(item)
+      state.cursor = cursor = at(item)
     }
-    state.through = d
   }
   // 旧轮完整快照仍可回看。限制滚动副本大小，始终保留有效约定。
   const active = pending(state, { day, clock })
@@ -111,11 +134,14 @@ function scheduleTool(state, now, evidence) {
 
 export function reminder(state, now) {
   const items = pending(state, now)
-  const next = items.find(i => at(i) >= at(now) - 30)
+  const scenes = futureScenes(state, now).slice(0, 3)
+  const appointment = items.find(i => i.kind === 'appointment' && at(i) >= at(now) - 30)
+  const describe = i => `第${i.day}天 ${i.time} ${i.kind === 'scene' ? sceneLabel(i) : i.title.slice(0, 32)}`
   return [
     '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。约好见面不等于已出发，不替玩家赴约、出门或回应。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，主动略过空白，明确新时间地点，展开下一幕，必要时跨夜。',
     now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
-    next && `仅供自然衔接的${next.kind === 'scene' ? '可选机会' : '已有约定'}：第${next.day}天 ${next.time} ${next.title} ${next.location || ''}。不要提前播报或强行赴约，不代写玩家行动，不预定反应、关系或结果。`,
+    appointment && `已有约定：${describe(appointment)} ${appointment.location || ''}。注意留出时间，勿代替玩家赴约。`,
+    scenes.length && `仅在需要转场时参考，最近可选：${describe(scenes[0])}。后续备选：${scenes.slice(1).map(describe).join('、')}。可以全部跳过，不提前播报、不串联赶场、不预定行动、反应、关系或结果。`,
   ].filter(Boolean).join('\n')
 }
 const AFTERNOON_PHONE_FALLBACK_TIME = Object.freeze({
@@ -148,8 +174,14 @@ export function registerLinweiAppointmentsModule(ctx) {
   async function load(gameId, turn) {
     if (turn < 1) return
     const record = await tavern.readOutput({ gameId, turn, plugin, name })
-    // publishOutput 由宿主取当前版本键。若恰逢换版，拒读错绑的旧任务产物。
+    // 分叉会重映射宿主版本键，正文不变。旧版无摘要时仅接受连续多轮一起换键的副本。
     if (record?.value?.processed && record.textVersion && record.value.processed !== record.textVersion) {
+      if (record.value.sourceDigest) {
+        if (record.value.sourceDigest === await timeline.readTurnSourceDigest(gameId, record.turn)) return record.value
+      } else if (record.turn > 1) {
+        const prior = await tavern.readOutput({ gameId, turn: record.turn - 1, plugin, name })
+        if (prior?.textVersion && prior.value?.processed && prior.textVersion !== prior.value.processed) return record.value
+      }
       return load(gameId, record.turn - 1)
     }
     if (record?.turn === turn || record?.value?.version === 3) return record.value
@@ -181,13 +213,23 @@ export function registerLinweiAppointmentsModule(ctx) {
     const request = await tavern.getRequestContext({ gameId, turn })
     const previous = turn > 1 ? await tavern.getTurn({ gameId, turn: turn - 1 }) : null
     const start = await context(gameId, Math.max(1, turn - 1))
-    const state = draft(raw || draft(undefined, start), now)
+    const baseline = draft(raw || draft(undefined, start), now)
+    let state = structuredClone(baseline)
     if (signal.aborted) return
-    const result = await tavern.runTask({
-      gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', system, signal, tools: [scheduleTool(state, now, [request?.input, text].join('\n'))],
-      prompt: JSON.stringify({ 本轮开始: start.gameTime, 本轮结束: now.gameTime, 结束时星期: now.weekday, 关系阶段: now.stage,
-        上一幕: previous?.text?.slice(-1200), 玩家输入: request?.input, 已完成正文: text }),
-    })
+    let result
+    try {
+      result = await tavern.runTask({
+        gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', system, signal, tools: [scheduleTool(state, now, [request?.input, text].join('\n'))],
+        prompt: JSON.stringify({ 本轮开始: start.gameTime, 本轮结束: now.gameTime, 结束时星期: now.weekday, 关系阶段: now.stage,
+          上一幕: previous?.text?.slice(-1200), 玩家输入: request?.input, 已完成正文: text }),
+      })
+      state = draft(state, now)
+    } catch (error) {
+      if (signal.aborted) return
+      state = baseline
+      ctx.logger?.warn?.('日程调整失败，保留程序底稿', error)
+    }
+    state.sourceDigest = await timeline.readTurnSourceDigest(gameId, turn)
     if (await timeline.readTurnTextVersion(gameId, turn) !== textVersion || signal.aborted) return
     state.processed = textVersion
     state.processedTurn = turn
@@ -210,7 +252,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     const state = draft(await load(gameId, target), nowContext)
     const upcoming = pending(state, nowContext)
     return { ok: true, turn: target, latestTurn: head.turn, isLatest: target === head.turn,
-      nowContext, scenes: upcoming.filter(i => i.kind === 'scene' && i.draft),
+      nowContext, scenes: futureScenes(state, nowContext).slice(0, previewSize).map(i => ({ ...i, title: sceneLabel(i) })),
       appointments: upcoming.filter(i => i.kind === 'appointment'),
       completedAppointments: state.items.filter(i => i.status === 'completed' && i.kind === 'appointment').sort(chronological) }
   })

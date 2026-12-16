@@ -374,6 +374,9 @@ const UNIFIED_CSS = `
 .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
 .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
 .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
+.lw-appt-preview .lw-appt-row { flex-wrap: nowrap; }
+.lw-appt-preview .lw-appt-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-appt-preview .lw-appt-time { flex-shrink: 0; }
 .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }

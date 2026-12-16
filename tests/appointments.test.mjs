@@ -5,15 +5,15 @@ import { draft, edit, reminder, registerLinweiAppointmentsModule } from '../mvu-
 const now = { gameId: 'a', day: 1, clock: '07:00', stage: 1 }
 const add = { action: 'add', kind: 'appointment', day: 2, time: '17:00', title: '钟楼散步' }
 
-test('场景跨天、同局稳定、不同局随机、窗口去重，前台只披露最近一项', () => {
+test('场景跨天、同局稳定、不同局随机、窗口去重，前台只披露最近三项', () => {
   const state = draft(undefined, now)
-  assert.equal(new Set(state.items.map(i => i.title)).size, 9)
+  assert.equal(new Set(state.items.map(i => i.title)).size, 5)
   assert.deepEqual(draft(state, now), state)
   assert.notDeepEqual(draft(undefined, { ...now, gameId: 'b' }), state)
   const next = draft(state, { ...now, day: 2 })
-  assert.equal(new Set(next.items.filter(i => i.day >= 2).map(i => i.title)).size, 9)
+  assert.equal(new Set(next.items.filter(i => i.day >= 2).map(i => i.title)).size, 5)
   const text = reminder(state, now)
-  assert.deepEqual(state.items.filter(i => text.includes(i.title)), [state.items[0]])
+  assert.deepEqual(state.items.filter(i => text.includes(i.title)), state.items.slice(0, 3))
 })
 
 test('迁移旧局保留约定和历史，阶段更新仅替换未经编辑的未来场景', () => {
@@ -37,7 +37,7 @@ test('操作去重、改期、拒绝坏时间、完成与取消不复活', () =>
   assert.equal(edit(state, { action: 'update', id: item.id, time: '18:30' }, now).item.time, '18:30')
   edit(state, { action: 'cancel', id: item.id }, now)
   edit(state, { action: 'complete', id: state.items[0].id }, now)
-  assert.equal(edit(draft(state, now), { action: 'list' }, now).items.length, 8)
+  assert.equal(edit(draft(state, now), { action: 'list' }, now).items.length, 5)
 })
 
 function host() {
@@ -90,10 +90,14 @@ test('异步失败、重生成晚到不提交半成品，后续轮仍可执行',
   const { api, records, versions, run } = host()
   const original = api.runTask
   api.runTask = async task => { await original(task); throw Error('timeout') }
-  await assert.rejects(run(2), /timeout/)
+  await run(2)
+  const fallback = records.get('v2').value
+  assert.equal(fallback.items.length, 5)
+  assert.ok(fallback.items.every(i => i.kind === 'scene'))
+  versions[2] = 'late'
   api.runTask = async task => { await original(task); versions[2] = 'new' }
   await run(2)
-  assert.equal(records.size, 0)
+  assert.equal(records.size, 1)
   api.runTask = original
   await run(2)
   assert.ok(records.has('new'))
@@ -120,6 +124,8 @@ test('宿主取版本键时发生重生成，旧请求结果不可见', async ()
   const { api, records, run } = host()
   await run(2)
   records.get('v2').textVersion = 'different'
+  assert.equal((await api.view()).appointments.length, 1, '分叉正文相同，沿用约定')
+  api.getTurn = () => ({ text: '重生成的新正文', variables: { stat_data: {} } })
   assert.deepEqual((await api.view()).appointments, [])
 })
 
@@ -147,7 +153,7 @@ test('跨日只将起始时钟交给结算，独立任务同时接收起止日�
 test('开局直接预览底稿，逐轮复用独立成员，仅加载当前任务，旧局不要求已有成员绑定', async () => {
   const { api, calls, records, run } = host()
   const opening = await api.view()
-  assert.ok(opening.scenes.length >= 6)
+  assert.equal(opening.scenes.length, 5)
   assert.deepEqual(opening.appointments, [])
   assert.equal(calls.length, 0)
   assert.equal(records.size, 0)
@@ -164,4 +170,52 @@ test('开局直接预览底稿，逐轮复用独立成员，仅加载当前任�
   assert.deepEqual([...records.values()].map(r => r.value.traceSessionId), ['a:calendar', 'a:calendar'])
   assert.deepEqual((await api.view()).scenes, opening.scenes)
   assert.equal((await api.view()).appointments.length, 1)
+})
+
+test('连续取消和完成越过历史上限，补位不重排，不复用旧 id，跳时后仍有五条', () => {
+  let state = draft(undefined, now)
+  const retired = new Set()
+  for (let n = 0; n < 90; n++) {
+    const list = state.items.filter(i => i.status === 'pending')
+    assert.equal(new Set(list.map(i => i.title)).size, 5)
+    assert.ok(list.every(i => !retired.has(i.id)))
+    const id = list[0].id
+    retired.add(id)
+    edit(state, { action: n % 2 ? 'cancel' : 'complete', id }, now)
+    state = draft(JSON.parse(JSON.stringify(state)), now)
+    assert.deepEqual(state.items.filter(i => i.status === 'pending').slice(0, 4), list.slice(1))
+  }
+  const jumped = draft(state, { ...now, day: 300, clock: '23:59' })
+  assert.equal(jumped.items.filter(i => i.day > 300).length, 5)
+})
+
+test('旧窗口耗尽，代理取消、场景转约定后持久化五条，重读不重抽', async () => {
+  const { api, records, run } = host()
+  records.set('opening', { turn: 1, value: { stage: 1, through: 3, items: [] } })
+  api.runTask = async ({ tools: [tool] }) => {
+    const { items } = await tool.execute({ action: 'list' })
+    await tool.execute({ action: 'cancel', id: items[1].id })
+    await tool.execute({ ...add, action: 'update', confirmation: '确认', id: items[0].id })
+  }
+  await run(2)
+  const saved = records.get('v2').value
+  const scenes = saved.items.filter(i => i.kind === 'scene' && i.status === 'pending')
+  assert.equal(scenes.length, 5)
+  assert.deepEqual((await api.view()).scenes, scenes)
+  assert.equal((await api.view()).appointments[0].title, add.title)
+})
+
+test('旧局分叉连续重映射版本键仍保留约定，长场景仅披露短题', async () => {
+  const { api, records, run } = host()
+  await run(2)
+  await run(3)
+  for (const [key, record] of records) {
+    record.textVersion = 'fork-' + key
+    delete record.value.sourceDigest
+  }
+  records.get('v3').value.items.find(i => i.draft).title = '楼道停水通知：尚未发生的后续反应'
+  const view = await api.view()
+  assert.equal(view.appointments.length, 1)
+  assert.equal(view.scenes[0].title, '楼道停水通知')
+  assert.doesNotMatch(await api.section({ gameId: 'a', turn: 4 }), /尚未发生的后续反应/)
 })
