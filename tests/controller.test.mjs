@@ -2314,12 +2314,12 @@ test('真实引擎旧存档无缝迁移回归：旧 stat_data 缺少 /时空/林
   )
 })
 
-test('系统后指令 post_history_instructions 包含推进关系亲密发展的自然引导并保留既有约束', () => {
+test('系统后指令 post_history_instructions 精简为仅保留推进关系亲密发展的自然引导', () => {
   const card = buildMvuCard()
-  const phi = card.data.post_history_instructions
-  assert.ok(phi.includes('制造合理且自然的机会，推进两人关系亲密发展。'))
-  assert.ok(phi.includes('只输出纯文字剧情正文'))
-  assert.ok(phi.includes('严格遵守当前时空、林微在场状态、关系阶段与生理体感'))
+  assert.equal(
+    card.data.post_history_instructions,
+    '制造合理且自然的机会，推进两人关系亲密发展。',
+  )
 })
 
 test('位置同义词归一化（normalizeSceneLocation / normalizeLocationOperations）：口语简称安全映射，常用地标与列表外真实新地名原样保留', () => {

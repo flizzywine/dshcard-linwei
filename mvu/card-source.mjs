@@ -563,12 +563,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting],
       mes_example: '',
       system_prompt: '',
-      post_history_instructions: [
-        '只输出纯文字剧情正文（融合环境光影、神态微动作与林微的自然对话，节奏克制真实，约 100~260 字）。',
-        '严格遵守当前时空、林微在场状态、关系阶段与生理体感；平稳期不要刻意提生理周期；未同处一室时不要描写面对面接触。',
-        '制造合理且自然的机会，推进两人关系亲密发展。',
-        '状态块由程序读取 MVU 快照自动展示，变量由后台结算与轻量程序控制器维护；正文严禁输出状态栏、数值面板、HTML、代码块、UpdateVariable 或任何 JSON 协议文本。',
-      ].join('\n'),
+      post_history_instructions: '制造合理且自然的机会，推进两人关系亲密发展。',
       creator: 'DSH Tavern Prototype',
       character_version: '0.5.0-mvu-phone',
       creator_notes:
