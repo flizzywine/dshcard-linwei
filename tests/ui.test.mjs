@@ -182,4 +182,24 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   const memTabText = flattenText(memTabTree)
   assert.ok(memTabText.includes('当前衣着'))
   assert.equal(memTabText.includes('关键记忆'), false)
+
+  // 5) 纯文字照片框精简回归：仅保留简洁边框+「照片」淡色顶栏与正文描述，去掉 35mm / INSTANT · FILM / 实拍 / 取景框折线
+  const { PolaroidPhotoCard, UNIFIED_CSS } = mod.__test
+  const photoTree = PolaroidPhotoCard({
+    photo: '临窗木桌上摊着速写本与一杯冰美式',
+    gameTime: '第5天 11:50',
+    location: '街角咖啡馆',
+    variant: 'wechat',
+  })
+  const photoText = flattenText(photoTree)
+  assert.equal(photoTree.props.className, 'lw-polaroid')
+  assert.ok(photoText.includes('照片'))
+  assert.ok(photoText.includes('临窗木桌上摊着速写本与一杯冰美式'))
+  assert.ok(photoText.includes('街角咖啡馆 · 第5天 11:50'))
+  assert.equal(photoText.includes('35mm'), false)
+  assert.equal(photoText.includes('INSTANT'), false)
+  assert.equal(photoText.includes('实拍'), false)
+  assert.equal(photoText.includes('随手拍'), false)
+  assert.equal(UNIFIED_CSS.includes('.lw-vf-c'), false)
+  assert.equal(UNIFIED_CSS.includes('.lw-polaroid-film'), false)
 })

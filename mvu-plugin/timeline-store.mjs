@@ -6,7 +6,13 @@
 // - 宿主 getTurnState / getTurn / stat_data / 开场白预设 / gameTime 读取
 // - publishState 统一封装
 
+import { createHash } from 'node:crypto'
 import { OPENING_PRESET_DEFAULT, detectLinweiOpeningPreset } from './controller.mjs'
+
+export function computeTextDigest(rawText) {
+  if (typeof rawText !== 'string' || !rawText) return null
+  return createHash('sha256').update(rawText).digest('hex')
+}
 
 export function normalizeTextVersion(version) {
   return typeof version === 'string' && version ? version : null
@@ -150,6 +156,21 @@ export async function readTurnTextVersion(tavern, gameId, turn) {
   return null
 }
 
+export async function readTurnSourceDigest(tavern, gameId, turn) {
+  if (turn < 1 || typeof tavern?.getTurn !== 'function') return null
+  try {
+    const snap = await tavern.getTurn({ gameId, turn })
+    const raw =
+      typeof snap?.rawText === 'string' && snap.rawText
+        ? snap.rawText
+        : typeof snap?.text === 'string' && snap.text
+          ? snap.text
+          : ''
+    return computeTextDigest(raw)
+  } catch {}
+  return null
+}
+
 export async function publishPluginState(tavern, { gameId, channel, reason = 'update', turn = null, data = {} } = {}) {
   if (typeof tavern?.publishState !== 'function') return
   try {
@@ -176,6 +197,7 @@ export function createTimelineStore(tavern) {
     readOpeningTurnSafe: gameId => readOpeningTurnSafe(tavern, gameId),
     resolveOpeningPreset: gameId => resolveOpeningPreset(tavern, gameId),
     readTurnTextVersion: (gameId, turn) => readTurnTextVersion(tavern, gameId, turn),
+    readTurnSourceDigest: (gameId, turn) => readTurnSourceDigest(tavern, gameId, turn),
     publishState: ({ gameId, channel, reason = 'update', turn = null, data = {} }) =>
       publishPluginState(tavern, { gameId, channel, reason, turn, data }),
   }

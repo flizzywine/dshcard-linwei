@@ -550,91 +550,44 @@ window.__ModuleLoader__.load({
     .lw-msg-foot { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); padding: 0 2px; }
     .lw-unread-tag { color: var(--lp-warn); font-weight: 700; }
 
-    /* 纯文字拍立得照片卡 */
+    /* 极简纯文字照片框 */
     .lw-polaroid {
       width: 100%;
-      padding: 6px 6px 8px;
-      border-radius: 10px;
-      background: var(--lp-photo-frame-bg);
-      border: 1px solid var(--lp-photo-frame-border);
-      box-shadow: var(--lp-photo-frame-shadow);
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .lw-polaroid-frame {
-      position: relative;
-      padding: 9px 10px 11px;
-      border-radius: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
       background: var(--lp-photo-canvas-bg);
-      border: 1px solid var(--lp-photo-canvas-border);
-      overflow: hidden;
+      border: 1px solid var(--lp-photo-frame-border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
     }
-    .lw-vf-c {
-      position: absolute;
-      width: 7px;
-      height: 7px;
-      pointer-events: none;
-      border-color: var(--lp-photo-corner);
-      border-style: solid;
-      border-width: 0;
-    }
-    .lw-vf-c.tl { top: 4px; left: 4px; border-top-width: 1.2px; border-left-width: 1.2px; border-top-left-radius: 2px; }
-    .lw-vf-c.tr { top: 4px; right: 4px; border-top-width: 1.2px; border-right-width: 1.2px; border-top-right-radius: 2px; }
-    .lw-vf-c.bl { bottom: 4px; left: 4px; border-bottom-width: 1.2px; border-left-width: 1.2px; border-bottom-left-radius: 2px; }
-    .lw-vf-c.br { bottom: 4px; right: 4px; border-bottom-width: 1.2px; border-right-width: 1.2px; border-bottom-right-radius: 2px; }
-    .lw-polaroid-top {
+    .lw-polaroid-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      font-size: 9.5px;
+      gap: 8px;
+      font-size: 10px;
+      line-height: 1.3;
       color: var(--lp-photo-meta);
     }
-    .lw-polaroid-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--lp-photo-tag-bg);
-      border: 1px solid var(--lp-photo-canvas-border);
-      font-weight: 700;
-      letter-spacing: 0.2px;
+    .lw-polaroid-label {
+      font-weight: 600;
+      opacity: 0.78;
     }
-    .lw-polaroid-film {
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      opacity: 0.72;
-      font-variant-numeric: tabular-nums;
-    }
-    .lw-polaroid-desc {
-      font-size: 11.5px;
-      line-height: 1.62;
-      color: var(--lp-photo-ink);
-      white-space: pre-wrap;
-      word-break: break-word;
-      padding: 2px 1px;
-    }
-    .lw-polaroid-chin {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 1px 3px 0;
-      font-size: 9.5px;
-      color: var(--lp-photo-meta);
-      font-variant-numeric: tabular-nums;
-    }
-    .lw-polaroid-loc {
+    .lw-polaroid-meta {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+    .lw-polaroid-desc {
+      font-size: 12px;
+      line-height: 1.58;
+      color: var(--lp-photo-ink);
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
     .lw-photo-chip {
@@ -1417,34 +1370,15 @@ window.__ModuleLoader__.load({
         h('rect', { x: 16, y: 3.2, width: 1.4, height: 3.6, rx: 0.6, fill: 'currentColor', opacity: 0.7 }))
     }
 
-    function CameraGlyph() {
-      return h('svg', { width: 11, height: 10, viewBox: '0 0 14 12', fill: 'none', 'aria-hidden': true },
-        h('path', {
-          d: 'M1.5 3.4C1.5 2.74 2.04 2.2 2.7 2.2H4.1L4.9 1.2H9.1L9.9 2.2H11.3C11.96 2.2 12.5 2.74 12.5 3.4V9.6C12.5 10.26 11.96 10.8 11.3 10.8H2.7C2.04 10.8 1.5 10.26 1.5 9.6V3.4Z',
-          stroke: 'currentColor',
-          strokeWidth: 1.15,
-          strokeLinejoin: 'round',
-        }),
-        h('circle', { cx: 7, cy: 6.5, r: 2.1, stroke: 'currentColor', strokeWidth: 1.15 }))
-    }
-
-    function PolaroidPhotoCard({ photo, gameTime, location, variant }) {
+    function PolaroidPhotoCard({ photo, gameTime, location }) {
       const desc = String(photo || '').trim()
       if (!desc) return null
-      const tagLabel = variant === 'moment' ? '📷 随手拍' : '📷 实拍'
+      const metaParts = [location ? String(location).trim() : '', gameTime ? String(gameTime).trim() : ''].filter(Boolean)
       return h('div', { className: 'lw-polaroid', role: 'figure', 'aria-label': `文字照片：${desc}` },
-        h('div', { className: 'lw-polaroid-frame' },
-          h('span', { className: 'lw-vf-c tl', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c tr', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c bl', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c br', 'aria-hidden': true }),
-          h('div', { className: 'lw-polaroid-top' },
-            h('span', { className: 'lw-polaroid-tag' }, h(CameraGlyph), h('span', null, tagLabel)),
-            h('span', { className: 'lw-polaroid-film' }, '35mm')),
-          h('div', { className: 'lw-polaroid-desc' }, desc)),
-        h('div', { className: 'lw-polaroid-chin' },
-          h('span', { className: 'lw-polaroid-loc' }, location ? `📍 ${location}` : 'INSTANT · FILM'),
-          h('span', null, gameTime || '')))
+        h('div', { className: 'lw-polaroid-head' },
+          h('span', { className: 'lw-polaroid-label' }, '照片'),
+          metaParts.length ? h('span', { className: 'lw-polaroid-meta' }, metaParts.join(' · ')) : null),
+        h('div', { className: 'lw-polaroid-desc' }, desc))
     }
 
     function TaskList({ list }) {

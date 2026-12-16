@@ -539,91 +539,44 @@ inset 0 0 0 5.5px rgba(255, 255, 255, 0.08);
 .lw-msg-foot { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); padding: 0 2px; }
 .lw-unread-tag { color: var(--lp-warn); font-weight: 700; }
 
-/* 纯文字拍立得照片卡 */
+/* 极简纯文字照片框 */
 .lw-polaroid {
   width: 100%;
-  padding: 6px 6px 8px;
-  border-radius: 10px;
-  background: var(--lp-photo-frame-bg);
-  border: 1px solid var(--lp-photo-frame-border);
-  box-shadow: var(--lp-photo-frame-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.lw-polaroid-frame {
-  position: relative;
-  padding: 9px 10px 11px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--lp-photo-canvas-bg);
-  border: 1px solid var(--lp-photo-canvas-border);
-  overflow: hidden;
+  border: 1px solid var(--lp-photo-frame-border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
-.lw-vf-c {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  pointer-events: none;
-  border-color: var(--lp-photo-corner);
-  border-style: solid;
-  border-width: 0;
-}
-.lw-vf-c.tl { top: 4px; left: 4px; border-top-width: 1.2px; border-left-width: 1.2px; border-top-left-radius: 2px; }
-.lw-vf-c.tr { top: 4px; right: 4px; border-top-width: 1.2px; border-right-width: 1.2px; border-top-right-radius: 2px; }
-.lw-vf-c.bl { bottom: 4px; left: 4px; border-bottom-width: 1.2px; border-left-width: 1.2px; border-bottom-left-radius: 2px; }
-.lw-vf-c.br { bottom: 4px; right: 4px; border-bottom-width: 1.2px; border-right-width: 1.2px; border-bottom-right-radius: 2px; }
-.lw-polaroid-top {
+.lw-polaroid-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 9.5px;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.3;
   color: var(--lp-photo-meta);
 }
-.lw-polaroid-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--lp-photo-tag-bg);
-  border: 1px solid var(--lp-photo-canvas-border);
-  font-weight: 700;
-  letter-spacing: 0.2px;
+.lw-polaroid-label {
+  font-weight: 600;
+  opacity: 0.78;
 }
-.lw-polaroid-film {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  opacity: 0.72;
-  font-variant-numeric: tabular-nums;
-}
-.lw-polaroid-desc {
-  font-size: 11.5px;
-  line-height: 1.62;
-  color: var(--lp-photo-ink);
-  white-space: pre-wrap;
-  word-break: break-word;
-  padding: 2px 1px;
-}
-.lw-polaroid-chin {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 1px 3px 0;
-  font-size: 9.5px;
-  color: var(--lp-photo-meta);
-  font-variant-numeric: tabular-nums;
-}
-.lw-polaroid-loc {
+.lw-polaroid-meta {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.lw-polaroid-desc {
+  font-size: 12px;
+  line-height: 1.58;
+  color: var(--lp-photo-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .lw-photo-chip {

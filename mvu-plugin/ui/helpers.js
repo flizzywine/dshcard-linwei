@@ -135,34 +135,15 @@ function BatteryIcon() {
     h('rect', { x: 16, y: 3.2, width: 1.4, height: 3.6, rx: 0.6, fill: 'currentColor', opacity: 0.7 }))
 }
 
-function CameraGlyph() {
-  return h('svg', { width: 11, height: 10, viewBox: '0 0 14 12', fill: 'none', 'aria-hidden': true },
-    h('path', {
-      d: 'M1.5 3.4C1.5 2.74 2.04 2.2 2.7 2.2H4.1L4.9 1.2H9.1L9.9 2.2H11.3C11.96 2.2 12.5 2.74 12.5 3.4V9.6C12.5 10.26 11.96 10.8 11.3 10.8H2.7C2.04 10.8 1.5 10.26 1.5 9.6V3.4Z',
-      stroke: 'currentColor',
-      strokeWidth: 1.15,
-      strokeLinejoin: 'round',
-    }),
-    h('circle', { cx: 7, cy: 6.5, r: 2.1, stroke: 'currentColor', strokeWidth: 1.15 }))
-}
-
-function PolaroidPhotoCard({ photo, gameTime, location, variant }) {
+function PolaroidPhotoCard({ photo, gameTime, location }) {
   const desc = String(photo || '').trim()
   if (!desc) return null
-  const tagLabel = variant === 'moment' ? '📷 随手拍' : '📷 实拍'
+  const metaParts = [location ? String(location).trim() : '', gameTime ? String(gameTime).trim() : ''].filter(Boolean)
   return h('div', { className: 'lw-polaroid', role: 'figure', 'aria-label': `文字照片：${desc}` },
-    h('div', { className: 'lw-polaroid-frame' },
-      h('span', { className: 'lw-vf-c tl', 'aria-hidden': true }),
-      h('span', { className: 'lw-vf-c tr', 'aria-hidden': true }),
-      h('span', { className: 'lw-vf-c bl', 'aria-hidden': true }),
-      h('span', { className: 'lw-vf-c br', 'aria-hidden': true }),
-      h('div', { className: 'lw-polaroid-top' },
-        h('span', { className: 'lw-polaroid-tag' }, h(CameraGlyph), h('span', null, tagLabel)),
-        h('span', { className: 'lw-polaroid-film' }, '35mm')),
-      h('div', { className: 'lw-polaroid-desc' }, desc)),
-    h('div', { className: 'lw-polaroid-chin' },
-      h('span', { className: 'lw-polaroid-loc' }, location ? `📍 ${location}` : 'INSTANT · FILM'),
-      h('span', null, gameTime || '')))
+    h('div', { className: 'lw-polaroid-head' },
+      h('span', { className: 'lw-polaroid-label' }, '照片'),
+      metaParts.length ? h('span', { className: 'lw-polaroid-meta' }, metaParts.join(' · ')) : null),
+    h('div', { className: 'lw-polaroid-desc' }, desc))
 }
 
 function TaskList({ list }) {

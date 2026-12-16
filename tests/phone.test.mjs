@@ -1615,7 +1615,7 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   const css = loadedModule.__test.UNIFIED_CSS
   for (const cls of [
     '.lw-polaroid',
-    '.lw-polaroid-frame',
+    '.lw-polaroid-head',
     '.lw-polaroid-desc',
     '.lw-plus-btn',
     '.lw-plus-drawer',
@@ -1624,8 +1624,11 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
     '.lw-album-item',
     '.lw-photo-input',
   ]) {
-    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含拍立得/微信「+」抽屉/相册样式类 ${cls}`)
+    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含极简照片框/微信「+」抽屉/相册样式类 ${cls}`)
   }
+  assert.equal(css.includes('.lw-vf-c'), false, 'UNIFIED_CSS 不应再包含取景框四角折线装饰 .lw-vf-c')
+  assert.equal(clientCode.includes('INSTANT · FILM'), false, 'client.js 不应再包含 INSTANT · FILM 浮夸装饰')
+  assert.equal(clientCode.includes("'35mm'"), false, 'client.js 不应再包含 35mm 胶片装饰')
   const renderedCard = loadedModule.__test.PolaroidPhotoCard({
     photo: '客厅落地窗边刚勾完线的插画稿',
     gameTime: '第2天 18:30',
@@ -3183,4 +3186,185 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   await new Promise(resolve => setTimeout(resolve, 15))
   const rolledBack = await getState({ gameId })
   assert.equal(rolledBack.phone.messages.length, 2)
+})
+
+test('回归（chat-mxq36st3-wgkpix 复现）：卡包热更新导致所有轮次 textVersion 前缀哈希漂移时，按 sourceDigest 自愈保留并重锚第5轮微信，且真重生成仍严格丢弃', async () => {
+  const gameId = 'chat-mxq36st3-wgkpix-regression'
+  const turnStore = new Map() // `${turn}:${key}` -> { turn, textVersion, data }
+  let gameDataStore = null
+
+  const statTurn4 = {
+    stat_data: {
+      时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:45', 主角位置: '公司', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
+      关系: { 好感度: 55, 阶段索引: 2, 阶段名称: '渐渐熟络' },
+    },
+  }
+  const statTurn5 = {
+    stat_data: {
+      时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:50', 主角位置: '公司', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
+      关系: { 好感度: 56, 阶段索引: 2, 阶段名称: '渐渐熟络' },
+    },
+  }
+
+  let currentTurn = 5
+  const currentKeys = { 1: 'key_t1_old', 4: 'key_t4_old', 5: 'key_t5_old' }
+  const turnRawTexts = {
+    1: '第1轮旧开场白 <status-block>old</status-block>',
+    4: '第4轮正文：陈言刚到公司，林微在咖啡馆找了靠窗的位置。',
+    5: '第5轮正文：林微把冰美式往窗边推了推，发来一张速写照片。',
+  }
+
+  function createMockTavern() {
+    const tools = new Map()
+    const handlers = new Map()
+    const onTurnSettledFns = []
+    const onTimelineChangedFns = []
+
+    const tavern = {
+      async getTurnState() {
+        return {
+          turn: currentTurn,
+          textVersion: currentKeys[currentTurn] || null,
+          generating: false,
+          settling: false,
+          settled: true,
+        }
+      },
+      async getTurn({ turn }) {
+        if (!currentKeys[turn]) return null
+        return {
+          turn,
+          textVersion: currentKeys[turn],
+          rawText: turnRawTexts[turn] || '',
+          text: turnRawTexts[turn] || '',
+          variables: turn >= 5 ? statTurn5 : statTurn4,
+        }
+      },
+      async saveTurnData({ turn, textVersion, data }) {
+        const key = textVersion || currentKeys[turn]
+        turnStore.set(`${turn}:${key}`, { turn, textVersion: key, data: structuredClone(data) })
+        return { turn, textVersion: key }
+      },
+      async readTurnData({ turn }) {
+        // 模拟 dsh-tavern 引擎 plugin-api.js:readLatestTurnRecord：严格要求 record.key === currentKeys[record.turn]
+        const candidates = [...turnStore.values()]
+          .filter(item => item.turn <= turn)
+          .sort((a, b) => b.turn - a.turn)
+        for (const rec of candidates) {
+          if (currentKeys[rec.turn] === rec.textVersion) return structuredClone(rec)
+        }
+        return null
+      },
+      async saveGameData({ data }) {
+        gameDataStore = structuredClone(data)
+      },
+      async readGameData() {
+        return gameDataStore ? structuredClone(gameDataStore) : null
+      },
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(spec) {
+        tools.set(spec.name, spec)
+      },
+      handle(name, fn) {
+        handlers.set(name, fn)
+      },
+      onTurnSettled(fn) {
+        onTurnSettledFns.push(fn)
+      },
+      onTimelineChanged(fn) {
+        onTimelineChangedFns.push(fn)
+      },
+      async publishState() {},
+    }
+    linweiPlugin.apply({ tavern })
+    return {
+      tools,
+      handlers,
+      triggerTurnSettled: async payload => {
+        for (const fn of onTurnSettledFns) await fn(payload)
+      },
+      triggerTimelineChanged: payload => {
+        for (const fn of onTimelineChangedFns) fn(payload)
+      },
+    }
+  }
+
+  // 1. 分叉局第5轮：先落盘第4轮空微信快照，再在第5轮执行 phone_wechat（含照片）并正常结算
+  const host1 = createMockTavern()
+  const emptyPhone = createInitialPhoneState()
+  turnStore.set('4:key_t4_old', { turn: 4, textVersion: 'key_t4_old', data: { phone: emptyPhone } })
+
+  const wechatRes = JSON.parse(
+    await host1.tools.get('phone_wechat').execute(
+      {
+        text: '下午热起来了，咖啡好喝。给你看看我今天的速写～',
+        photo: '临窗木桌上摊着速写本，纸上是一对比邻而坐的老夫妻和窗外的梧桐树影；旁边一杯冰美式',
+        emoji: '☕',
+      },
+      { gameId },
+    ),
+  )
+  assert.equal(wechatRes.ok, true)
+  await host1.triggerTurnSettled({ gameId, turn: 5, textVersion: 'key_t5_old', variables: statTurn5 })
+
+  assert.ok(turnStore.has('5:key_t5_old'), '第5轮应锚定落盘到旧 key_t5_old')
+  assert.ok(gameDataStore?.mirror?.sourceDigest, 'gauge.mirror 应记录第5轮自身正文的 sourceDigest')
+  assert.equal(gameDataStore.mirror.phone.messages.length, 1)
+
+  // 2. 模拟 hot-push 更新了第1轮开场白 HTML → 引擎前缀哈希导致第1/4/5轮 textVersion 全部漂移，
+  //    但第5轮自身 rawText 丝毫未变！此时 readTurnData({ turn: 5 }) 返回 null。
+  turnRawTexts[1] = '第1轮新开场白 <status-block>shorter</status-block>'
+  currentKeys[1] = 'key_t1_new'
+  currentKeys[4] = 'key_t4_new'
+  currentKeys[5] = 'key_t5_new'
+
+  // 3. 冷重启插件（模拟热覆盖后重新加载）并打开右侧随身手机 UI 调用 phone:state
+  const host2 = createMockTavern()
+  const stateAfterHotPush = await host2.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(
+    stateAfterHotPush.phone.messages.length,
+    1,
+    '前缀哈希漂移后打开随身手机绝不能显示「还没有微信聊天记录」，必须通过 sourceDigest 自愈恢复第5轮微信',
+  )
+  assert.equal(stateAfterHotPush.phone.messages[0].text, '下午热起来了，咖啡好喝。给你看看我今天的速写～')
+  assert.ok(stateAfterHotPush.phone.messages[0].photo.includes('速写本'))
+  assert.ok(turnStore.has('5:key_t5_new'), '自愈后应自动重锚 saveTurnData 到新 key_t5_new')
+  assert.equal(gameDataStore.mirror.textVersion, 'key_t5_new', 'mirror.textVersion 应同步更新为新 key_t5_new')
+
+  // 4. 再模拟一次热更新漂移（key_t5_new -> key_t5_new2）且期间触发 onTimelineChanged 与进入第6轮：
+  //    第6轮也应无损继承第5轮的微信记录
+  currentKeys[5] = 'key_t5_new2'
+  host2.triggerTimelineChanged({ gameId, kind: 'sync', turn: 5, textVersion: 'key_t5_new2' })
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.equal(gameDataStore.mirror.textVersion, 'key_t5_new2', 'onTimelineChanged 遇到同正文前缀漂移时应保留并重锚 mirror')
+
+  currentTurn = 6
+  currentKeys[6] = 'key_t6'
+  turnRawTexts[6] = '第6轮正文：两人约好晚饭一起去吃火锅。'
+  await host2.triggerTurnSettled({ gameId, turn: 6, textVersion: 'key_t6', variables: statTurn5 })
+  const stateTurn6 = await host2.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(stateTurn6.phone.messages.length, 1, '第6轮应完整继承第5轮微信消息')
+
+  // 5. 反向安全校验：若第5轮是「真正重生成/切版本」（textVersion 变化 且 rawText 确实改变），
+  //    绝不能错误保留旧版 mirror，必须严格丢弃并回落到第4轮（空微信）
+  currentTurn = 5
+  turnStore.set('4:key_t4_new', { turn: 4, textVersion: 'key_t4_new', data: { phone: emptyPhone } })
+  gameDataStore.mirror = {
+    turn: 5,
+    textVersion: 'key_t5_old_branch',
+    sourceDigest: gameDataStore.mirror.sourceDigest,
+    phone: stateAfterHotPush.phone,
+    at: new Date().toISOString(),
+  }
+  currentKeys[5] = 'key_t5_real_regen'
+  turnRawTexts[5] = '第5轮重生成后的全新正文：林微决定回家画画，没有发微信。'
+  const host3 = createMockTavern()
+  const stateRealRegen = await host3.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(
+    stateRealRegen.phone.messages.length,
+    0,
+    '真正重生成/切版本导致第5轮 rawText 改变时，必须严格丢弃旧 mirror 并回落到第4轮空微信',
+  )
+  assert.equal(gameDataStore.mirror, undefined, '旧版本 mirror 应被彻底清除')
 })

@@ -1217,7 +1217,7 @@ export function registerLinweiPhoneModule(ctx) {
   const turnInputMeta = new Map() // gameId -> { turn, isPhoneTurn, input }
   const flushQueue = new Map()
   const timeline = createTimelineStore(tavern)
-  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset } = timeline
+  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset, readTurnSourceDigest } = timeline
 
   async function readGauge(gameId) {
     const hit = gauges.get(gameId)
@@ -1257,7 +1257,7 @@ export function registerLinweiPhoneModule(ctx) {
     )
   }
 
-  async function commitTurnSnapshot(gameId, clean, { turn, textVersion } = {}) {
+  async function commitTurnSnapshot(gameId, clean, { turn, textVersion, sourceDigest } = {}) {
     const at = new Date().toISOString()
     let savedTurn = false
     let anchoredTextVersion = normalizeTextVersion(textVersion)
@@ -1290,15 +1290,35 @@ export function registerLinweiPhoneModule(ctx) {
     }
     const gauge = await readGauge(gameId)
     const anchoredTurn = Math.max(0, Math.floor(Number(turn) || 0))
+    const anchoredSourceDigest =
+      typeof sourceDigest === 'string' && sourceDigest
+        ? sourceDigest
+        : anchoredTurn >= 1
+          ? await readTurnSourceDigest(gameId, anchoredTurn)
+          : null
     if (anchoredTurn >= 1) gauge.phoneTurn = anchoredTurn
-    gauge.mirror = { turn: anchoredTurn, textVersion: anchoredTextVersion, phone: clean, at }
+    gauge.mirror = {
+      turn: anchoredTurn,
+      textVersion: anchoredTextVersion,
+      ...(anchoredSourceDigest ? { sourceDigest: anchoredSourceDigest } : {}),
+      phone: clean,
+      at,
+    }
     if (savedTurn || !hasSaveTurnData || turn < 1) {
       delete gauge.pending
       pendingByGame.delete(gameId)
     }
     await flushGauge(gameId)
     cache.set(gameId, { turn: anchoredTurn, textVersion: anchoredTextVersion, state: clean })
-    return { savedTurn, turn: anchoredTurn, textVersion: anchoredTextVersion }
+    return { savedTurn, turn: anchoredTurn, textVersion: anchoredTextVersion, sourceDigest: anchoredSourceDigest }
+  }
+
+  async function isMirrorMatchingTextDigest(gameId, mirror, targetTurn) {
+    if (!mirror?.phone || typeof mirror.sourceDigest !== 'string' || !mirror.sourceDigest || targetTurn < 1) {
+      return false
+    }
+    const currentDigest = await readTurnSourceDigest(gameId, targetTurn)
+    return Boolean(currentDigest && currentDigest === mirror.sourceDigest)
   }
 
   async function resolvePendingFor(gameId) {
@@ -1377,6 +1397,17 @@ export function registerLinweiPhoneModule(ctx) {
     ) {
       return sanitizePhoneState(gauge.mirror.phone)
     }
+    // 前缀哈希漂移自愈（例如热覆盖导入更新了第1轮开场白 HTML 导致后续所有轮次 textVersion 漂移，
+    // 但该轮自身正文 rawText 丝毫未变）：通过 sourceDigest 校验无误后，从 mirror 恢复并重锚到新 textVersion。
+    if (gauge.mirror?.phone && mirrorTurn === maxTurn && (await isMirrorMatchingTextDigest(gameId, gauge.mirror, maxTurn))) {
+      const recovered = sanitizePhoneState(gauge.mirror.phone)
+      await commitTurnSnapshot(gameId, recovered, {
+        turn: maxTurn,
+        textVersion: maxTurn === head.turn ? head.textVersion : undefined,
+        sourceDigest: gauge.mirror.sourceDigest,
+      })
+      return recovered
+    }
     return createInitialPhoneState(await resolveOpeningPreset(gameId))
   }
 
@@ -1446,13 +1477,42 @@ export function registerLinweiPhoneModule(ctx) {
     const gauge = await readGauge(gameId)
     const turnRecord = await readTurnRecordAtMost(gameId, targetTurn, gauge)
 
-    // 【mirror 严格绑定 (turn, textVersion)】：
-    // 仅当 mirror.turn === head.turn && mirror.textVersion === head.textVersion 时才可信任 mirror；
-    // 若版本不匹配或轮次超前，立即丢弃旧版本 mirror，严格按 readTurnData 回溯读取当前版本。
+    // 【mirror 严格绑定 (turn, textVersion)，并兼容卡包热更新导致的前缀 key 漂移】：
+    // 1) 当 mirror.turn === head.turn && mirror.textVersion === head.textVersion 时直接可信；
+    // 2) 当 mirror.turn === head.turn && mirror.textVersion !== head.textVersion 且 readTurnData 未命中当前轮时，
+    //    校验该轮自身 rawText 的 sourceDigest：若正文未变（如 hot-push 更新第1轮开场白引起前缀哈希整体漂移），
+    //    则保留 mirror 并自愈重锚到新 textVersion；若正文已变（重生成/切版本），立即丢弃旧版本 mirror。
     const mirrorTurn = Number(gauge.mirror?.turn) || 0
     const mirrorVersion = normalizeTextVersion(gauge.mirror?.textVersion)
+    const mirrorTextVersionDrifted =
+      Boolean(gauge.mirror?.phone) &&
+      mirrorTurn === head.turn &&
+      head.turn >= 1 &&
+      Boolean(head.textVersion) &&
+      mirrorVersion !== head.textVersion
+    const mirrorPrefixDriftHealed =
+      mirrorTextVersionDrifted &&
+      (!turnRecord?.data?.phone || turnRecord.turn < head.turn) &&
+      (await isMirrorMatchingTextDigest(gameId, gauge.mirror, head.turn))
+
+    if (mirrorPrefixDriftHealed) {
+      const healed = sanitizePhoneState(gauge.mirror.phone)
+      if (allowAutoCommit) {
+        await commitTurnSnapshot(gameId, healed, {
+          turn: head.turn,
+          textVersion: head.textVersion,
+          sourceDigest: gauge.mirror.sourceDigest,
+        })
+      }
+      if (isReadingHead) {
+        cache.set(gameId, { turn: targetTurn, textVersion: head.textVersion, state: healed })
+        return { state: healed, turn: targetTurn, head }
+      }
+    }
+
     const mirrorStale =
       Boolean(gauge.mirror) &&
+      !mirrorPrefixDriftHealed &&
       (mirrorTurn > head.turn ||
         (mirrorTurn === head.turn && Boolean(head.textVersion) && mirrorVersion !== head.textVersion))
     if (mirrorStale) {
@@ -1465,7 +1525,7 @@ export function registerLinweiPhoneModule(ctx) {
       Boolean(gauge.mirror?.phone) &&
       isReadingHead &&
       mirrorTurn === head.turn &&
-      (head.turn === 0 || (Boolean(head.textVersion) && mirrorVersion === head.textVersion))
+      (head.turn === 0 || (Boolean(head.textVersion) && mirrorVersion === head.textVersion) || mirrorPrefixDriftHealed)
 
     let state
     if (turnRecord?.data?.phone) {
@@ -1991,9 +2051,22 @@ export function registerLinweiPhoneModule(ctx) {
         if (gauge.mirror) {
           const mirrorTurn = Number(gauge.mirror.turn) || 0
           const mirrorVer = normalizeTextVersion(gauge.mirror.textVersion)
-          if (mirrorTurn !== head.turn || mirrorVer !== head.textVersion) {
+          if (mirrorTurn !== head.turn) {
             delete gauge.mirror
             changed = true
+          } else if (mirrorVer !== head.textVersion) {
+            const sameTurnText = await isMirrorMatchingTextDigest(gameId, gauge.mirror, head.turn)
+            if (sameTurnText && head.turn >= 1 && head.textVersion) {
+              const healed = sanitizePhoneState(gauge.mirror.phone)
+              await commitTurnSnapshot(gameId, healed, {
+                turn: head.turn,
+                textVersion: head.textVersion,
+                sourceDigest: gauge.mirror.sourceDigest,
+              })
+            } else {
+              delete gauge.mirror
+              changed = true
+            }
           }
         }
         if (Number(gauge.phoneTurn) > head.turn) {
@@ -2052,11 +2125,13 @@ export function registerLinweiPhoneModule(ctx) {
         if (exact?.data?.phone) {
           const existingState = sanitizePhoneState(exact.data.phone)
           const anchoredVer = exact.textVersion || resolvedTextVersion
+          const anchoredSourceDigest = await readTurnSourceDigest(gameId, settledTurn)
           const gauge = await readGauge(gameId)
           gauge.phoneTurn = settledTurn
           gauge.mirror = {
             turn: settledTurn,
             textVersion: anchoredVer,
+            ...(anchoredSourceDigest ? { sourceDigest: anchoredSourceDigest } : {}),
             phone: existingState,
             at: new Date().toISOString(),
           }
