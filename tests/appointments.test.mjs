@@ -7,6 +7,7 @@ import {
   normalizeClockTime,
   toTotalMinutes,
   evaluateAppointmentTiming,
+  isActivePendingAppointment,
   applyAppointmentTool,
   queryScheduleRead,
   buildAppointmentTurnReminder,
@@ -501,7 +502,8 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
   assert.ok(bulletLines2[1].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 2.5 小时后'))
   assert.equal(reminder2Items.includes('美术馆看展'), false)
 
-  // 4) routine 全部超时 >90 分钟淡出且无其他待办时，返回空字符串（0 注入）；但超时 >90 分钟的 appointment 仍保留提醒爽约
+  // 4) routine 全部超时 >90 分钟淡出且无其他待办时，返回空字符串（0 注入）；
+  //    同日超时 4 小时内的 appointment 仍保留提醒爽约，超过 4 小时或跨天则自动归档为已错过（0 注入）
   const onlyFadedRoutineState = ensureDailyRoutines(createInitialAppointmentsState(), 5).state
   assert.equal(
     buildAppointmentTurnReminder(onlyFadedRoutineState, { day: 6, clock: '02:00' }),
@@ -514,7 +516,184 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
     { action: 'add', day: 5, time: '20:00', title: '一起去夜市' },
     { day: 5, clock: '18:00' },
   ).state
-  const overdueReminder = buildAppointmentTurnReminder(overdueAptState, { day: 6, clock: '02:00' })
-  assert.ok(overdueReminder.includes('[约定] 第5天 20:00「一起去夜市」 · 已超时 360 分钟'))
-  assert.equal(overdueReminder.includes('睡觉'), false, '已超时 >90 分钟的 23:30 睡觉日常应已淡出')
+  const sameDayOverdueReminder = buildAppointmentTurnReminder(overdueAptState, { day: 5, clock: '23:50' })
+  assert.ok(sameDayOverdueReminder.includes('[约定] 第5天 20:00「一起去夜市」 · 已超时 230 分钟'))
+  assert.equal(sameDayOverdueReminder.includes('做晚饭'), false, '已超时 >90 分钟的 18:30 做晚饭日常应已淡出')
+  assert.equal(
+    buildAppointmentTurnReminder(overdueAptState, { day: 6, clock: '02:00' }),
+    '',
+    '跨天且超时 >4 小时的约定应自动归档为已错过，不再注入前台',
+  )
+})
+
+test('回归：超时 >90 分钟的日常（18:30 做晚饭 @ 21:10）自动移出状态栏待办、后台结算清单与前台前瞻，而同时间超时约定仍保留「已超时」', async () => {
+  // 1) 纯函数边界校验：diff === -90（20:00）尚未淡出，diff === -91（20:01）及 21:10（diff === -160）自动淡出
+  let state = ensureDailyRoutines(createInitialAppointmentsState(), 5).state
+  const dinnerRoutine = state.items.find(i => i.id === 'rt_d5_dinner')
+  assert.ok(dinnerRoutine && dinnerRoutine.time === '18:30' && dinnerRoutine.title === '做晚饭')
+
+  assert.equal(evaluateAppointmentTiming(dinnerRoutine, 5, '20:00').faded, false)
+  assert.equal(isActivePendingAppointment(dinnerRoutine, 5, '20:00'), true)
+  assert.equal(evaluateAppointmentTiming(dinnerRoutine, 5, '20:01').faded, true)
+  assert.equal(isActivePendingAppointment(dinnerRoutine, 5, '20:01'), false)
+  assert.equal(evaluateAppointmentTiming(dinnerRoutine, 5, '21:10').faded, true)
+  assert.equal(isActivePendingAppointment(dinnerRoutine, 5, '21:10'), false)
+
+  // 同时间 18:30 的双方约定在 21:10 仍保留「已超时」，绝不淡出
+  const addApt = applyAppointmentTool(
+    state,
+    { action: 'add', day: 5, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
+    { day: 5, clock: '17:00' },
+  )
+  assert.equal(addApt.ok, true)
+  state = addApt.state
+  const dinnerApt = state.items.find(i => i.id === 'apt_1')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '21:10').status, 'overdue')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '21:10').label, '已超时')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '21:10').faded, false)
+  assert.equal(isActivePendingAppointment(dinnerApt, 5, '21:10'), true)
+
+  // 2) 后台结算清单（settlementSection）与前台前瞻（turnSection）均在 21:10 自动过滤做晚饭等过时日常，但保留超时约定
+  const settle2110 = buildAppointmentSettlementSection(state, { day: 5, clock: '21:10' })
+  assert.equal(settle2110.includes('rt_d5_dinner'), false, '后台结算清单应过滤已超时 >90 分钟的 18:30 做晚饭日常')
+  assert.equal(settle2110.includes('做晚饭'), false)
+  assert.equal(settle2110.includes('画稿'), false)
+  assert.ok(settle2110.includes('rt_d5_bath'), '未过时的 22:00 洗澡日常应保留在后台结算清单')
+  assert.ok(settle2110.includes('rt_d5_sleep'), '未过时的 23:30 睡觉日常应保留在后台结算清单')
+  assert.ok(settle2110.includes('apt_1') && settle2110.includes('已超时'), '同时间超时的双方约定应保留在后台结算清单并标「已超时」')
+
+  const turn2110 = buildAppointmentTurnReminder(state, { day: 5, clock: '21:10' })
+  assert.equal(turn2110.includes('做晚饭'), false, '前台前瞻注入应过滤已超时 >90 分钟的做晚饭日常')
+  assert.ok(turn2110.includes('[约定] 第5天 18:30「一起吃晚饭」（开放厨房） · 已超时 160 分钟'))
+  assert.ok(turn2110.includes('[日常] 第5天 22:00「洗澡」（浴室）'))
+
+  // 3) 原记录保留在 state.items 中，重复铺设不会重新生成已过时日常
+  const reSeeded = ensureDailyRoutines(state, 5)
+  assert.equal(reSeeded.added.length, 0)
+  assert.ok(reSeeded.state.items.some(i => i.id === 'rt_d5_dinner'))
+
+  // 4) 宿主 RPC appointments:state 与 publishState 待办计数均自动过滤已淡出日常，保留超时约定
+  const gameId = 'game_faded_routine_2110'
+  const handlers = new Map()
+  const settlementTools = new Map()
+  const settledListeners = []
+  const publishedEvents = []
+  const outputStore = new Map()
+
+  const mockTavern = {
+    registerMvuController() {},
+    registerWorldbookGate() {},
+    registerTool() {},
+    settlementTool(def) {
+      settlementTools.set(def.name, def)
+    },
+    settlementSection() {},
+    turnSection() {},
+    handle(name, fn) {
+      handlers.set(name, fn)
+    },
+    onTurnSettled(fn) {
+      settledListeners.push(fn)
+    },
+    onTimelineChanged() {},
+    async getTurnState() {
+      return { turn: 1, textVersion: 'v1', generating: false, settling: false, settled: true }
+    },
+    async getTurn() {
+      return {
+        turn: 1,
+        textVersion: 'v1',
+        variables: { stat_data: { 时空: { 累计天数: 5, 星期: '周五', 当前时间: '21:10' } } },
+      }
+    },
+    async publishOutput({ turn, name, value }) {
+      outputStore.set(`${APPOINTMENTS_PLUGIN_NAME}:${name}:${turn}:v1`, structuredClone(value))
+      return { turn, textVersion: 'v1' }
+    },
+    async readOutput({ turn, plugin, name }) {
+      const hit = outputStore.get(`${plugin}:${name}:${turn}:v1`)
+      return hit ? { plugin, name, turn, textVersion: 'v1', value: structuredClone(hit) } : null
+    },
+    async publishState(evt) {
+      publishedEvents.push(structuredClone(evt))
+    },
+  }
+
+  linweiPlugin.apply({ tavern: mockTavern })
+  const apptTool = settlementTools.get('schedule_appointment')
+  const getApptState = handlers.get(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`)
+
+  // 在第 5 天 21:10 新增一条同为 18:30 的双方约定（已超时 160 分钟）
+  const added = await apptTool.execute({
+    gameId,
+    turn: 1,
+    arguments: { action: 'add', day: 5, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
+  })
+  assert.equal(added.ok, true)
+
+  const rpcState = await getApptState({ gameId })
+  const pendingIds = rpcState.appointments.map(a => a.id)
+  assert.deepEqual(
+    pendingIds,
+    ['apt_1', 'rt_d5_bath', 'rt_d5_sleep'],
+    '21:10 状态栏待办列表应自动移除 09:00/12:00/14:00/18:30 过时日常，仅保留超时约定与 22:00/23:30 未过时日常',
+  )
+  assert.equal(rpcState.appointments.some(a => a.id === 'rt_d5_dinner'), false)
+  const aptInRpc = rpcState.appointments.find(a => a.id === 'apt_1')
+  assert.equal(aptInRpc.timing.status, 'overdue')
+  assert.equal(aptInRpc.timing.label, '已超时')
+
+  // publishState 推送的 pendingCount 也应与状态栏待办数严格一致（3 项）
+  const lastPub = [...publishedEvents].reverse().find(e => e.name === APPOINTMENTS_STATE_CHANNEL)
+  assert.ok(lastPub)
+  assert.equal(lastPub.data.pendingCount, 3)
+
+  // turn-settled 推送同样应过滤已淡出日常
+  for (const fn of settledListeners) {
+    await fn({ gameId, turn: 1, textVersion: 'v1' })
+  }
+  await new Promise(r => setTimeout(r, 10))
+  const settledPub = [...publishedEvents].reverse().find(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.reason === 'turn-settled')
+  assert.ok(settledPub)
+  assert.equal(settledPub.data.pendingCount, 3)
+
+  // 5) 双方约定超时自动归档边界：
+  //    a) 同日正好超时 4 小时（diff === -240，18:30 @ 22:30）仍保留「已超时」；
+  //    b) 同日超时超过 4 小时（diff === -241，18:30 @ 22:31）自动视为「已错过」移出待办、后台清单与前台前瞻；
+  //    c) 已跨天（第 5 天 22:00 @ 第 6 天 00:10，即使仅超时 130 分钟 <= 4 小时）同样自动视为「已错过」移出待办。
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '22:30').status, 'overdue')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '22:30').faded, false)
+  assert.equal(isActivePendingAppointment(dinnerApt, 5, '22:30'), true)
+
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '22:31').status, 'missed')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '22:31').label, '已错过')
+  assert.equal(evaluateAppointmentTiming(dinnerApt, 5, '22:31').faded, true)
+  assert.equal(isActivePendingAppointment(dinnerApt, 5, '22:31'), false)
+
+  const settle2231 = buildAppointmentSettlementSection(state, { day: 5, clock: '22:31' })
+  assert.equal(settle2231.includes('apt_1'), false, '超时 >4 小时的约定应从后台结算清单移出')
+  const turn2231 = buildAppointmentTurnReminder(state, { day: 5, clock: '22:31' })
+  assert.equal(turn2231.includes('一起吃晚饭'), false, '超时 >4 小时的约定应从前台前瞻注入移出')
+
+  const lateNightState = applyAppointmentTool(
+    state,
+    { action: 'add', day: 5, time: '22:00', title: '天台看星星', location: '公寓天台' },
+    { day: 5, clock: '20:00' },
+  ).state
+  const lateApt = lateNightState.items.find(i => i.title === '天台看星星')
+  assert.ok(lateApt)
+  assert.equal(evaluateAppointmentTiming(lateApt, 6, '00:10').status, 'missed')
+  assert.equal(evaluateAppointmentTiming(lateApt, 6, '00:10').label, '已错过')
+  assert.equal(evaluateAppointmentTiming(lateApt, 6, '00:10').faded, true)
+  assert.equal(isActivePendingAppointment(lateApt, 6, '00:10'), false)
+  assert.equal(
+    buildAppointmentSettlementSection(lateNightState, { day: 6, clock: '00:10' }).includes('天台看星星'),
+    false,
+    '跨天约定应从后台结算清单自动移出',
+  )
+  assert.equal(
+    buildAppointmentTurnReminder(lateNightState, { day: 6, clock: '00:10' }).includes('天台看星星'),
+    false,
+    '跨天约定应从前台前瞻注入自动移出',
+  )
 })

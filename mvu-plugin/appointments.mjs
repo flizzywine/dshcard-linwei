@@ -31,6 +31,7 @@ export const APPOINTMENTS_MAX_ITEMS = 80
 export const APPOINTMENT_APPROACHING_MINUTES = 30
 export const APPOINTMENT_DUE_GRACE_MINUTES = 60
 export const ROUTINE_FADE_OUT_MINUTES = 90
+export const APPOINTMENT_FADE_OUT_MINUTES = 240
 export const ROUTINE_OVERLAP_MINUTES = 15
 export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
 
@@ -281,11 +282,14 @@ export function findOverlappingAppointmentForRoutine(routineItem, allItems = [])
  * 计算目标时间与当前游戏时间的分钟差（diff = targetTotalMin - nowTotalMin）：
  * - completed -> 已完成；cancelled -> 已取消；
  * - pending：待办（diff > 30）、即将到点（0 < diff <= 30）、已到点（-60 <= diff <= 0）、已超时（diff < -60）；
- * - 对 routine 且 diff < -90 标记 faded: true，供前台提醒自动淡出。
+ * - 对 routine 且 diff < -90 标记 faded: true，统一视为已过时自动淡出（从状态栏待办、后台结算清单与前台前瞻注入中过滤，但不删除原记录以防程序重新生成）；
+ * - 对 appointment：超时在 4 小时内且未跨天（diff >= -240 且 item.day === nowDay）保留「已超时」提醒爽约；超时超过 4 小时（diff < -240）或已跨天（item.day < nowDay）仍未处理，自动视为「已错过」（status: 'missed', faded: true）移出待办。
  */
 export function evaluateAppointmentTiming(item, nowDay, nowClock) {
-  const targetTotal = toTotalMinutes(item?.day, item?.time)
-  const nowTotal = toTotalMinutes(nowDay, nowClock)
+  const itemDay = Math.max(1, Math.floor(Number(item?.day) || 1))
+  const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
+  const targetTotal = toTotalMinutes(itemDay, item?.time)
+  const nowTotal = toTotalMinutes(curDay, nowClock)
   const diff = targetTotal - nowTotal
 
   if (item?.status === 'completed') {
@@ -293,6 +297,10 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   }
   if (item?.status === 'cancelled') {
     return { status: 'cancelled', diffMinutes: diff, label: '已取消', faded: true }
+  }
+  const isRoutine = item?.source === SCHEDULE_SOURCE_ROUTINE
+  if (!isRoutine && (itemDay < curDay || diff < -APPOINTMENT_FADE_OUT_MINUTES)) {
+    return { status: 'missed', diffMinutes: diff, label: '已错过', faded: true }
   }
   if (diff > APPOINTMENT_APPROACHING_MINUTES) {
     return { status: 'upcoming', diffMinutes: diff, label: '待办', faded: false }
@@ -303,9 +311,20 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   if (diff >= -APPOINTMENT_DUE_GRACE_MINUTES) {
     return { status: 'due', diffMinutes: diff, label: '已到点', faded: false }
   }
-  const faded =
-    item?.source === SCHEDULE_SOURCE_ROUTINE && diff < -ROUTINE_FADE_OUT_MINUTES
+  const faded = isRoutine && diff < -ROUTINE_FADE_OUT_MINUTES
   return { status: 'overdue', diffMinutes: diff, label: '已超时', faded }
+}
+
+/**
+ * 判断事项是否为当前仍活跃的待办：
+ * - 必须是 pending；
+ * - 若为 routine 且超时超过 90 分钟（diff < -90，faded: true），视为已过时自动淡出；
+ * - 若为 appointment 且超时超过 4 小时（diff < -240）或已跨天（item.day < nowDay），视为已错过自动归档（faded: true）；
+ * - 同日超时 4 小时内的 appointment 仍保留「已超时」提醒爽约。
+ */
+export function isActivePendingAppointment(item, nowDay, nowClock) {
+  if (!item || item.status !== 'pending') return false
+  return !evaluateAppointmentTiming(item, nowDay, nowClock).faded
 }
 
 function resolveTargetDay(args, nowDay) {
@@ -661,7 +680,9 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
       if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
       if (filterDay !== null) return item.day === filterDay
       if (scope === 'today') return item.day === nowDay
-      if (scope === 'upcoming') return item.status === 'pending' && item.day >= nowDay
+      if (scope === 'upcoming') {
+        return item.day >= nowDay && isActivePendingAppointment(item, nowDay, nowClock)
+      }
       return true
     }),
   ).map(item => {
@@ -737,17 +758,11 @@ export function buildAppointmentTurnReminder(state, nowContext = {}) {
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
 
   const activePending = sortAppointmentsChronologically(
-    clean.items.filter(item => item.status === 'pending'),
-  ).filter(item => {
-    if (
-      item.source === SCHEDULE_SOURCE_ROUTINE &&
-      findOverlappingAppointmentForRoutine(item, clean.items)
-    ) {
-      return false
-    }
-    const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    return !timing.faded
-  })
+    clean.items.filter(item => isActivePendingAppointment(item, nowDay, nowClock)),
+  ).filter(item => !(
+    item.source === SCHEDULE_SOURCE_ROUTINE &&
+    findOverlappingAppointmentForRoutine(item, clean.items)
+  ))
 
   if (!activePending.length) return ''
 
@@ -783,7 +798,7 @@ export function buildAppointmentSettlementSection(state, nowContext = {}) {
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
   const clean = ensureDailyRoutines(state, nowDay).state
   const pending = sortAppointmentsChronologically(
-    clean.items.filter(item => item.status === 'pending'),
+    clean.items.filter(item => isActivePendingAppointment(item, nowDay, nowClock)),
   )
 
   const lines = [
@@ -908,8 +923,12 @@ export function registerLinweiAppointmentsModule(ctx) {
     return { turn: anchoredTurn, textVersion: anchoredKey }
   }
 
-  async function publishAppointments(gameId, state, reason = 'update', turn = null) {
-    const pendingCount = (state?.items || []).filter(item => item.status === 'pending').length
+  async function publishAppointments(gameId, state, reason = 'update', turn = null, nowContext = null) {
+    const pendingCount = (state?.items || []).filter(item =>
+      nowContext
+        ? isActivePendingAppointment(item, nowContext.day, nowContext.clock)
+        : item.status === 'pending',
+    ).length
     const completedCount = (state?.items || []).filter(item => item.status === 'completed').length
     await timeline.publishState({
       gameId,
@@ -1005,7 +1024,7 @@ export function registerLinweiAppointmentsModule(ctx) {
               turn: targetTurn,
               textVersion: head.turn === targetTurn ? head.textVersion : null,
             })
-            await publishAppointments(gameId, res.state, 'tool', targetTurn)
+            await publishAppointments(gameId, res.state, 'tool', targetTurn, nowContext)
           }
           return {
             ok: true,
@@ -1157,7 +1176,7 @@ export function registerLinweiAppointmentsModule(ctx) {
           textVersion: payload?.textVersion ?? null,
           state,
         })
-        await publishAppointments(gameId, state, 'turn-settled', settledTurn)
+        await publishAppointments(gameId, state, 'turn-settled', settledTurn, nowContext)
       }).catch(() => {})
     })
   }
@@ -1178,7 +1197,7 @@ export function registerLinweiAppointmentsModule(ctx) {
           readNowContext(gameId, targetTurn > 0 ? targetTurn : 1),
         ])
         const state = ensureDailyRoutines(rawState, nowContext.day).state
-        await publishAppointments(gameId, state, `timeline-${payload?.kind || 'change'}`, targetTurn)
+        await publishAppointments(gameId, state, `timeline-${payload?.kind || 'change'}`, targetTurn, nowContext)
       }).catch(() => {})
     })
   }
@@ -1213,7 +1232,7 @@ export function registerLinweiAppointmentsModule(ctx) {
           }
 
           const pending = sortAppointmentsChronologically(
-            state.items.filter(item => item.status === 'pending'),
+            state.items.filter(item => isActivePendingAppointment(item, nowContext.day, nowContext.clock)),
           ).map(item => ({
             ...item,
             timing: evaluateAppointmentTiming(item, nowContext.day, nowContext.clock),
