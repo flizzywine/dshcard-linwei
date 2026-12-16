@@ -59,12 +59,12 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
   assert.ok(sent.mainChatText.includes('下午画稿还顺利吗？'))
   assert.equal(sent.state.messages[0].status, 'unread')
 
-  // 林微通过 phone_wechat 连发两条回复，自动附带游戏时间并把陈言未读标为已读
+  // 林微通过 phone_wechat 连发两条回复，不附带游戏时间并把陈言未读标为已读
   const reply1 = applyLinweiWechatTool(sent.state, { text: '刚改完一版草图', emoji: '☕' }, awakeCtx)
   assert.equal(reply1.ok, true)
   assert.equal(reply1.markedReadCount, 1)
   assert.equal(reply1.state.messages[0].status, 'read')
-  assert.equal(reply1.state.messages[1].gameTime, '第2天 15:10')
+  for (const message of [sent.message, ...reply1.state.messages]) assertUntagged(message)
   assert.equal(reply1.state.messages[1].emoji, '☕')
   assert.equal(reply1.state.unreadFromLinwei, 1)
 
@@ -1074,6 +1074,8 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
 
   resetHookInstance()
   let tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.match(nodeText(tree), /在干嘛呀/)
+  assert.doesNotMatch(nodeText(tree), /第1天 18:00/)
   let trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
   assert.equal(nodeText(trigger), '✨ 生成候选项', '未生成态应显示「✨ 生成候选项」')
   assert.equal(findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-panel')).length, 0)
@@ -1430,21 +1432,22 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
     return collectText(node.children)
   }
 
-  const wechatEl = registeredMedia.get(PHONE_MEDIA_WECHAT_KIND)({
-    item: buildWechatMediaItem(
-      {
-        id: 'm_inline_1',
-        text: '顺路帮我带瓶常温矿泉水就好',
-        photo: '咖啡馆木桌上摊开的旧窗速写本',
-        emoji: '😄',
-        gameTime: '第1天 14:50',
-      },
-      { anchor: '', anchorPoint: { para: 0, end: 0 } },
-    ),
-  })
+  const legacyItem = buildWechatMediaItem(
+    {
+      id: 'm_inline_1',
+      text: '顺路帮我带瓶常温矿泉水就好',
+      photo: '咖啡馆木桌上摊开的旧窗速写本',
+      emoji: '😄',
+      gameTime: '第1天 14:50',
+    },
+    { anchor: '', anchorPoint: { para: 0, end: 0 } },
+  )
+  assertUntagged(legacyItem.data)
+  Object.assign(legacyItem.data, { gameTime: '第1天 14:50', location: '旧地点' })
+  const wechatEl = registeredMedia.get(PHONE_MEDIA_WECHAT_KIND)({ item: legacyItem })
   const wechatRenderedText = collectText(wechatEl)
   assert.ok(wechatRenderedText.includes('林微 · 微信'))
-  assert.ok(wechatRenderedText.includes('第1天 14:50'))
+  assert.doesNotMatch(wechatRenderedText, /第1天 14:50|旧地点/)
   assert.ok(wechatRenderedText.includes('顺路帮我带瓶常温矿泉水就好 😄'))
   assert.ok(wechatRenderedText.includes('咖啡馆木桌上摊开的旧窗速写本'))
 
@@ -1604,8 +1607,7 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
   assert.equal(state2.phone.unreadFromLinwei, 2)
   assert.equal(state2.phone.messages[0].sender, 'linwei')
   assert.ok(state2.phone.messages[0].photo.includes('速写本'), '首条预置微信应附带咖啡馆窗边速写本拍立得照片')
-  assert.equal(state2.phone.messages[0].gameTime, '第4天 14:29')
-  assert.equal(state2.phone.messages[1].gameTime, '第4天 14:30')
+  state2.phone.messages.forEach(assertUntagged)
   assert.equal(state2.phone.moments.length, 3, '应包含第 4 天午后咖啡馆新动态 + 原 2 条第 1 天动态')
   assert.ok(state2.phone.album.some(p => p.caption.includes('速写本')), '相册应收录预置的窗边速写拍立得照片')
   assert.equal(state2.context.day, 4)
@@ -1703,7 +1705,8 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.equal(pWechat1.message.photo, '公司楼下晚霞映在玻璃幕墙上的橘色倒影')
   assert.equal(pWechat1.state.album.length, initAlbumCount + 1)
   assert.equal(pWechat1.state.album[0].source, 'player')
-  assert.equal(pWechat1.state.album[0].location, '公司')
+  assert.equal(pWechat1.state.album[0].location, '')
+  assert.equal(pWechat1.state.album[0].time, '')
 
   // 重复发同一张照片（纯图不配文字）→ 相册按 caption 去重不重复入库
   const pWechat2 = applyLinweiWechatTool(
@@ -2269,7 +2272,8 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   )
   assert.equal(toolRes.ok, true)
   assert.equal(toolRes.sender, 'player')
-  assert.equal(toolRes.gameTime, '第1天 12:17', '应从 Turn 5 继承真实游戏时间，而非回退到 12:00')
+  assertUntagged(toolRes)
+  assertUntagged(streamingCalls[0].item.data)
   assert.equal(streamingCalls.length, 1)
   assert.equal(streamingCalls[0].turn, 6, '流式内嵌卡片应绑定逻辑 storyTurn=6 而非 attempt=7')
   assert.equal(streamingCalls[0].item.anchor, '', 'Step 1 无前缀文本调工具应锚定在开头而非误读旧轮正文')
@@ -2758,3 +2762,7 @@ test('回归（chat-mxq5d9no-5loiyy 真实场景复现）：热推改开场白�
   assert.equal(afterNoToolRegen.phone.messages.length, 6)
   assert.equal(afterNoToolRegen.phone.messages.at(-1).text, '那就明天一起去吧')
 })
+
+function assertUntagged(message) {
+  for (const field of ['gameTime', 'day', 'clock', 'location']) assert.equal(field in message, false, field)
+}

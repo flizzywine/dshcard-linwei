@@ -40,8 +40,7 @@ function renderPhoneWechatView({
     h('div', { className: 'lw-appbar' },
       h('div', { className: 'lw-appbar-title' },
         h('span', null, '林微'),
-        h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label)),
-      h('span', { style: { fontSize: 10.5, opacity: 0.62 } }, `第${context.day || 1}天`)),
+        h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label))),
 
     notice
       ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
@@ -63,11 +62,10 @@ function renderPhoneWechatView({
             return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
               h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
               h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
-                hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, gameTime: msg.gameTime, variant: 'wechat' }) : null,
+                hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, variant: 'wechat' }) : null,
                 hasText ? h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : '') : null,
-                h('div', { className: 'lw-msg-foot' },
-                  h('span', null, msg.gameTime),
-                  unreadTag ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag) : null)))
+                unreadTag ? h('div', { className: 'lw-msg-foot' },
+                  h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag)) : null))
           })),
 
     isLatest

@@ -9,7 +9,6 @@ function InlineWechatMediaCard({ item }) {
   const text = String(data.text || '').trim()
   const photo = String(data.photo || '').trim()
   const emoji = String(data.emoji || '').trim()
-  const gameTime = String(data.gameTime || '').trim()
   const displayText = text
     ? (emoji && !text.includes(emoji) ? `${text} ${emoji}` : text)
     : emoji
@@ -26,12 +25,11 @@ function InlineWechatMediaCard({ item }) {
     h('div', { className: 'lw-inline-hd' },
       h('span', { className: 'lw-inline-badge ' + (isPlayer ? 'is-player' : 'is-linwei') },
         h('span', { className: 'lw-inline-dot is-wechat ' + (isPlayer ? 'is-player' : 'is-linwei'), 'aria-hidden': true }),
-        h('span', null, `${senderName} · 微信`)),
-      gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
+        h('span', null, `${senderName} · 微信`))),
     h('div', { className: 'lw-inline-body' },
       photo
         ? h('div', { className: 'lw-inline-polaroid' },
-            h(PolaroidPhotoCard, { photo, gameTime, variant: 'wechat' }))
+            h(PolaroidPhotoCard, { photo, variant: 'wechat' }))
         : null,
       displayText ? h('div', { className: 'lw-inline-text' }, displayText) : null))
 }

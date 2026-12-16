@@ -126,9 +126,6 @@ export function createInitialPhoneState(openingPreset = OPENING_PRESET_DEFAULT) 
           text: '下午好呀陈言，偷懒发张窗边速写给你看看～你那边忙完这阵了吗？',
           photo: sketchPhoto,
           emoji: '☕',
-          gameTime: '第4天 14:29',
-          day: 4,
-          clock: '14:29',
           status: 'read',
           createdAt: '2026-01-04T14:29:00.000Z',
         },
@@ -138,9 +135,6 @@ export function createInitialPhoneState(openingPreset = OPENING_PRESET_DEFAULT) 
           text: '我刚在这边点了一杯热的坐着画画，傍晚顺路去街区商店买点菜，你晚上想吃点什么清淡的？',
           photo: '',
           emoji: '',
-          gameTime: '第4天 14:30',
-          day: 4,
-          clock: '14:30',
           status: 'read',
           createdAt: '2026-01-04T14:30:00.000Z',
         },
@@ -219,7 +213,7 @@ function appendAlbumPhoto(state, { caption, time, location, source } = {}) {
   const entry = {
     id: makeId('pho'),
     caption: cleanCaption,
-    time: cleanText(time, 32) || '第1天 12:00',
+    time: cleanText(time, 32),
     location: cleanText(location, 40),
     source: source === 'linwei' ? 'linwei' : 'player',
   }
@@ -263,6 +257,7 @@ export function sanitizePhoneState(raw) {
   const rawMessages = Array.isArray(raw.messages) ? raw.messages : []
   const rawMoments = Array.isArray(raw.moments) ? raw.moments : []
 
+  // 微信按分支事件顺序投影，旧消息的游戏时空标签也不带入新状态。
   const messages = rawMessages
     .filter(item => item && typeof item === 'object' && (cleanText(item.text, 800) || cleanText(item.photo, 200)))
     .slice(-PHONE_MAX_MESSAGES)
@@ -272,9 +267,6 @@ export function sanitizePhoneState(raw) {
       text: cleanText(item.text, 800),
       photo: cleanText(item.photo, 200),
       emoji: cleanText(item.emoji, 16),
-      gameTime: cleanText(item.gameTime, 32) || '第1天 12:00',
-      day: Math.max(1, Math.floor(Number(item.day) || 1)),
-      clock: cleanText(item.clock, 12) || '12:00',
       status: item.status === 'unread' ? 'unread' : 'read',
       createdAt: cleanText(item.createdAt, 40) || new Date().toISOString(),
     }))
@@ -332,7 +324,7 @@ export function sanitizePhoneState(raw) {
       album.push({
         id: cleanText(item.id, 64) || `pho_${idx + 1}`,
         caption,
-        time: cleanText(item.time, 32) || '第1天 12:00',
+        time: cleanText(item.time, 32),
         location: cleanText(item.location, 40),
         source: item.source === 'linwei' ? 'linwei' : 'player',
       })
@@ -363,7 +355,7 @@ export function sanitizePhoneState(raw) {
 export function applyLinweiWechatTool(
   currentState,
   args = {},
-  ctxInfo = extractLinweiPhoneContext(null),
+  _ctxInfo,
   options = {},
 ) {
   const toolSender = normalizeToolSender(args?.sender)
@@ -392,9 +384,6 @@ export function applyLinweiWechatTool(
     text,
     photo,
     emoji,
-    gameTime: ctxInfo.gameTime,
-    day: ctxInfo.day,
-    clock: ctxInfo.clock,
     status: isPlayer ? 'unread' : 'read',
     createdAt: new Date().toISOString(),
   }
@@ -402,8 +391,6 @@ export function applyLinweiWechatTool(
   if (photo) {
     appendAlbumPhoto(next, {
       caption: photo,
-      time: ctxInfo.gameTime,
-      location: isPlayer ? ctxInfo.heroLocation : ctxInfo.linweiLocation,
       source: isPlayer ? 'player' : 'linwei',
     })
   }
@@ -501,7 +488,6 @@ export function applyLinweiMomentTool(
 export function applyPlayerWechatMessage(
   currentState,
   { text, photo } = {},
-  ctxInfo = extractLinweiPhoneContext(null),
 ) {
   const clean = cleanText(text, 800)
   const cleanPhoto = cleanText(photo, 200)
@@ -515,14 +501,11 @@ export function applyPlayerWechatMessage(
     text: clean,
     photo: cleanPhoto,
     emoji: '',
-    gameTime: ctxInfo.gameTime,
-    day: ctxInfo.day,
-    clock: ctxInfo.clock,
     status: 'unread',
     createdAt: new Date().toISOString(),
   }
   next.messages = [...next.messages, message].slice(-PHONE_MAX_MESSAGES)
-  if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, time: ctxInfo.gameTime, location: ctxInfo.heroLocation, source: 'player' })
+  if (cleanPhoto) appendAlbumPhoto(next, { caption: cleanPhoto, source: 'player' })
   next.unreadFromLinwei = 0
 
   const mainChatText = `[手机微信] 我给林微发了条微信：${joinPhotoText(cleanPhoto, clean, !cleanPhoto)}`
@@ -732,7 +715,7 @@ export function buildPhoneTurnReminder(
     if (unreadMsgs.length) {
       lines.push(`- 微信有 ${unreadMsgs.length} 条陈言发来的未读消息：`)
       for (const msg of unreadMsgs.slice(-6)) {
-        lines.push(`  · [${msg.gameTime}] 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
+        lines.push(`  · 陈言：${joinPhotoText(msg.photo, msg.text, true)}`)
       }
       lines.push('  → 能直接交谈时优先口头回应，不必为消除未读而发微信。如确需回复微信，必须实际调用 phone_wechat 工具（支持单轮连发与可选 photo 模拟发照片；消息会自动内嵌显示在正文对应位置并同步标为已读，请勿在正文里手写复述微信内容）；若此刻睡着、在忙或暂不想回，也可直接写正文跳过。')
     }
@@ -847,7 +830,7 @@ function formatWechatHistoryLines(messages, unreadFromLinwei = 0, limit = 8) {
     } else {
       statusTag = '已读'
     }
-    return `- [${msg.gameTime || ''}] ${who}（${statusTag}）：${content}`
+    return `- ${who}（${statusTag}）：${content}`
   })
 }
 
@@ -947,9 +930,6 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
         text: cleanText(action.message.text, 800),
         photo: cleanText(action.message.photo, 200),
         emoji: cleanText(action.message.emoji, 16),
-        gameTime: cleanText(action.message.gameTime, 32) || ctxInfo.gameTime,
-        day: Math.max(1, Math.floor(Number(action.message.day) || ctxInfo.day)),
-        clock: cleanText(action.message.clock, 12) || ctxInfo.clock,
         status: 'unread',
         createdAt: cleanText(action.message.createdAt, 40) || new Date().toISOString(),
       }
@@ -957,8 +937,6 @@ function applyTurnUserAction(baseState, action, ctxInfo = extractLinweiPhoneCont
       if (restored.photo) {
         appendAlbumPhoto(next, {
           caption: restored.photo,
-          time: restored.gameTime,
-          location: ctxInfo.heroLocation,
           source: 'player',
         })
       }
@@ -1094,9 +1072,6 @@ export function buildWechatMediaItem(message, { anchor = '', anchorPoint = { par
       text: String(message?.text || ''),
       photo: String(message?.photo || ''),
       emoji: String(message?.emoji || ''),
-      gameTime: String(message?.gameTime || ''),
-      day: Number(message?.day) || 1,
-      clock: String(message?.clock || ''),
     },
   }
 }
@@ -1238,9 +1213,6 @@ function applyMediaItemToProjectedState(
   { turn = 1, isPhoneTurn = false, hadUnreadBeforeTurn = false, fallbackContext = extractLinweiPhoneContext(null) } = {},
 ) {
   const d = item?.data && typeof item.data === "object" ? item.data : {}
-  const ctxTime = cleanText(d.gameTime, 32) || fallbackContext.gameTime
-  const ctxDay = Math.max(1, Math.floor(Number(d.day) || fallbackContext.day))
-  const ctxClock = cleanText(d.clock, 12) || fallbackContext.clock
   const createdAt = isoTimeFromEpoch(item?.createdAt)
 
   if (item?.kind === PHONE_MEDIA_WECHAT_KIND) {
@@ -1270,9 +1242,6 @@ function applyMediaItemToProjectedState(
         text,
         photo,
         emoji,
-        gameTime: ctxTime,
-        day: ctxDay,
-        clock: ctxClock,
         status: isPlayer ? "unread" : "read",
         createdAt,
         _turn: turn,
@@ -1284,8 +1253,6 @@ function applyMediaItemToProjectedState(
     if (photo) {
       appendAlbumPhoto(state, {
         caption: photo,
-        time: ctxTime,
-        location: isPlayer ? fallbackContext.heroLocation : fallbackContext.linweiLocation,
         source: isPlayer ? "player" : "linwei",
       })
     }
@@ -1293,6 +1260,9 @@ function applyMediaItemToProjectedState(
   }
 
   if (item?.kind === PHONE_MEDIA_MOMENT_KIND) {
+    const ctxTime = cleanText(d.gameTime, 32) || fallbackContext.gameTime
+    const ctxDay = Math.max(1, Math.floor(Number(d.day) || fallbackContext.day))
+    const ctxClock = cleanText(d.clock, 12) || fallbackContext.clock
     const action = cleanText(d.action, 16) || "post"
     const isPlayer = d.sender === "player" || d.actor === "player" || d.sender === "chenyan"
     const actorAuthor = isPlayer ? "chenyan" : "linwei"
@@ -1459,9 +1429,6 @@ export function projectPhoneStateFromBranch({
           text: parsedAction.text,
           photo: parsedAction.photo,
           emoji: "",
-          gameTime: userCtx.gameTime,
-          day: userCtx.day,
-          clock: userCtx.clock,
           status: "unread",
           createdAt: isoTimeFromEpoch(bucket.userRow?.createdAt),
         }
@@ -1849,6 +1816,7 @@ export function registerLinweiPhoneModule(ctx) {
         "- 凡林微通过手机微信给陈言发消息或回复微信，必须实际调用 phone_wechat 工具（默认 sender=\"linwei\"，可单轮连发多条；适合分享画面时可附带可选 photo 参数模拟发照片）。",
         "- 当玩家在主输入框用自然语言描述陈言发微信/照片（例如「我给林微发微信问她晚上吃什么」），且收件人是林微时，可传 `sender: \"player\"` 同步写入手机并在正文就地渲染内嵌卡片。",
         "- 防重复发送：若玩家本轮已经通过右侧手机 UI 直接发送（输入带有 `[手机微信]` / `[手机朋友圈]` 前缀），该消息已写入手机，**严禁**再传 `sender: \"player\"` 重复发送。",
+        "- 微信消息和照片不加日期、时间或地点标签。正文可自然提及时间地点，或主动分享定位。",
         "- 工具发出的微信消息与照片会自动就地内嵌渲染在正文对应位置并同步到玩家手机；严禁在正文里手写复述微信原文，正文只写简短神态、动作或场景衔接。",
         "- 是否回复完全由你结合当下剧情与时间自然决定：若林微此刻已入睡、正在洗澡或暂不便看手机，可不调用 `sender: \"linwei\"`，直接写正文表现她的状态即可。",
       ].join("\n"),
@@ -1888,7 +1856,6 @@ export function registerLinweiPhoneModule(ctx) {
           return JSON.stringify({
             ok: true,
             sender: res.sender || "linwei",
-            gameTime: context.gameTime,
             messageId: res.message.id,
             markedReadCount: res.markedReadCount,
           })

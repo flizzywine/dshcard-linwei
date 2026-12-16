@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'dc40d64b69b0'
+    const CLIENT_REVISION = '08a0870cf54f'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -1654,8 +1654,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-appbar' },
           h('div', { className: 'lw-appbar-title' },
             h('span', null, '林微'),
-            h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label)),
-          h('span', { style: { fontSize: 10.5, opacity: 0.62 } }, `第${context.day || 1}天`)),
+            h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label))),
 
         notice
           ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
@@ -1677,11 +1676,10 @@ window.__ModuleLoader__.load({
                 return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
                   h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
                   h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
-                    hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, gameTime: msg.gameTime, variant: 'wechat' }) : null,
+                    hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, variant: 'wechat' }) : null,
                     hasText ? h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : '') : null,
-                    h('div', { className: 'lw-msg-foot' },
-                      h('span', null, msg.gameTime),
-                      unreadTag ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag) : null)))
+                    unreadTag ? h('div', { className: 'lw-msg-foot' },
+                      h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag)) : null))
               })),
 
         isLatest
@@ -2060,7 +2058,6 @@ window.__ModuleLoader__.load({
       const text = String(data.text || '').trim()
       const photo = String(data.photo || '').trim()
       const emoji = String(data.emoji || '').trim()
-      const gameTime = String(data.gameTime || '').trim()
       const displayText = text
         ? (emoji && !text.includes(emoji) ? `${text} ${emoji}` : text)
         : emoji
@@ -2077,12 +2074,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-inline-hd' },
           h('span', { className: 'lw-inline-badge ' + (isPlayer ? 'is-player' : 'is-linwei') },
             h('span', { className: 'lw-inline-dot is-wechat ' + (isPlayer ? 'is-player' : 'is-linwei'), 'aria-hidden': true }),
-            h('span', null, `${senderName} · 微信`)),
-          gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
+            h('span', null, `${senderName} · 微信`))),
         h('div', { className: 'lw-inline-body' },
           photo
             ? h('div', { className: 'lw-inline-polaroid' },
-                h(PolaroidPhotoCard, { photo, gameTime, variant: 'wechat' }))
+                h(PolaroidPhotoCard, { photo, variant: 'wechat' }))
             : null,
           displayText ? h('div', { className: 'lw-inline-text' }, displayText) : null))
     }
