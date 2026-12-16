@@ -1,10 +1,10 @@
-// 《同居女友（林微）》统一日程与约定时间轴引擎（跨天连续剧情节点流 + CRUD + 前瞻提醒）
-// - 统一时间轴文档：每条事项包含 id / source('routine' | 'appointment') / day / time / title / location / status；
-// - 程序自动按工作日（周一~周五）与周末（周六~周日）幂等预铺「今天 + 明天（nowDay 与 nowDay + 1）」高剧情密度节点，所有日常节点与自定义约定按 (day, time) 排成跨天连续流；任何已修改/完成/取消的节点绝不被覆盖复活；
-// - 后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list / add / update / complete / cancel / delete）与 settlementSection；
+// 《同居女友（林微）》统一日程与约定时间轴引擎（三层日程流：routine 底稿 + plan 动态计划 + appointment 双方约定）
+// - 统一时间轴文档：每条事项包含 id / kind & source('appointment' | 'plan' | 'routine') / day / time / title / location / status；
+// - 三层优先级与冲突让位（同日 <= 90 分钟）：appointment（最高）压制同窗口 plan 与 routine；plan（中）压制同窗口 routine；高优先级取消后低优先级底稿可自然回补，显式取消的条目绝不复活；
+// - 程序自动按工作日（周一~周五）与周末（周六~周日）幂等预铺「今天 + 明天（nowDay 与 nowDay + 1）」routine 底稿，后台结算 Agent 按未来 36h 活剧情水位低频预填 plan，并支持对三类事项完整 CRUD；
 // - 前台正文 Agent 仅注册轻量只读查询工具 schedule_read（按需查今日/未来日程，不塞满常驻上下文）；
 // - 使用 tavern.publishOutput / readOutput 严格绑定 (turn, textVersion) 时间线，确保回退、重生成、切换版本 100% 同步还原；
-// - 前台 turnSection 采用跨天连续流前瞻注入策略：按 (day, time) 升序取接下来最近的 2 项有效待办，若最近第 1 条未完成约定不在其中则额外追加（每次最多 2~3 条；routine 超时 >90m 自动淡出，同时间约定不重复刷屏，今晚节点走完后自然顺接明天节点）；
+// - 前台 turnSection 采用跨天连续流前瞻注入策略：从去冲突后的活跃流按 (day, time) 升序取接下来最近的 2 项有效待办，若最近第 1 条未完成约定不在其中则额外追加（每次最多 2~3 条；plan 与 routine 属于软计划，超时 >90m 自动淡出且不标红）；
 // - 通过 publishState('appointments') 与 appointments:state RPC 实时同步到状态栏「📅 日程与约定」清单。
 
 import {
@@ -30,14 +30,28 @@ export const APPOINTMENTS_STATE_CHANNEL = 'appointments'
 export const APPOINTMENTS_MAX_ITEMS = 80
 export const APPOINTMENT_APPROACHING_MINUTES = 30
 export const APPOINTMENT_DUE_GRACE_MINUTES = 60
-export const ROUTINE_FADE_OUT_MINUTES = 90
+export const SOFT_PLAN_FADE_OUT_MINUTES = 90
+export const ROUTINE_FADE_OUT_MINUTES = SOFT_PLAN_FADE_OUT_MINUTES
 export const APPOINTMENT_FADE_OUT_MINUTES = 240
-export const ROUTINE_OVERLAP_MINUTES = 15
+export const SCHEDULE_CONFLICT_WINDOW_MINUTES = 90
+export const ROUTINE_OVERLAP_MINUTES = SCHEDULE_CONFLICT_WINDOW_MINUTES
+export const PLAN_PREFILL_WINDOW_HOURS = 36
+export const PLAN_PREFILL_WINDOW_MINUTES = PLAN_PREFILL_WINDOW_HOURS * 60
 export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
 export const ROUTINE_LOOKAHEAD_DAYS = 1
 
 export const SCHEDULE_SOURCE_ROUTINE = 'routine'
+export const SCHEDULE_SOURCE_PLAN = 'plan'
 export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
+export const SCHEDULE_KIND_ROUTINE = SCHEDULE_SOURCE_ROUTINE
+export const SCHEDULE_KIND_PLAN = SCHEDULE_SOURCE_PLAN
+export const SCHEDULE_KIND_APPOINTMENT = SCHEDULE_SOURCE_APPOINTMENT
+
+const SCHEDULE_KIND_PRIORITY = Object.freeze({
+  [SCHEDULE_SOURCE_APPOINTMENT]: 3,
+  [SCHEDULE_SOURCE_PLAN]: 2,
+  [SCHEDULE_SOURCE_ROUTINE]: 1,
+})
 
 export const WEEKDAY_ROUTINE_TEMPLATES = Object.freeze([
   { key: 'cafe', time: '14:00', title: '街角咖啡馆写生', location: '街角咖啡馆' },
@@ -91,10 +105,33 @@ export function getRoutineTemplatesForDay(day) {
 }
 
 function normalizeSource(rawSource, id = '') {
-  if (rawSource === SCHEDULE_SOURCE_ROUTINE || rawSource === SCHEDULE_SOURCE_APPOINTMENT) {
+  if (
+    rawSource === SCHEDULE_SOURCE_ROUTINE ||
+    rawSource === SCHEDULE_SOURCE_PLAN ||
+    rawSource === SCHEDULE_SOURCE_APPOINTMENT
+  ) {
     return rawSource
   }
-  return String(id || '').startsWith('rt_') ? SCHEDULE_SOURCE_ROUTINE : SCHEDULE_SOURCE_APPOINTMENT
+  const strId = String(id || '')
+  if (strId.startsWith('rt_')) return SCHEDULE_SOURCE_ROUTINE
+  if (strId.startsWith('pln_')) return SCHEDULE_SOURCE_PLAN
+  return SCHEDULE_SOURCE_APPOINTMENT
+}
+
+export function getScheduleKind(item) {
+  return normalizeSource(item?.kind ?? item?.source, item?.id)
+}
+
+export function isSoftScheduleKind(kindOrItem) {
+  const kind = typeof kindOrItem === 'string' ? normalizeSource(kindOrItem) : getScheduleKind(kindOrItem)
+  return kind === SCHEDULE_SOURCE_ROUTINE || kind === SCHEDULE_SOURCE_PLAN
+}
+
+function formatScheduleKindLabel(kindOrItem) {
+  const kind = typeof kindOrItem === 'string' ? normalizeSource(kindOrItem) : getScheduleKind(kindOrItem)
+  if (kind === SCHEDULE_SOURCE_ROUTINE) return '日常'
+  if (kind === SCHEDULE_SOURCE_PLAN) return '计划'
+  return '约定'
 }
 
 function inferRoutineDayFromKeyOrId(routineKey, id) {
@@ -167,17 +204,18 @@ export function sanitizeAppointmentsState(raw) {
     if (!title || !time || !Number.isFinite(day) || day < 1) continue
 
     let id = cleanText(item.id, 40)
-    const seqMatch = /^apt_(\d+)$/.exec(id)
+    const seqMatch = /^(?:apt|pln)_(\d+)$/.exec(id)
     if (seqMatch) {
       maxSeq = Math.max(maxSeq, Number(seqMatch[1]))
     }
+    const rawKind = normalizeSource(item.kind ?? item.source, id)
     if (!id || seenIds.has(id)) {
       maxSeq += 1
-      id = `apt_${maxSeq}`
+      id = `${rawKind === SCHEDULE_SOURCE_PLAN ? 'pln' : 'apt'}_${maxSeq}`
     }
     seenIds.add(id)
 
-    const source = normalizeSource(item.source, id)
+    const source = normalizeSource(item.kind ?? item.source, id)
     const routineKey = source === SCHEDULE_SOURCE_ROUTINE ? cleanText(item.routineKey, 40) : ''
     if (source === SCHEDULE_SOURCE_ROUTINE) {
       const inferredDay = inferRoutineDayFromKeyOrId(routineKey, id)
@@ -185,11 +223,17 @@ export function sanitizeAppointmentsState(raw) {
       if (isDeprecatedRoutine({ id, source, routineKey, title })) continue
     }
 
+    const rawStatus = String(item.status || '').trim().toLowerCase()
     const status =
-      item.status === 'completed' || item.status === 'cancelled' ? item.status : 'pending'
+      rawStatus === 'completed'
+        ? 'completed'
+        : rawStatus === 'cancelled' || rawStatus === 'canceled'
+          ? 'cancelled'
+          : 'pending'
     items.push({
       id,
       source,
+      kind: source,
       routineKey,
       day,
       time,
@@ -250,6 +294,7 @@ export function ensureDailyRoutines(
     added.push({
       id,
       source: SCHEDULE_SOURCE_ROUTINE,
+      kind: SCHEDULE_SOURCE_ROUTINE,
       routineKey,
       day: targetDay,
       time: tpl.time,
@@ -304,10 +349,9 @@ export function sortAppointmentsChronologically(items = []) {
     if (d !== 0) return d
     const t = parseClockMinutes(a.time) - parseClockMinutes(b.time)
     if (t !== 0) return t
-    // 同时间点约定优先排在日常前面，更直观
-    if (a.source !== b.source) {
-      return a.source === SCHEDULE_SOURCE_APPOINTMENT ? -1 : 1
-    }
+    // 同时间点按优先级排：appointment > plan > routine
+    const prioDiff = (SCHEDULE_KIND_PRIORITY[getScheduleKind(b)] || 0) - (SCHEDULE_KIND_PRIORITY[getScheduleKind(a)] || 0)
+    if (prioDiff !== 0) return prioDiff
     return String(a.id || '').localeCompare(String(b.id || ''))
   })
 }
@@ -316,32 +360,80 @@ export function extractAppointmentsNowContext(variablesOrStatData) {
   return readGameTimeInfo(variablesOrStatData)
 }
 
-/**
- * 判断某条 routine 是否与同日相近时间点（<= 15 分钟）的待办 appointment 重合。
- * 若重合，前台提醒仅提示该约定，避免同一时间点重复刷屏提醒。
- */
-export function findOverlappingAppointmentForRoutine(routineItem, allItems = []) {
-  if (!routineItem || routineItem.source !== SCHEDULE_SOURCE_ROUTINE) return null
-  const rtTotal = toTotalMinutes(routineItem.day, routineItem.time)
+function findConflictInWindow(item, candidates = []) {
+  if (!item) return null
+  const targetTotal = toTotalMinutes(item.day, item.time)
   return (
-    allItems.find(
+    candidates.find(
       other =>
         other &&
-        other.source === SCHEDULE_SOURCE_APPOINTMENT &&
-        other.status === 'pending' &&
-        other.day === routineItem.day &&
-        Math.abs(toTotalMinutes(other.day, other.time) - rtTotal) <= ROUTINE_OVERLAP_MINUTES,
+        other.id !== item.id &&
+        other.day === item.day &&
+        Math.abs(toTotalMinutes(other.day, other.time) - targetTotal) <= SCHEDULE_CONFLICT_WINDOW_MINUTES,
     ) || null
   )
+}
+
+/**
+ * 判断某条低优先级事项（routine / plan）是否与同日相近时间点（<= 90 分钟）的更高优先级待办冲突。
+ * - appointment（最高）压制同窗口 plan 与 routine；
+ * - plan（中）压制同窗口 routine；
+ * - 高优先级取消/完成/淡出后，低优先级自动回补。
+ */
+export function findOverlappingAppointmentForRoutine(routineItem, allItems = [], nowDay = null, nowClock = null) {
+  if (!routineItem) return null
+  const itemKind = getScheduleKind(routineItem)
+  const itemPriority = SCHEDULE_KIND_PRIORITY[itemKind] || 0
+  if (itemPriority >= SCHEDULE_KIND_PRIORITY[SCHEDULE_SOURCE_APPOINTMENT]) return null
+  const rtTotal = toTotalMinutes(routineItem.day, routineItem.time)
+  return (
+    allItems.find(other => {
+      if (!other || other.id === routineItem.id) return false
+      const otherPriority = SCHEDULE_KIND_PRIORITY[getScheduleKind(other)] || 0
+      if (otherPriority <= itemPriority) return false
+      const isOtherActive =
+        nowDay !== null && nowClock !== null
+          ? isActivePendingAppointment(other, nowDay, nowClock)
+          : other.status === 'pending'
+      if (!isOtherActive) return false
+      return (
+        other.day === routineItem.day &&
+        Math.abs(toTotalMinutes(other.day, other.time) - rtTotal) <= SCHEDULE_CONFLICT_WINDOW_MINUTES
+      )
+    }) || null
+  )
+}
+
+/**
+ * [三层日程流冲突让位解析器]
+ * 输入全部事项与当前游戏时间，输出按 (day, time) 升序排列的「当前活跃且未被高优先级让位」待办流：
+ * 1) 活跃 appointment 全部保留，并让同日 <= 90 分钟内的 plan 与 routine 自动让位；
+ * 2) 未被 appointment 压制的活跃 plan 全部保留，并让同日 <= 90 分钟内的 routine 自动让位；
+ * 3) 未被 appointment / 活跃 plan 压制的活跃 routine 保留兜底。
+ */
+export function resolveActiveScheduleStream(items = [], nowDay, nowClock) {
+  const active = (Array.isArray(items) ? items : []).filter(item =>
+    isActivePendingAppointment(item, nowDay, nowClock),
+  )
+  const activeAppointments = active.filter(item => getScheduleKind(item) === SCHEDULE_SOURCE_APPOINTMENT)
+  const activePlans = active.filter(
+    item => getScheduleKind(item) === SCHEDULE_SOURCE_PLAN && !findConflictInWindow(item, activeAppointments),
+  )
+  const activeRoutines = active.filter(
+    item =>
+      getScheduleKind(item) === SCHEDULE_SOURCE_ROUTINE &&
+      !findConflictInWindow(item, activeAppointments) &&
+      !findConflictInWindow(item, activePlans),
+  )
+  return sortAppointmentsChronologically([...activeAppointments, ...activePlans, ...activeRoutines])
 }
 
 /**
  * [日程/约定时间差评估]
  * 计算目标时间与当前游戏时间的分钟差（diff = targetTotalMin - nowTotalMin）：
  * - completed -> 已完成；cancelled -> 已取消；
- * - pending：待办（diff > 30）、即将到点（0 < diff <= 30）、已到点（-60 <= diff <= 0）、已超时（diff < -60）；
- * - 对 routine 且 diff < -90 标记 faded: true，统一视为已过时自动淡出（从状态栏待办、后台结算清单与前台前瞻注入中过滤，但不删除原记录以防程序重新生成）；
- * - 对 appointment：超时在 4 小时内且未跨天（diff >= -240 且 item.day === nowDay）保留「已超时」提醒爽约；超时超过 4 小时（diff < -240）或已跨天（item.day < nowDay）仍未处理，自动视为「已错过」（status: 'missed', faded: true）移出待办。
+ * - plan 与 routine 均属于软计划：-90 <= diff <= 0 为「已到点」（不标红催促），超时超过 90 分钟（diff < -90）自动淡出（status: 'faded', faded: true）；
+ * - appointment：待办（diff > 30）、即将到点（0 < diff <= 30）、已到点（-60 <= diff <= 0）、同日超时 4 小时内标红「已超时」（-240 <= diff < -60），超 4 小时或跨天自动归档为「已错过」（status: 'missed', faded: true）。
  */
 export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   const itemDay = Math.max(1, Math.floor(Number(item?.day) || 1))
@@ -356,12 +448,15 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   if (item?.status === 'completed') {
     return { status: 'completed', diffMinutes: diff, label: '已完成', faded: false }
   }
-  if (item?.status === 'cancelled') {
+  if (item?.status === 'cancelled' || item?.status === 'canceled') {
     return { status: 'cancelled', diffMinutes: diff, label: '已取消', faded: true }
   }
-  const isRoutine = item?.source === SCHEDULE_SOURCE_ROUTINE
-  if (!isRoutine && (itemDay < curDay || diff < -APPOINTMENT_FADE_OUT_MINUTES)) {
+  const softPlan = isSoftScheduleKind(item)
+  if (!softPlan && (itemDay < curDay || diff < -APPOINTMENT_FADE_OUT_MINUTES)) {
     return { status: 'missed', diffMinutes: diff, label: '已错过', faded: true }
+  }
+  if (softPlan && diff < -SOFT_PLAN_FADE_OUT_MINUTES) {
+    return { status: 'faded', diffMinutes: diff, label: '已过时', faded: true }
   }
   if (diff > APPOINTMENT_APPROACHING_MINUTES) {
     return { status: 'upcoming', diffMinutes: diff, label: '待办', faded: false }
@@ -369,11 +464,42 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   if (diff > 0) {
     return { status: 'approaching', diffMinutes: diff, label: '即将到点', faded: false }
   }
-  if (diff >= -APPOINTMENT_DUE_GRACE_MINUTES) {
+  if (softPlan || diff >= -APPOINTMENT_DUE_GRACE_MINUTES) {
     return { status: 'due', diffMinutes: diff, label: '已到点', faded: false }
   }
-  const faded = isRoutine && diff < -ROUTINE_FADE_OUT_MINUTES
-  return { status: 'overdue', diffMinutes: diff, label: '已超时', faded }
+  return { status: 'overdue', diffMinutes: diff, label: '已超时', faded: false }
+}
+
+/**
+ * [活剧情水位计算（未来 36 小时窗口）]
+ * 统计未来 36 小时内（target >= now && target <= now + 36h）状态为 pending 且未被让位的 plan 与 appointment 数量。
+ * 仅当「活跃 plan 为 0 且 plan + appointment 总数 < 2」时触发低频预填充邀请。
+ */
+export function computeScheduleWaterLevel(state, nowContext = {}) {
+  const clean = sanitizeAppointmentsState(state)
+  const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
+  const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
+  const nowTotal = toTotalMinutes(nowDay, nowClock)
+  const windowEnd = nowTotal + PLAN_PREFILL_WINDOW_MINUTES
+
+  const activeStream = resolveActiveScheduleStream(clean.items, nowDay, nowClock)
+  const inWindow = activeStream.filter(item => {
+    const targetTotal = toTotalMinutes(item.day, item.time)
+    return targetTotal >= nowTotal && targetTotal <= windowEnd
+  })
+
+  const activePlanCount = inWindow.filter(item => getScheduleKind(item) === SCHEDULE_SOURCE_PLAN).length
+  const activeAppointmentCount = inWindow.filter(item => getScheduleKind(item) === SCHEDULE_SOURCE_APPOINTMENT).length
+  const totalStoryNodes = activePlanCount + activeAppointmentCount
+  const needsPrefill = activePlanCount === 0 && totalStoryNodes < 2
+
+  return {
+    windowHours: PLAN_PREFILL_WINDOW_HOURS,
+    activePlanCount,
+    activeAppointmentCount,
+    totalStoryNodes,
+    needsPrefill,
+  }
 }
 
 /**
@@ -428,19 +554,144 @@ function findMatchingScheduleItem(items, { id, title, preferredDay = null } = {}
 
 function formatScheduleLine(item, nowDay, nowClock) {
   const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-  const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+  const srcLabel = formatScheduleKindLabel(item)
   const loc = item.location ? `（${item.location}）` : ''
   return `[${item.id}|${srcLabel}] 第${item.day}天 ${item.time}「${item.title}」${loc} · ${timing.label}`
+}
+
+function applyScheduleListAction(currentState, ensured, args, nowDay, nowClock) {
+  let viewState = ensured
+  let filterDay = null
+  if (args?.day !== undefined && args?.day !== null && args?.day !== '') {
+    const parsedDay = Math.floor(Number(args.day))
+    if (!Number.isFinite(parsedDay) || parsedDay < 1) {
+      return { ok: false, error: 'day 必须是大于等于 1 的正整数', state: currentState }
+    }
+    filterDay = parsedDay
+    viewState = ensureDailyRoutines(viewState, filterDay).state
+  }
+
+  const rawStatusFilter = String(args?.status ?? 'all').trim().toLowerCase()
+  const statusFilter = rawStatusFilter === 'canceled' ? 'cancelled' : rawStatusFilter
+  if (!['all', 'pending', 'completed', 'cancelled'].includes(statusFilter)) {
+    return { ok: false, error: 'status 必须是 all、pending、completed 或 cancelled', state: currentState }
+  }
+  const sourceFilter = String(args?.kind ?? args?.source ?? 'all').trim().toLowerCase()
+  if (
+    !['all', SCHEDULE_SOURCE_ROUTINE, SCHEDULE_SOURCE_PLAN, SCHEDULE_SOURCE_APPOINTMENT].includes(sourceFilter)
+  ) {
+    return { ok: false, error: 'source 必须是 all、routine、plan 或 appointment', state: currentState }
+  }
+
+  const matched = sortAppointmentsChronologically(
+    viewState.items.filter(item => {
+      if (filterDay !== null && item.day !== filterDay) return false
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false
+      if (sourceFilter !== 'all' && getScheduleKind(item) !== sourceFilter) return false
+      return true
+    }),
+  ).map(item => ({ ...item, timing: evaluateAppointmentTiming(item, nowDay, nowClock) }))
+
+  const lines = matched.map(item => `- ${formatScheduleLine(item, nowDay, nowClock)}`)
+  return {
+    ok: true,
+    readOnly: true,
+    count: matched.length,
+    items: matched,
+    message: lines.length ? lines.join('\n') : '未找到匹配的日程或约定。',
+    state: currentState,
+  }
+}
+
+function applyScheduleUpdateAction(ensured, action, args, nowDay, nowIso) {
+  const targetId = cleanText(args?.id, 40)
+  const matchTitle = cleanText(args?.title, 80)
+  if (!targetId && !matchTitle) {
+    return { ok: false, error: `${action} 操作必须提供 id（或待办事项的 title）以定位目标`, state: ensured }
+  }
+
+  const items = ensured.items.map(item => ({ ...item }))
+  const target = findMatchingScheduleItem(items, {
+    id: targetId,
+    title: targetId ? '' : matchTitle,
+    preferredDay: nowDay,
+  })
+  if (!target) {
+    return {
+      ok: false,
+      error: `未找到匹配的日程或约定（id=${targetId || '无'}，title=${matchTitle || '无'}）`,
+      state: ensured,
+    }
+  }
+
+  let changed = false
+  if (
+    (args?.day !== undefined && args?.day !== null && args?.day !== '') ||
+    (args?.dayOffset !== undefined && args?.dayOffset !== null && args?.dayOffset !== '')
+  ) {
+    const dayRes = resolveTargetDay(args, nowDay)
+    if (!dayRes.ok) return { ok: false, error: dayRes.error, state: ensured }
+    target.day = dayRes.day
+    changed = true
+  }
+
+  if (args?.time !== undefined && args?.time !== null && args?.time !== '') {
+    const nextTime = normalizeClockTime(args.time)
+    if (!nextTime) {
+      return { ok: false, error: `${action} 操作的 time 必须是 24 小时制 HH:MM 格式（如 19:30）`, state: ensured }
+    }
+    target.time = nextTime
+    changed = true
+  }
+
+  const explicitNewTitle =
+    args?.newTitle !== undefined && args?.newTitle !== null && String(args.newTitle).trim() !== ''
+      ? cleanText(args.newTitle, 80)
+      : targetId && matchTitle
+        ? matchTitle
+        : ''
+  if (explicitNewTitle) {
+    target.title = explicitNewTitle
+    changed = true
+  }
+
+  if (args?.location !== undefined && args?.location !== null) {
+    target.location = cleanText(args.location, 40)
+    changed = true
+  }
+
+  if (!changed) {
+    return {
+      ok: false,
+      error: `${action} 操作必须至少提供 day、dayOffset、time、title/newTitle 或 location 中的一项`,
+      state: ensured,
+    }
+  }
+
+  target.updatedAt = nowIso
+  const nextState = sanitizeAppointmentsState({ ...ensured, items })
+  const locText = target.location ? `（地点：${target.location}）` : ''
+  return {
+    ok: true,
+    alreadyDone: false,
+    id: target.id,
+    kind: getScheduleKind(target),
+    status: target.status,
+    appointment: { ...target },
+    item: { ...target },
+    message: `已更新 ${target.id}：第${target.day}天 ${target.time}「${target.title}」${locText}。`,
+    state: nextState,
+  }
 }
 
 /**
  * [统一日程与约定 CRUD 工具纯状态变更]
  * 供后台结算 Agent 的 schedule_appointment 工具调用：
- * - list：按 day / status / source 筛选查询日程文档（只读不落盘）；
- * - add：新增一条 source='appointment' 约定，支持 day 或 dayOffset，校验 HH:MM，防重复；
- * - update：修改已有 routine 或 appointment 的 day / dayOffset / time / title(newTitle) / location；
- * - complete：标记已完成（routine 与 appointment 通用）；
- * - cancel / delete：标记为 cancelled（防止 routine 被程序重新生成复活）。
+ * - list：按 day / status / source(kind) 筛选查询日程文档（只读不落盘）；
+ * - create / add：新增一条 kind='appointment'（默认）或 kind='plan' 事项，支持 day 或 dayOffset，校验 HH:MM，防重复；
+ * - reschedule / update：修改已有 appointment、plan 或 routine 的 day / dayOffset / time / title(newTitle) / location；
+ * - complete：标记已完成（appointment / plan / routine 通用）；
+ * - cancel / delete：标记为 cancelled（appointment / plan / routine 通用，保留记录防止 routine 被程序重新生成复活）。
  */
 export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
   const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
@@ -452,57 +703,23 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
   const ensured = ensureRoutineWindow(currentState, nowDay).state
 
   if (action === 'list') {
-    let viewState = ensured
-    let filterDay = null
-    if (args?.day !== undefined && args?.day !== null && args?.day !== '') {
-      const parsedDay = Math.floor(Number(args.day))
-      if (!Number.isFinite(parsedDay) || parsedDay < 1) {
-        return { ok: false, error: 'day 必须是大于等于 1 的正整数', state: currentState }
-      }
-      filterDay = parsedDay
-      viewState = ensureDailyRoutines(viewState, filterDay).state
-    }
-
-    const statusFilter = String(args?.status ?? 'all').trim().toLowerCase()
-    if (!['all', 'pending', 'completed', 'cancelled'].includes(statusFilter)) {
-      return { ok: false, error: 'status 必须是 all、pending、completed 或 cancelled', state: currentState }
-    }
-    const sourceFilter = String(args?.source ?? 'all').trim().toLowerCase()
-    if (!['all', SCHEDULE_SOURCE_ROUTINE, SCHEDULE_SOURCE_APPOINTMENT].includes(sourceFilter)) {
-      return { ok: false, error: 'source 必须是 all、routine 或 appointment', state: currentState }
-    }
-
-    const matched = sortAppointmentsChronologically(
-      viewState.items.filter(item => {
-        if (filterDay !== null && item.day !== filterDay) return false
-        if (statusFilter !== 'all' && item.status !== statusFilter) return false
-        if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
-        return true
-      }),
-    ).map(item => ({
-      ...item,
-      timing: evaluateAppointmentTiming(item, nowDay, nowClock),
-    }))
-
-    const lines = matched.map(item => `- ${formatScheduleLine(item, nowDay, nowClock)}`)
-    return {
-      ok: true,
-      readOnly: true,
-      count: matched.length,
-      items: matched,
-      message: lines.length ? lines.join('\n') : '未找到匹配的日程或约定。',
-      state: currentState,
-    }
+    return applyScheduleListAction(currentState, ensured, args, nowDay, nowClock)
   }
 
-  if (action === 'add') {
+  if (action === 'add' || action === 'create') {
+    const rawKind = String(args?.kind ?? args?.source ?? SCHEDULE_SOURCE_APPOINTMENT)
+      .trim()
+      .toLowerCase()
+    if (rawKind !== SCHEDULE_SOURCE_APPOINTMENT && rawKind !== SCHEDULE_SOURCE_PLAN) {
+      return { ok: false, error: `${action} 操作的 kind 必须是 appointment 或 plan`, state: ensured }
+    }
     const title = cleanText(args?.title, 80)
     if (!title) {
-      return { ok: false, error: 'add 操作必须提供非空的 title（简洁约定内容）', state: ensured }
+      return { ok: false, error: `${action} 操作必须提供非空的 title（简洁事项内容）`, state: ensured }
     }
     const time = normalizeClockTime(args?.time)
     if (!time) {
-      return { ok: false, error: 'add 操作的 time 必须是 24 小时制 HH:MM 格式（如 18:30）', state: ensured }
+      return { ok: false, error: `${action} 操作的 time 必须是 24 小时制 HH:MM 格式（如 18:30）`, state: ensured }
     }
 
     const dayRes = resolveTargetDay(args, nowDay)
@@ -510,9 +727,10 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
     const targetDay = dayRes.day
 
     const location = cleanText(args?.location, 40)
+    const kindLabel = formatScheduleKindLabel(rawKind)
     const duplicated = ensured.items.find(
       item =>
-        item.source === SCHEDULE_SOURCE_APPOINTMENT &&
+        getScheduleKind(item) === rawKind &&
         item.status === 'pending' &&
         item.day === targetDay &&
         item.time === time &&
@@ -524,18 +742,20 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
         ok: true,
         duplicated: true,
         id: duplicated.id,
+        kind: rawKind,
         status: duplicated.status,
         appointment: { ...duplicated },
         item: { ...duplicated },
-        message: `已存在相同的待履行约定 ${duplicated.id}（第${duplicated.day}天 ${duplicated.time}「${duplicated.title}」），未重复添加。`,
+        message: `已存在相同的待办${kindLabel} ${duplicated.id}（第${duplicated.day}天 ${duplicated.time}「${duplicated.title}」），未重复添加。`,
         state: ensured,
       }
     }
 
-    const id = `apt_${ensured.nextSeq}`
+    const id = `${rawKind === SCHEDULE_SOURCE_PLAN ? 'pln' : 'apt'}_${ensured.nextSeq}`
     const entry = {
       id,
-      source: SCHEDULE_SOURCE_APPOINTMENT,
+      source: rawKind,
+      kind: rawKind,
       routineKey: '',
       day: targetDay,
       time,
@@ -558,96 +778,17 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
       ok: true,
       duplicated: false,
       id,
+      kind: rawKind,
       status: 'pending',
       appointment: { ...entry },
       item: { ...entry },
-      message: `已记录约定 ${id}：第${targetDay}天 ${time}「${title}」${locText}。`,
+      message: `已记录${kindLabel} ${id}：第${targetDay}天 ${time}「${title}」${locText}。`,
       state: nextState,
     }
   }
 
-  if (action === 'update') {
-    const targetId = cleanText(args?.id, 40)
-    const matchTitle = cleanText(args?.title, 80)
-    if (!targetId && !matchTitle) {
-      return { ok: false, error: 'update 操作必须提供 id（或待办事项的 title）以定位目标', state: ensured }
-    }
-
-    const items = ensured.items.map(item => ({ ...item }))
-    const target = findMatchingScheduleItem(items, {
-      id: targetId,
-      title: targetId ? '' : matchTitle,
-      preferredDay: nowDay,
-    })
-    if (!target) {
-      return {
-        ok: false,
-        error: `未找到匹配的日程或约定（id=${targetId || '无'}，title=${matchTitle || '无'}）`,
-        state: ensured,
-      }
-    }
-
-    let changed = false
-    if (
-      (args?.day !== undefined && args?.day !== null && args?.day !== '') ||
-      (args?.dayOffset !== undefined && args?.dayOffset !== null && args?.dayOffset !== '')
-    ) {
-      const dayRes = resolveTargetDay(args, nowDay)
-      if (!dayRes.ok) return { ok: false, error: dayRes.error, state: ensured }
-      target.day = dayRes.day
-      changed = true
-    }
-
-    if (args?.time !== undefined && args?.time !== null && args?.time !== '') {
-      const nextTime = normalizeClockTime(args.time)
-      if (!nextTime) {
-        return { ok: false, error: 'update 操作的 time 必须是 24 小时制 HH:MM 格式（如 19:30）', state: ensured }
-      }
-      target.time = nextTime
-      changed = true
-    }
-
-    const explicitNewTitle =
-      args?.newTitle !== undefined && args?.newTitle !== null && String(args.newTitle).trim() !== ''
-        ? cleanText(args.newTitle, 80)
-        : targetId && matchTitle
-          ? matchTitle
-          : ''
-    if (explicitNewTitle) {
-      target.title = explicitNewTitle
-      changed = true
-    }
-
-    if (args?.location !== undefined && args?.location !== null) {
-      target.location = cleanText(args.location, 40)
-      changed = true
-    }
-
-    if (!changed) {
-      return {
-        ok: false,
-        error: 'update 操作必须至少提供 day、dayOffset、time、title/newTitle 或 location 中的一项',
-        state: ensured,
-      }
-    }
-
-    target.updatedAt = nowIso
-    const nextState = sanitizeAppointmentsState({
-      ...ensured,
-      items,
-    })
-
-    const locText = target.location ? `（地点：${target.location}）` : ''
-    return {
-      ok: true,
-      alreadyDone: false,
-      id: target.id,
-      status: target.status,
-      appointment: { ...target },
-      item: { ...target },
-      message: `已更新 ${target.id}：第${target.day}天 ${target.time}「${target.title}」${locText}。`,
-      state: nextState,
-    }
+  if (action === 'update' || action === 'reschedule') {
+    return applyScheduleUpdateAction(ensured, action, args, nowDay, nowIso)
   }
 
   if (action === 'complete' || action === 'cancel' || action === 'delete') {
@@ -663,7 +804,6 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
       title: targetTitle,
       preferredDay: nowDay,
     })
-
     if (!target) {
       return {
         ok: false,
@@ -677,6 +817,7 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
         ok: true,
         alreadyDone: true,
         id: target.id,
+        kind: getScheduleKind(target),
         status: target.status,
         appointment: { ...target },
         item: { ...target },
@@ -689,16 +830,13 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
     target.status = nextStatus
     target.updatedAt = nowIso
 
-    const nextState = sanitizeAppointmentsState({
-      ...ensured,
-      items,
-    })
-
-    const kindLabel = target.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+    const nextState = sanitizeAppointmentsState({ ...ensured, items })
+    const kindLabel = formatScheduleKindLabel(target)
     return {
       ok: true,
       alreadyDone: false,
       id: target.id,
+      kind: getScheduleKind(target),
       status: nextStatus,
       appointment: { ...target },
       item: { ...target },
@@ -707,7 +845,11 @@ export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
     }
   }
 
-  return { ok: false, error: 'action 必须是 list、add、update、complete、cancel 或 delete', state: ensured }
+  return {
+    ok: false,
+    error: 'action 必须是 list、create、add、reschedule、update、complete、cancel 或 delete',
+    state: ensured,
+  }
 }
 
 /**
@@ -733,10 +875,15 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
     viewState = ensureDailyRoutines(viewState, filterDay).state
   }
 
+  const activeStreamIds = new Set(
+    resolveActiveScheduleStream(viewState.items, nowDay, nowClock).map(item => item.id),
+  )
+
   const matched = sortAppointmentsChronologically(
     viewState.items.filter(item => {
       if (item.status === 'cancelled') return false
-      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
+      if (item.status === 'pending' && !activeStreamIds.has(item.id)) return false
+      if (sourceFilter !== 'all' && getScheduleKind(item) !== sourceFilter) return false
       if (filterDay !== null) return item.day === filterDay
       if (scope === 'today') return item.day === nowDay
       if (scope === 'upcoming') {
@@ -746,13 +893,11 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
     }),
   ).map(item => {
     const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    const overlappedBy =
-      item.source === SCHEDULE_SOURCE_ROUTINE
-        ? findOverlappingAppointmentForRoutine(item, viewState.items)
-        : null
+    const kind = getScheduleKind(item)
     return {
       id: item.id,
-      source: item.source,
+      source: kind,
+      kind,
       day: item.day,
       weekday: getWeekdayForDay(item.day),
       time: item.time,
@@ -760,16 +905,14 @@ export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
       location: item.location,
       status: item.status,
       timing,
-      ...(overlappedBy ? { overlappedByAppointmentId: overlappedBy.id } : {}),
     }
   })
 
   const headerDay = filterDay !== null ? `第${filterDay}天（${getWeekdayForDay(filterDay)}）` : `第${nowDay}天（${weekday}）`
   const summaryLines = matched.map(item => {
-    const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+    const srcLabel = formatScheduleKindLabel(item)
     const loc = item.location ? `（${item.location}）` : ''
-    const overlapNote = item.overlappedByAppointmentId ? ' [与同时间约定并行]' : ''
-    return `- 第${item.day}天 ${item.time} [${srcLabel}] ${item.title}${loc}（${item.timing.label}）${overlapNote}`
+    return `- 第${item.day}天 ${item.time} [${srcLabel}] ${item.title}${loc}（${item.timing.label}）`
   })
 
   return {
@@ -804,34 +947,29 @@ function formatTurnReminderStatusLabel(timing) {
 
 /**
  * [前台前瞻日程与约定提醒构造器（turnSection）]
- * 从跨天连续流中收集有效 pending 事项（剔除超时 >90m 淡出 routine、旧存档已废弃 routine 与同时间重合 routine），
- * 按 (day, time) 升序取最近 2 项并补足最近第 1 条未完成约定；今晚节点走完后自然跨夜顺接明天节点，无待办时 0 注入。
+ * 从三层日程流（appointment > plan > routine）中经冲突让位（同日 <= 90 分钟）与软计划超时淡出（>90 分钟）过滤后，
+ * 按 (day, time) 升序取最近 2 项并补足最近第 1 条未完成约定（去重最多 2~3 条）；无待办时 0 注入。
  */
 export function buildAppointmentTurnReminder(state, nowContext = {}) {
   const clean = sanitizeAppointmentsState(state)
   const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
 
-  const activePending = sortAppointmentsChronologically(
-    clean.items.filter(item => isActivePendingAppointment(item, nowDay, nowClock)),
-  ).filter(item => !(
-    item.source === SCHEDULE_SOURCE_ROUTINE &&
-    findOverlappingAppointmentForRoutine(item, clean.items)
-  ))
+  const activePending = resolveActiveScheduleStream(clean.items, nowDay, nowClock)
 
   if (!activePending.length) {
     return ''
   }
 
   const selected = activePending.slice(0, TURN_REMINDER_LOOKAHEAD_LIMIT)
-  const nearestApt = activePending.find(item => item.source === SCHEDULE_SOURCE_APPOINTMENT)
+  const nearestApt = activePending.find(item => getScheduleKind(item) === SCHEDULE_SOURCE_APPOINTMENT)
   if (nearestApt && !selected.some(item => item.id === nearestApt.id)) {
     selected.push(nearestApt)
   }
 
   const lines = selected.map(item => {
     const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    const src = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+    const src = formatScheduleKindLabel(item)
     const loc = item.location ? `（${item.location}）` : ''
     return `- [${src}] 第${item.day}天 ${item.time}「${item.title}」${loc} · ${formatTurnReminderStatusLabel(timing)}`
   })
@@ -845,22 +983,30 @@ export function buildAppointmentTurnReminder(state, nowContext = {}) {
 
 /**
  * [后台结算日程与约定上下文构造器（settlementSection）]
- * 向后台结算 Agent 注入跨天连续流（今天 + 明天）的当前活跃日程与约定清单及 0 噪音 CRUD 调用纪律。
+ * 向后台结算 Agent 注入三层日程流的当前活跃待办清单、0 噪音 CRUD 调用纪律，
+ * 以及「未来 36 小时活剧情水位偏低」时的低频 plan 预填充邀请（水位充足时不附带）。
  */
 export function buildAppointmentSettlementSection(state, nowContext = {}) {
   const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
   const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
   const clean = ensureRoutineWindow(state, nowDay).state
-  const pending = sortAppointmentsChronologically(
-    clean.items.filter(item => isActivePendingAppointment(item, nowDay, nowClock)),
-  )
+  const pending = resolveActiveScheduleStream(clean.items, nowDay, nowClock)
+  const waterLevel = computeScheduleWaterLevel(clean, { day: nowDay, clock: nowClock })
 
   const lines = [
     `【日程与约定管理工具（schedule_appointment）· 当前时间：第${nowDay}天（${getWeekdayForDay(nowDay)}）${nowClock}】`,
     '调用纪律（平时 0 调用）：',
-    '- 仅当本轮剧情明确出现以下情况之一时调用：双方立下带具体时间点的新约定（add）、推迟/改期/改地点或调整已有日常或约定（update）、完成某项日程或约定（complete）、放弃/取消某项日程或约定（delete / cancel），或需要核对历史/未来多日排期（list）。',
+    '- 仅当本轮剧情明确出现以下情况之一时调用：玩家或双方提出带具体时间点的新约定（`create` / `add`，`kind: "appointment"`，会自动让同窗口冲突的原计划与日常让位）、推迟/改期/改地点或调整已有事项（`reschedule` / `update`）、完成某项日程/计划/约定（`complete`）、玩家明确推翻/打消/取消某项已有 `plan` 或 `routine` 或约定（`cancel` / `delete`，已取消条目绝不复活），或需要核对多日排期（`list`）。',
     '- 普通闲聊、泛泛口头提议或未定时间的客套话不要调用。',
   ]
+
+  if (waterLevel.needsPrefill) {
+    lines.push(
+      '【低频动态计划预填充邀请（当前活剧情水位偏低）】',
+      `- 未来 ${waterLevel.windowHours} 小时内活跃动态计划（plan）为 0 条、且 plan + appointment 总数仅 ${waterLevel.totalStoryNodes} 条。可结合近期剧情、关系阶段、生理期状态与星期几，调用 \`schedule_appointment(action: "create", kind: "plan", ...)\` 往今天稍后或明天预填 1~2 条林微的动态计划（剧情引子）。`,
+      '- 硬边界：只写时间、地点与林微的打算/引子，绝不提前写死剧情结果或替玩家做决定；动态计划属于软计划，玩家随时可推翻或用新约定覆盖。',
+    )
+  }
 
   if (!pending.length) {
     lines.push('当前待办日程与约定：无。')
@@ -868,7 +1014,7 @@ export function buildAppointmentSettlementSection(state, nowContext = {}) {
     lines.push('当前待办日程与约定：')
     for (const item of pending) {
       const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-      const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+      const srcLabel = formatScheduleKindLabel(item)
       const loc = item.location ? ` · 地点：${item.location}` : ''
       const deltaDesc =
         timing.status === 'upcoming' || timing.status === 'approaching'
@@ -978,11 +1124,9 @@ export function registerLinweiAppointmentsModule(ctx) {
   }
 
   async function publishAppointments(gameId, state, reason = 'update', turn = null, nowContext = null) {
-    const pendingCount = (state?.items || []).filter(item =>
-      nowContext
-        ? isActivePendingAppointment(item, nowContext.day, nowContext.clock)
-        : item.status === 'pending',
-    ).length
+    const pendingCount = nowContext
+      ? resolveActiveScheduleStream(state?.items || [], nowContext.day, nowContext.clock).length
+      : (state?.items || []).filter(item => item.status === 'pending').length
     const completedCount = (state?.items || []).filter(item => item.status === 'completed').length
     await timeline.publishState({
       gameId,
@@ -998,46 +1142,52 @@ export function registerLinweiAppointmentsModule(ctx) {
     tavern.settlementTool({
       name: 'schedule_appointment',
       description:
-        '统一管理林微的日常日程（routine）与双方约定（appointment），支持完整 CRUD：list 查询 / add 新增约定 / update 改期推迟改地点改内容 / complete 标记完成 / cancel 或 delete 放弃取消。平时 0 调用，仅当剧情明确涉及新增、调整、完成或放弃日程/约定时调用。',
+        '统一管理林微的三层日程流：双方约定（appointment，高优先级）、动态计划/剧情引子（plan，中优先级软计划）与程序日常底稿（routine，低优先级兜底）。支持完整 CRUD：list 查询 / create 或 add 新增约定或动态计划 / reschedule 或 update 改期改地点改内容 / complete 标记完成 / cancel 或 delete 推翻取消（appointment、plan、routine 均支持）。',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
-            enum: ['list', 'add', 'update', 'complete', 'cancel', 'delete'],
+            enum: ['list', 'create', 'add', 'reschedule', 'update', 'complete', 'cancel', 'delete'],
             description:
-              '操作类型：list 查询日程、add 新增约定、update 修改已有日常或约定、complete 标记已完成、cancel/delete 放弃取消',
+              '操作类型：list 查询日程、create/add 新增约定或动态计划、reschedule/update 修改已有事项、complete 标记已完成、cancel/delete 推翻取消',
+          },
+          kind: {
+            type: 'string',
+            enum: ['appointment', 'plan'],
+            description:
+              '事项类型（create/add 时可选，默认 appointment）：appointment 为双方约定（高优先级，自动压制同窗口 plan 与 routine）；plan 为林微的动态计划/剧情引子（中优先级软计划）',
           },
           id: {
             type: 'string',
-            description: '事项 ID（如 apt_1 或 rt_d5_lunch）；update / complete / cancel / delete 时优先填写',
+            description: '事项 ID（如 apt_1、pln_2 或 rt_d5_cafe）；reschedule / update / complete / cancel / delete 时优先填写',
           },
           day: {
             type: 'integer',
             minimum: 1,
-            description: '目标第几天（正整数）；add / update / list 时可填',
+            description: '目标第几天（正整数）；create / add / reschedule / update / list 时可填',
           },
           dayOffset: {
             type: 'integer',
             minimum: 0,
-            description: '相对当前天数的偏移量（0=今天，1=明天）；add / update 且未填 day 时使用',
+            description: '相对当前天数的偏移量（0=今天，1=明天）；create / add / reschedule / update 且未填 day 时使用',
           },
           time: {
             type: 'string',
-            description: '时间，24 小时制 HH:MM（如 18:30）；add 时必填，update 时可选',
+            description: '时间，24 小时制 HH:MM（如 18:30）；create / add 时必填，reschedule / update 时可选',
           },
           title: {
             type: 'string',
             description:
-              '事项内容（如“一起在客厅吃午饭”）；add 时必填，update/complete/cancel/delete 无 id 时用于匹配，或与 id 同传作为新标题',
+              '事项内容（如“一起在客厅吃午饭”或“去旧书店挑画册”）；create / add 时必填，reschedule / update / complete / cancel / delete 无 id 时用于匹配，或与 id 同传作为新标题',
           },
           newTitle: {
             type: 'string',
-            description: 'update 时若按 title 匹配旧事项并同时改名，填写此字段作为新标题',
+            description: 'reschedule / update 时若按 title 匹配旧事项并同时改名，填写此字段作为新标题',
           },
           location: {
             type: 'string',
-            description: '可选地点（如“街角咖啡馆”）；add / update 时可填',
+            description: '可选地点（如“街角咖啡馆”）；create / add / reschedule / update 时可填',
           },
           status: {
             type: 'string',
@@ -1046,8 +1196,8 @@ export function registerLinweiAppointmentsModule(ctx) {
           },
           source: {
             type: 'string',
-            enum: ['all', 'routine', 'appointment'],
-            description: 'list 筛选来源：routine 日常 / appointment 约定 / all 全部（默认 all）',
+            enum: ['all', 'routine', 'plan', 'appointment'],
+            description: 'list 筛选来源：routine 日常 / plan 动态计划 / appointment 约定 / all 全部（默认 all）',
           },
         },
         required: ['action'],
@@ -1125,8 +1275,8 @@ export function registerLinweiAppointmentsModule(ctx) {
           },
           source: {
             type: 'string',
-            enum: ['all', 'routine', 'appointment'],
-            description: '可选筛选来源：all（全部，默认）/ routine（仅日常）/ appointment（仅约定）',
+            enum: ['all', 'routine', 'plan', 'appointment'],
+            description: '可选筛选来源：all（全部，默认）/ routine（仅日常）/ plan（仅动态计划）/ appointment（仅约定）',
           },
         },
         additionalProperties: false,
@@ -1285,8 +1435,10 @@ export function registerLinweiAppointmentsModule(ctx) {
             state = ensureRoutineWindow(state, nowContext.day).state
           }
 
-          const pending = sortAppointmentsChronologically(
-            state.items.filter(item => isActivePendingAppointment(item, nowContext.day, nowContext.clock)),
+          const pending = resolveActiveScheduleStream(
+            state.items,
+            nowContext.day,
+            nowContext.clock,
           ).map(item => ({
             ...item,
             timing: evaluateAppointmentTiming(item, nowContext.day, nowContext.clock),

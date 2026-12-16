@@ -13,6 +13,8 @@ import {
   queryScheduleRead,
   buildAppointmentTurnReminder,
   buildAppointmentSettlementSection,
+  computeScheduleWaterLevel,
+  resolveActiveScheduleStream,
   sanitizeAppointmentsState,
   isDeprecatedRoutine,
   isDeprecatedSleepRoutine,
@@ -21,6 +23,7 @@ import {
   APPOINTMENTS_PLUGIN_NAME,
   APPOINTMENTS_STATE_CHANNEL,
   SCHEDULE_SOURCE_ROUTINE,
+  SCHEDULE_SOURCE_PLAN,
   SCHEDULE_SOURCE_APPOINTMENT,
 } from '../mvu-plugin/appointments.mjs'
 import * as appointmentsModule from '../mvu-plugin/appointments.mjs'
@@ -476,10 +479,10 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
   // 2) 远期事项（距今 3 小时）也会取接下来 2 项前瞻注入；同时存在 3 条未完成约定时，仅额外补最近第 1 条（共 3 条）
   let state = ensureRoutineWindow(createInitialAppointmentsState(), 5).state
   // 当前 11:00，最近 2 项日常是 14:00 街角咖啡馆写生（3 小时后）与 18:30 开放厨房做晚饭（7.5 小时后）
-  // 新增 3 条未完成双方约定，均排在前 2 项日常之后
+  // 新增 3 条未完成双方约定，均排在前 2 项日常之后（20:30 距 18:30 做晚饭 120 分钟 > 90m 不压制 18:30 日常）
   state = applyAppointmentTool(
     state,
-    { action: 'add', day: 5, time: '19:30', title: '江边夜跑', location: '江边步道' },
+    { action: 'add', day: 5, time: '20:30', title: '江边夜跑', location: '江边步道' },
     { day: 5, clock: '11:00' },
   ).state
   state = applyAppointmentTool(
@@ -498,7 +501,7 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
   assert.equal(bulletLines3.length, 3, '前 2 项日常 + 额外补最近第 1 条未完成约定，共 3 条')
   assert.ok(bulletLines3[0].includes('[日常] 第5天 14:00「街角咖啡馆写生」（街角咖啡馆） · 稍后，约 3 小时后'))
   assert.ok(bulletLines3[1].includes('[日常] 第5天 18:30「开放厨房做晚饭」（开放厨房） · 稍后，约 7.5 小时后'))
-  assert.ok(bulletLines3[2].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 8.5 小时后'))
+  assert.ok(bulletLines3[2].includes('[约定] 第5天 20:30「江边夜跑」（江边步道） · 稍后，约 9.5 小时后'))
   assert.equal(reminder3Items.includes('美术馆看展'), false, '第 2 条未完成约定不应注入')
   assert.equal(reminder3Items.includes('看露天电影'), false, '第 3 条未完成约定不应注入')
   assert.ok(reminder3Items.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃'))
@@ -512,13 +515,13 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
   assert.ok(reminder3Items.includes('如需查看更多日程可调用 `schedule_read`'))
 
   // 3) 当最近第 1 条约定已在前 2 项中时去重（不重复也不顺延补第 2 条约定），仅输出 2 条
-  //    此时 17:00：14:00 写生已超时 180 分钟（>90m）自动淡出，前 2 项变为 18:30 开放厨房做晚饭 + 19:30 江边夜跑
+  //    此时 17:00：14:00 写生已超时 180 分钟（>90m）自动淡出，前 2 项变为 18:30 开放厨房做晚饭 + 20:30 江边夜跑
   const reminder2Items = buildAppointmentTurnReminder(state, { day: 5, clock: '17:00' })
   const bulletLines2 = reminder2Items.split('\n').filter(line => line.startsWith('- '))
   assert.equal(bulletLines2.length, 2, '最近约定已在前 2 项中，应去重且不再补第 2 条约定')
   assert.equal(reminder2Items.includes('街角咖啡馆写生'), false, '超时 >90 分钟的 routine 应自动淡出，不占前瞻名额')
   assert.ok(bulletLines2[0].includes('[日常] 第5天 18:30「开放厨房做晚饭」（开放厨房） · 稍后，约 1.5 小时后'))
-  assert.ok(bulletLines2[1].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 2.5 小时后'))
+  assert.ok(bulletLines2[1].includes('[约定] 第5天 20:30「江边夜跑」（江边步道） · 稍后，约 3.5 小时后'))
   assert.equal(reminder2Items.includes('美术馆看展'), false)
 
   // 4) routine 全部超时 >90 分钟淡出且无其他待办时，返回空字符串（0 注入）；
@@ -789,4 +792,174 @@ test('回归：跨天连续流自然顺接明天节点、移除 23:00 深夜硬�
   assert.ok(mixedTurn2310.includes('[约定] 第6天 12:00「午饭」（街角小馆）'))
   assert.equal(mixedTurn2310.includes('洗澡'), false)
   assert.equal(mixedTurn2310.includes('已入深夜'), false)
+})
+
+test('三层日程流：create(kind="plan")、90分钟三层优先级冲突让位与取消回补、主动推翻不复活、plan软超时淡出不标红与36h低频水位触发', async () => {
+  const nowCtx = { day: 5, clock: '11:00' }
+  let state = ensureRoutineWindow(createInitialAppointmentsState(), 5).state
+  // 第 5 天（周五）routine：14:00 街角咖啡馆写生、18:30 开放厨房做晚饭、21:00 客厅画架收尾插画稿
+
+  // 1) 初始仅有 routine 底稿 -> 未来 36h 水位偏低（activePlan=0, total=0 < 2），后台提示附带预填充邀请
+  const wlEmpty = computeScheduleWaterLevel(state, nowCtx)
+  assert.equal(wlEmpty.activePlanCount, 0)
+  assert.equal(wlEmpty.activeAppointmentCount, 0)
+  assert.equal(wlEmpty.needsPrefill, true)
+  const settleEmpty = buildAppointmentSettlementSection(state, nowCtx)
+  assert.ok(settleEmpty.includes('低频动态计划预填充邀请'), '水位不足时后台提示应包含预填充邀请')
+  assert.ok(settleEmpty.includes('kind: "plan"'), '预填充邀请应明确指导使用 kind: "plan"')
+  assert.ok(settleEmpty.includes('绝不提前写死剧情结果或替玩家做决定'), '预填充邀请应包含硬边界约束')
+
+  // 2) schedule_appointment 支持 create(kind: "plan") 创建动态计划，默认 kind 为 appointment
+  const planRes = applyAppointmentTool(
+    state,
+    { action: 'create', kind: 'plan', day: 5, time: '15:00', title: '去旧书店挑水彩画册', location: '街角旧书店' },
+    nowCtx,
+  )
+  assert.equal(planRes.ok, true)
+  assert.equal(planRes.kind, SCHEDULE_SOURCE_PLAN)
+  assert.equal(planRes.item.kind, SCHEDULE_SOURCE_PLAN)
+  assert.equal(planRes.item.source, SCHEDULE_SOURCE_PLAN)
+  assert.ok(planRes.id.startsWith('pln_'))
+  state = planRes.state
+
+  // 非法 kind 应被拦截
+  assert.equal(
+    applyAppointmentTool(state, { action: 'create', kind: 'routine', day: 5, time: '16:00', title: '非法' }, nowCtx).ok,
+    false,
+  )
+
+  // 有了 1 条未来 36h 活跃 plan -> 水位充足，后台提示不再附带预填充邀请
+  const wlWithPlan = computeScheduleWaterLevel(state, nowCtx)
+  assert.equal(wlWithPlan.activePlanCount, 1)
+  assert.equal(wlWithPlan.needsPrefill, false)
+  const settleWithPlan = buildAppointmentSettlementSection(state, nowCtx)
+  assert.equal(settleWithPlan.includes('低频动态计划预填充邀请'), false, '已有活跃 plan 时不应附带预填充邀请')
+
+  // 3) 中优先级 plan（15:00）压制同日 <= 90 分钟内的 routine（14:00 写生，差 60m <= 90m），不压制 18:30 做晚饭（差 210m > 90m）
+  const streamAfterPlan = resolveActiveScheduleStream(state.items, 5, '11:00')
+  assert.equal(streamAfterPlan.some(i => i.id === 'rt_d5_cafe'), false, '15:00 plan 应让同窗口 14:00 routine 自动让位')
+  assert.ok(streamAfterPlan.some(i => i.id === planRes.id), '15:00 plan 应保留在活跃流中')
+  assert.ok(streamAfterPlan.some(i => i.id === 'rt_d5_dinner'), '18:30 routine 超出 90 分钟窗口不应被压制')
+
+  // 前台前瞻注入清晰区分 [计划] 与 [日常]
+  const turnWithPlan = buildAppointmentTurnReminder(state, nowCtx)
+  assert.ok(turnWithPlan.includes('[计划] 第5天 15:00「去旧书店挑水彩画册」（街角旧书店）'))
+  assert.ok(turnWithPlan.includes('[日常] 第5天 18:30「开放厨房做晚饭」（开放厨房）'))
+  assert.equal(turnWithPlan.includes('街角咖啡馆写生'), false, '被 plan 压制的 routine 不应出现在前台前瞻')
+
+  // 4) 高优先级 appointment（14:30，默认 kind）同时压制同窗口 plan（15:00，差 30m）与 routine（14:00，差 30m）
+  const aptRes = applyAppointmentTool(
+    state,
+    { action: 'create', day: 5, time: '14:30', title: '一起去江边喝下午茶', location: '江边咖啡馆' },
+    nowCtx,
+  )
+  assert.equal(aptRes.ok, true)
+  assert.equal(aptRes.kind, SCHEDULE_SOURCE_APPOINTMENT)
+  assert.ok(aptRes.id.startsWith('apt_'))
+  state = aptRes.state
+
+  const streamAfterApt = resolveActiveScheduleStream(state.items, 5, '11:00')
+  assert.ok(streamAfterApt.some(i => i.id === aptRes.id))
+  assert.equal(streamAfterApt.some(i => i.id === planRes.id), false, '14:30 appointment 应让同窗口 15:00 plan 让位')
+  assert.equal(streamAfterApt.some(i => i.id === 'rt_d5_cafe'), false, '14:30 appointment 应让同窗口 14:00 routine 让位')
+
+  const turnWithApt = buildAppointmentTurnReminder(state, nowCtx)
+  assert.ok(turnWithApt.includes('[约定] 第5天 14:30「一起去江边喝下午茶」（江边咖啡馆）'))
+  assert.equal(turnWithApt.includes('去旧书店挑水彩画册'), false, '被 appointment 压制的 plan 不应出现在前台前瞻')
+  assert.equal(turnWithApt.includes('街角咖啡馆写生'), false, '被 appointment 压制的 routine 不应出现在前台前瞻')
+
+  // 当唯一的 plan 被 appointment 压制时，未来 36h 活跃 plan=0 且总计仅 1 条 appointment (<2) -> 水位回落触发预填充邀请
+  const wlPlanSuppressed = computeScheduleWaterLevel(state, nowCtx)
+  assert.equal(wlPlanSuppressed.activePlanCount, 0)
+  assert.equal(wlPlanSuppressed.activeAppointmentCount, 1)
+  assert.equal(wlPlanSuppressed.needsPrefill, true)
+
+  // 再新增第 2 条未来 36h 内的 appointment（第 6 天 15:00）-> 即使 activePlan=0，plan+appointment=2 >= 2，水位充足不触发
+  const apt2Res = applyAppointmentTool(
+    state,
+    { action: 'create', day: 6, time: '15:00', title: '美术馆看新展', location: '市美术馆' },
+    nowCtx,
+  )
+  assert.equal(apt2Res.ok, true)
+  state = apt2Res.state
+  const wlTwoApts = computeScheduleWaterLevel(state, nowCtx)
+  assert.equal(wlTwoApts.activePlanCount, 0)
+  assert.equal(wlTwoApts.activeAppointmentCount, 2)
+  assert.equal(wlTwoApts.needsPrefill, false)
+  assert.equal(
+    buildAppointmentSettlementSection(state, nowCtx).includes('低频动态计划预填充邀请'),
+    false,
+    '未来 36h 已有 2 条活跃 appointment 时水位充足，不应附带预填充邀请',
+  )
+
+  // 5) 取消高优先级 appointment（14:30）后，原被让位的 15:00 plan 自然回补（而 14:00 routine 仍受 15:00 plan 压制）
+  const cancelApt1 = applyAppointmentTool(state, { action: 'cancel', id: aptRes.id }, nowCtx)
+  assert.equal(cancelApt1.ok, true)
+  assert.equal(cancelApt1.status, 'cancelled')
+  state = cancelApt1.state
+  const streamAfterCancelApt = resolveActiveScheduleStream(state.items, 5, '11:00')
+  assert.ok(streamAfterCancelApt.some(i => i.id === planRes.id), '取消 appointment 后，原被压制的 plan 应自然回补')
+  assert.equal(streamAfterCancelApt.some(i => i.id === 'rt_d5_cafe'), false, '回补后的 15:00 plan 仍压制 14:00 routine')
+
+  // 6) 玩家主动推翻 plan（cancel）与 routine（cancel + reschedule）：
+  //    取消 15:00 plan 后 14:00 routine 自然回补；再对 14:00 routine 调用 cancel，随后重复 ensureRoutineWindow 绝不复活
+  const cancelPlan = applyAppointmentTool(state, { action: 'cancel', id: planRes.id }, nowCtx)
+  assert.equal(cancelPlan.ok, true)
+  assert.equal(cancelPlan.status, 'cancelled')
+  state = cancelPlan.state
+  assert.ok(
+    resolveActiveScheduleStream(state.items, 5, '11:00').some(i => i.id === 'rt_d5_cafe'),
+    '取消 plan 后未取消的 14:00 routine 应自然回补',
+  )
+
+  const cancelRoutine = applyAppointmentTool(state, { action: 'cancel', id: 'rt_d5_cafe' }, nowCtx)
+  assert.equal(cancelRoutine.ok, true)
+  assert.equal(cancelRoutine.status, 'cancelled')
+  state = cancelRoutine.state
+  assert.equal(resolveActiveScheduleStream(state.items, 5, '11:00').some(i => i.id === 'rt_d5_cafe'), false)
+  assert.equal(buildAppointmentTurnReminder(state, nowCtx).includes('街角咖啡馆写生'), false)
+  const reEnsured = ensureRoutineWindow(state, 5)
+  assert.equal(reEnsured.added.length, 0)
+  const cafeAfterReEnsure = reEnsured.state.items.find(i => i.id === 'rt_d5_cafe')
+  assert.equal(cafeAfterReEnsure.status, 'cancelled', '已显式取消的 routine 经 ensureRoutineWindow 绝不复活')
+
+  // reschedule 别名同样完整支持 plan 与 routine
+  const reschedRoutine = applyAppointmentTool(
+    state,
+    { action: 'reschedule', id: 'rt_d5_dinner', time: '19:00', location: '客厅餐桌' },
+    nowCtx,
+  )
+  assert.equal(reschedRoutine.ok, true)
+  assert.equal(reschedRoutine.item.time, '19:00')
+  assert.equal(reschedRoutine.item.location, '客厅餐桌')
+  state = reschedRoutine.state
+
+  // 7) plan 软计划超时规则：-90 <= diff <= 0 保持 due（绝不标红 overdue），diff < -90 自动淡出且不标红
+  const softPlanRes = applyAppointmentTool(
+    state,
+    { action: 'create', kind: 'plan', day: 5, time: '13:00', title: '整理速写本', location: '客厅画架' },
+    { day: 5, clock: '11:30' },
+  )
+  assert.equal(softPlanRes.ok, true)
+  state = softPlanRes.state
+  const softPlanItem = state.items.find(i => i.id === softPlanRes.id)
+
+  const timing75Late = evaluateAppointmentTiming(softPlanItem, 5, '14:15') // diff = -75
+  assert.equal(timing75Late.status, 'due', 'plan 超时 75 分钟仍属软计划已到点，不应标红 overdue')
+  assert.equal(timing75Late.faded, false)
+  assert.equal(isActivePendingAppointment(softPlanItem, 5, '14:15'), true)
+
+  const timing90Late = evaluateAppointmentTiming(softPlanItem, 5, '14:30') // diff = -90
+  assert.equal(timing90Late.faded, false)
+  assert.notEqual(timing90Late.status, 'overdue')
+
+  const timing91Late = evaluateAppointmentTiming(softPlanItem, 5, '14:31') // diff = -91
+  assert.equal(timing91Late.faded, true, 'plan 超时 >90 分钟应自动淡出')
+  assert.notEqual(timing91Late.status, 'overdue', 'plan 淡出绝不标红 overdue')
+  assert.equal(isActivePendingAppointment(softPlanItem, 5, '14:31'), false)
+  assert.equal(
+    buildAppointmentTurnReminder(state, { day: 5, clock: '14:31' }).includes('整理速写本'),
+    false,
+    '超时 >90 分钟的 plan 应自动从前台前瞻消失',
+  )
 })

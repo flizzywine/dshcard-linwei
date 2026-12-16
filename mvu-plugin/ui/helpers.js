@@ -189,25 +189,36 @@ function parseApptClockMins(clockText) {
   return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
 }
 
+function getScheduleItemKind(item) {
+  const raw = item?.kind || item?.source
+  if (raw === 'routine' || raw === 'plan' || raw === 'appointment') return raw
+  const id = String(item?.id || '')
+  if (id.startsWith('rt_')) return 'routine'
+  if (id.startsWith('pln_')) return 'plan'
+  return 'appointment'
+}
+
 function computeAppointmentTiming(item, nowDay, nowClock) {
   if (item?.status === 'completed') {
     return { status: 'completed', diffMinutes: 0, label: '已完成' }
   }
+  const kind = getScheduleItemKind(item)
+  const isSoftPlan = kind === 'routine' || kind === 'plan'
   const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
   const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
   const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
   if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
   if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-  if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
+  if (isSoftPlan || diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
   return { status: 'overdue', diffMinutes: diff, label: '已超时' }
 }
 
 function renderScheduleItemRow(item, idx, nowDay, nowClock) {
   const timing = computeAppointmentTiming(item, nowDay, nowClock)
   const st = timing.status || 'upcoming'
-  const isRoutine = item?.source === 'routine' || String(item?.id || '').startsWith('rt_')
-  const srcLabel = isRoutine ? '日常' : '约定'
-  const srcCls = isRoutine ? 'is-routine' : 'is-appointment'
+  const kind = getScheduleItemKind(item)
+  const srcLabel = kind === 'routine' ? '日常' : kind === 'plan' ? '计划' : '约定'
+  const srcCls = kind === 'routine' ? 'is-routine' : kind === 'plan' ? 'is-plan' : 'is-appointment'
   return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
     h('div', { className: 'lw-appt-row' },
       h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),

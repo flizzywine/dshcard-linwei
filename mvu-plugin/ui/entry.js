@@ -601,6 +601,8 @@ function createLinweiClientPlugin() {
       HOME_ROOMS,
       OUT_ROOMS,
       RoomGrid,
+      AppointmentList,
+      renderScheduleItemRow,
       renderSpaceTab,
       renderMemoryTab,
       UnifiedStatusBar,
