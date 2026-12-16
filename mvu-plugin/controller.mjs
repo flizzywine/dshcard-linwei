@@ -32,7 +32,6 @@ export const DEFAULT_TURN_MINUTES = 2
 export const INITIAL_CYCLE_DAY = 27
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
-export const DAILY_AFFECTION_GAIN_CAP = 5
 export const CARE_KEYWORDS_RE = /热茶|热水|热饮|红糖|姜茶|暖水袋|暖宝宝|揉肚子|照顾|关心|安抚|陪伴|体贴|盖被|煮粥|煮汤|温水|抱抱/
 
 export const NORMAL_OUTFITS = Object.freeze([
@@ -59,8 +58,6 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
     '/时空/当前时间',
     '/关系/阶段索引',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
-    '/系统门控/今日好感已涨',
-    '/系统门控/今日好感统计日',
   ],
   coManaged: [
     '/时空/本轮经过分钟',
@@ -91,17 +88,6 @@ function hasOperationOn(ops, targetPath) {
   if (!Array.isArray(ops) || !ops.length) return false
   const target = normalizePointer(targetPath)
   return ops.some(op => normalizePointer(op?.path) === target)
-}
-
-function hasDailyAffectionTracker(state) {
-  const gate = state?.系统门控
-  return Boolean(
-    gate &&
-      typeof gate === 'object' &&
-      !Array.isArray(gate) &&
-      Object.hasOwn(gate, '今日好感已涨') &&
-      Object.hasOwn(gate, '今日好感统计日'),
-  )
 }
 
 /**
@@ -137,13 +123,6 @@ export function resolveTurnElapsedMinutes({ state, llmOperations, toolOperations
   }
 
   return Math.max(0, Math.min(720, Math.round(raw)))
-}
-
-function willTurnCrossDay({ baseline, state, llmOperations, toolOperations }) {
-  const src = baseline || state
-  const baseMinutes = parseClockMinutes(src?.时空?.当前时间)
-  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
-  return Math.floor((baseMinutes + elapsedMinutes) / 1440) > 0
 }
 
 export function parseClockMinutes(clockText) {
@@ -211,9 +190,9 @@ export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperatio
 }
 
 /**
- * [跨日穿搭与每日状态重置]
- * 跨日时用 seededRandom('daily-outfit') 确定性生成次日穿搭（生理期第 1~5 天切换保暖居家穿搭），
- * 并重置每日好感增长计数器；程序绝不按作息表自动瞬移 /时空/林微位置。
+ * [跨日穿搭与生理周期推进]
+ * 跨日时用 seededRandom('daily-outfit') 确定性生成次日穿搭（生理期第 1~5 天切换保暖居家穿搭）；
+ * 程序绝不按作息表自动瞬移 /时空/林微位置。
  */
 export function advanceCycleAndDailyState({
   baseline,
@@ -248,11 +227,6 @@ export function advanceCycleAndDailyState({
       set['/记忆与扩展/预留扩展/当前衣着简述'] = seededRandom('daily-outfit').pick(outfitPool)
     }
 
-    if (hasDailyAffectionTracker(state)) {
-      set['/系统门控/今日好感已涨'] = 0
-      set['/系统门控/今日好感统计日'] = resolvedNextDay
-    }
-
     const cycleTag = isPeriod ? '（生理期，偏好室内休息与保暖居家服）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
     signals.push(`跨日进入第 ${resolvedNextDay} 天${cycleTag}`)
   }
@@ -263,15 +237,13 @@ export function advanceCycleAndDailyState({
 }
 
 /**
- * [好感度单轮限幅、每日上限、生理期关怀倍率与动态阶段封顶]
+ * [好感度单轮限幅、生理期关怀倍率与动态阶段封顶]
  * 拦截 LLM 提交的 /关系/好感度 提议：
  * 1) 先将原始单轮增量收束在 [-8, +3]（扣分保留 -8，正向收紧至 +3）；
  * 2) 生理期（或经前敏感）出现递热茶/温柔安抚等正向关怀时触发 ×2 倍率；
- * 3) 按当前阶段好感上限（25 / 55 / 80 / 100）动态封顶，彻底杜绝跨阶段溢出；
- * 4) 若 /系统门控 包含 今日好感已涨 与 今日好感统计日，则进一步施加每日 +5 正增长硬上限，
- *    并通过 codeDeltas 原子落盘（跨日自动归零；旧局缺少这两键时安全跳过写入，仅保留单轮与阶段限幅）。
+ * 3) 按当前阶段好感上限（25 / 55 / 80 / 100）动态封顶，彻底杜绝跨阶段溢出。
  */
-export function modulateAffectionProposal({ baseline, state, llmOperations = [], toolOperations = [], storyText }) {
+export function modulateAffectionProposal({ state, llmOperations = [], storyText }) {
   const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(state?.关系?.阶段索引) || 1)))
   const stageInfo = STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]
   const cap = Number.isFinite(Number(state?.关系?.阶段好感上限))
@@ -280,12 +252,6 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
   const current = Math.max(0, Math.round(Number(state?.关系?.好感度) || 0))
   const cyclePhase = String(state?.生理周期?.周期阶段 || '')
   const hasCareContext = CARE_KEYWORDS_RE.test(String(storyText || ''))
-
-  const currentDay = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
-  const hasTracker = hasDailyAffectionTracker(state)
-  const prevTrackedDay = hasTracker ? Math.max(1, Math.floor(Number(state.系统门控.今日好感统计日) || 1)) : currentDay
-  const prevTodayGained = hasTracker ? Math.max(0, Math.round(Number(state.系统门控.今日好感已涨) || 0)) : 0
-  let todayGained = hasTracker && currentDay !== prevTrackedDay ? 0 : prevTodayGained
 
   const modulated = []
   const signals = []
@@ -306,21 +272,7 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
     const multiplier =
       clampedDelta > 0 && (cyclePhase === '生理期' || cyclePhase === '经前敏感') && hasCareContext ? 2 : 1
     const adjustedDelta = clampedDelta * multiplier
-    const stageCappedValue = Math.max(0, Math.min(cap, runningAffection + adjustedDelta))
-    const netGain = stageCappedValue - runningAffection
-
-    let nextValue = stageCappedValue
-    let dailyCapped = false
-    if (hasTracker && netGain > 0) {
-      const remaining = Math.max(0, DAILY_AFFECTION_GAIN_CAP - todayGained)
-      const allowedGain = Math.min(netGain, remaining)
-      nextValue = runningAffection + allowedGain
-      if (allowedGain < netGain) {
-        dailyCapped = true
-        signals.push(`今日好感增长已达每日上限 +${DAILY_AFFECTION_GAIN_CAP}（本日剩余额度 ${remaining}）`)
-      }
-      todayGained += allowedGain
-    }
+    const nextValue = Math.max(0, Math.min(cap, runningAffection + adjustedDelta))
 
     if (clampedDelta !== roundedRaw) {
       signals.push(
@@ -339,7 +291,6 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
       clampedDelta,
       multiplier,
       cap,
-      ...(hasTracker ? { dailyCap: DAILY_AFFECTION_GAIN_CAP, dailyCapped, todayGainedAfter: todayGained } : {}),
       before: runningAffection,
       after: nextValue,
     })
@@ -347,15 +298,7 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
     return { op: 'replace', path: op.path, value: nextValue }
   })
 
-  const codeDeltas = {}
-  if (hasTracker && !willTurnCrossDay({ baseline, state, llmOperations, toolOperations })) {
-    const gainedDelta = todayGained - prevTodayGained
-    const dayDelta = currentDay - prevTrackedDay
-    if (gainedDelta !== 0) codeDeltas['/系统门控/今日好感已涨'] = gainedDelta
-    if (dayDelta !== 0) codeDeltas['/系统门控/今日好感统计日'] = dayDelta
-  }
-
-  return { operations: nextOps, codeDeltas, modulated, signals }
+  return { operations: nextOps, codeDeltas: {}, modulated, signals }
 }
 
 /**
@@ -694,8 +637,6 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
   next.系统门控.应当注入地点 = true
-  next.系统门控.今日好感已涨 = 0
-  next.系统门控.今日好感统计日 = day
 
   return next
 }
@@ -742,8 +683,6 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
   next.系统门控.应当注入地点 = true
-  next.系统门控.今日好感已涨 = 0
-  next.系统门控.今日好感统计日 = day
 
   return next
 }

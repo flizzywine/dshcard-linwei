@@ -124,10 +124,9 @@ test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 �
     llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 5 }],
     storyText: '陈言顺手泡了一杯温热的红糖姜茶递给她。',
   })
-  // +5 -> single-turn clamped to +3 -> *2 = +6 -> 22 + 6 = 28 -> stage cap 25 (netGain 3 <= daily cap 5)
+  // +5 -> single-turn clamped to +3 -> *2 = +6 -> 22 + 6 = 28 -> stage cap 25
   assert.equal(res1.state.关系.好感度, 25)
   assert.equal(res1.state.关系.当前阶段任务.好感达标, true)
-  assert.equal(res1.state.系统门控.今日好感已涨, 3)
   assert.ok(res1.signals.some(s => s.includes('×2')))
   assert.ok(res1.signals.some(s => s.includes('上限 25')))
 
@@ -143,11 +142,10 @@ test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 �
   })
   assert.equal(res2.state.关系.好感度, 43)
   assert.equal(res2.state.关系.当前阶段任务.好感达标, false)
-  assert.equal(res2.state.系统门控.今日好感已涨, 3)
 })
 
-test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保留、同日连续累加封顶、跨日重置与旧存档安全兜底', async () => {
-  // 1) Single-turn clamp: +8 -> +3; negative -6 preserved completely (and -10 clamped to -8)
+test('好感度单轮 [-8, +3] 限幅与阶段封顶（无每日 +5 封顶）：同日连续累加可突破 +5，且旧存档含 今日好感已涨=5 也能正常涨好感', async () => {
+  // 1) Single-turn clamp: +8 -> +3; negative -6 preserved completely; -10 -> -8
   const base = makeBaseline({
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
     关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
@@ -158,8 +156,8 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '两人在客厅认真讨论了插画分镜。',
   })
   assert.equal(clampedPos.state.关系.好感度, 33, '单轮正增量 +8 应被硬限幅为 +3')
-  assert.equal(clampedPos.state.系统门控.今日好感已涨, 3)
-  assert.equal(clampedPos.state.系统门控.今日好感统计日, 1)
+  assert.equal('今日好感已涨' in clampedPos.state.系统门控, false)
+  assert.equal('今日好感统计日' in clampedPos.state.系统门控, false)
 
   const preservedNeg = runControllerTurn({
     baseline: base,
@@ -167,9 +165,15 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '陈言敷衍冷漠地打断了她的话。',
   })
   assert.equal(preservedNeg.state.关系.好感度, 24, '负向增量 -6 应完整保留')
-  assert.equal(preservedNeg.state.系统门控.今日好感已涨, 0, '扣分不消耗今日正增长额度')
 
-  // 2) Same-day consecutive interactions: +3 (3/5) -> +3 clamped to +2 (5/5) -> +2 clamped to 0 (5/5)
+  const clampedNeg = runControllerTurn({
+    baseline: base,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: -10 }],
+    storyText: '陈言说了非常伤人的话。',
+  })
+  assert.equal(clampedNeg.state.关系.好感度, 22, '单轮负增量 -10 应被硬限幅为 -8')
+
+  // 2) Same-day consecutive interactions: +3 -> +3 -> +2 = +8 (breaks past old +5 daily cap)
   const day1Start = makeBaseline({
     时空: { 累计天数: 1, 当前时间: '12:00' },
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
@@ -182,8 +186,6 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     turn: 1,
   })
   assert.equal(t1.state.关系.好感度, 33)
-  assert.equal(t1.state.系统门控.今日好感已涨, 3)
-  assert.equal(t1.state.系统门控.今日好感统计日, 1)
 
   const t2 = runControllerTurn({
     baseline: t1.state,
@@ -191,9 +193,7 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '细心记住她喜欢的茶并泡了一杯。',
     turn: 2,
   })
-  assert.equal(t2.state.关系.好感度, 35, '同日第 2 轮提交 +3 应被每日 +5 护栏压到 +2')
-  assert.equal(t2.state.系统门控.今日好感已涨, 5)
-  assert.ok(t2.signals.some(s => s.includes('每日上限 +5')))
+  assert.equal(t2.state.关系.好感度, 36, '同日第 2 轮提交 +3 不再受每日 +5 封顶，应正常累计至 36')
 
   const t3 = runControllerTurn({
     baseline: t2.state,
@@ -201,108 +201,71 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '继续顺手帮她整理画具。',
     turn: 3,
   })
-  assert.equal(t3.state.关系.好感度, 35, '同日已涨满 5 分后第 3 轮提交 +2 应被压到 0')
-  assert.equal(t3.state.系统门控.今日好感已涨, 5)
-  assert.ok(t3.signals.some(s => s.includes('每日上限 +5')))
+  assert.equal(t3.state.关系.好感度, 38, '同日第 3 轮提交 +2 应正常累计至 38（同日总涨 +8）')
 
-  // 3) Cross-day via tick resets 今日好感已涨 to 0 and unlocks fresh +5 quota on Day 2 (verified on real settlement engine)
+  // Still capped by stage cap (55)
+  const nearCap = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '14:00' },
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 54, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const capRes = runControllerTurn({
+    baseline: nearCap,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
+    storyText: '一起完成了重要的插画收尾。',
+    turn: 4,
+  })
+  assert.equal(capRes.state.关系.好感度, 55, '好感度仍严格受当前阶段上限 55 封顶')
+  assert.ok(capRes.signals.some(s => s.includes('上限 55')))
+
+  // 3) Legacy save with old 今日好感已涨=5 & 今日好感统计日=1 (like chat-mxq5d9no-5loiyy) continues gaining affection normally
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({
     model: { async run() { throw new Error('unused') } },
     runtime: makeMockSettlementRuntime(),
   })
-  const lateDay1 = makeBaseline({
-    时空: { 累计天数: 1, 当前时间: '23:50', 时段: '夜晚' },
+  const legacyQuotaSave = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '18:00', 时段: '傍晚' },
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
     关系: { 好感度: 35, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
     系统门控: {
-      时空注入计数: 1,
       应当注入时空: false,
       距上次时空注入轮数: 1,
-      应当注入日程: false,
       应当注入地点: false,
       今日好感已涨: 5,
       今日好感统计日: 1,
     },
   })
-  const crossDayRes = await mod.resumeVariables({
-    operationId: 'op-cross-day-reset',
-    chatId: 'c-quota',
+  const legacyGainRes = await mod.resumeVariables({
+    operationId: 'op-legacy-quota-unlocked',
+    chatId: 'c-legacy-quota',
     branchId: 'main',
     basedOnRevision: 1,
-    sessionId: 's-quota',
+    sessionId: 's-legacy-quota',
     turn: 4,
     messageId: 4,
     swipeId: 0,
-    storyText: '道晚安后各自休息，迎来第二天。',
-    currentVariables: { stat_data: lateDay1 },
-    mvuControllers: [engineCtrl],
-    submission: {
-      operations: [
-        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
-        { op: 'delta', path: '/stat_data/关系/好感度', value: 2 },
-      ],
-    },
-  })
-  assert.equal(crossDayRes.receipt.status, 'updated')
-  assert.equal(crossDayRes.variables.stat_data.时空.累计天数, 2)
-  assert.equal(crossDayRes.variables.stat_data.关系.好感度, 35, '跨日当轮仍受第 1 天剩余额度 0 约束')
-  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感已涨, 0, '跨日后今日好感已涨自动清零')
-  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感统计日, 2)
-
-  // Next turn on Day 2: +3 works normally and updates 今日好感已涨 = 3
-  const day2Res = await mod.resumeVariables({
-    operationId: 'op-day2-gain',
-    chatId: 'c-quota',
-    branchId: 'main',
-    basedOnRevision: 2,
-    sessionId: 's-quota',
-    turn: 5,
-    messageId: 5,
-    swipeId: 0,
-    storyText: '次日清晨认真帮她一起核对商稿细节。',
-    currentVariables: crossDayRes.variables,
+    storyText: '傍晚认真听她分享画稿灵感并细心回应。',
+    currentVariables: { stat_data: legacyQuotaSave },
     mvuControllers: [engineCtrl],
     submission: {
       operations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
     },
   })
-  assert.equal(day2Res.receipt.status, 'updated')
-  assert.equal(day2Res.variables.stat_data.关系.好感度, 38, '次日重新获得 +5 额度，+3 正常生效')
-  assert.equal(day2Res.variables.stat_data.系统门控.今日好感已涨, 3)
-  assert.equal(day2Res.variables.stat_data.系统门控.今日好感统计日, 2)
+  assert.equal(legacyGainRes.receipt.status, 'updated')
+  assert.equal(legacyGainRes.variables.stat_data.关系.好感度, 38, '含旧键 今日好感已涨=5 的旧存档也能正常继续涨好感')
 
-  // 4) Legacy save: 系统门控 exists with old 5 keys but lacks 今日好感已涨 / 今日好感统计日
-  const legacyGateSave = makeBaseline({
-    时空: { 累计天数: 1, 当前时间: '12:00' },
-    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
-    关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
-  })
-  delete legacyGateSave.系统门控.今日好感已涨
-  delete legacyGateSave.系统门控.今日好感统计日
-
-  const legacyTurn = runControllerTurn({
-    baseline: legacyGateSave,
-    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 8 }],
-    storyText: '旧存档正常互动。',
-    turn: 1,
-  })
-  assert.equal(legacyTurn.state.关系.好感度, 33, '旧存档仍执行单轮 [-8, +3] 限幅')
-  assert.equal('今日好感已涨' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感已涨 键')
-  assert.equal('今日好感统计日' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感统计日 键')
-  assert.deepEqual(legacyTurn.codeDeltas, {})
-  assert.equal('/系统门控/今日好感已涨' in legacyTurn.tickSet, false)
-  assert.equal('/系统门控/今日好感统计日' in legacyTurn.tickSet, false)
-
-  // Legacy save cross-day also must not write missing quota keys
+  // Cross-day on legacy save with old quota keys also succeeds without touching those legacy keys
   const legacyCross = runControllerTurn({
-    baseline: { ...legacyGateSave, 时空: { ...legacyGateSave.时空, 当前时间: '23:50' } },
+    baseline: { ...legacyQuotaSave, 时空: { ...legacyQuotaSave.时空, 当前时间: '23:50' } },
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 }],
-    turn: 2,
+    turn: 5,
   })
   assert.equal(legacyCross.state.时空.累计天数, 2)
-  assert.equal('今日好感已涨' in legacyCross.state.系统门控, false)
-  assert.equal('今日好感统计日' in legacyCross.state.系统门控, false)
+  assert.equal('/系统门控/今日好感已涨' in legacyCross.codeDeltas, false)
+  assert.equal('/系统门控/今日好感统计日' in legacyCross.codeDeltas, false)
+  assert.equal('/系统门控/今日好感已涨' in legacyCross.tickSet, false)
+  assert.equal('/系统门控/今日好感统计日' in legacyCross.tickSet, false)
 })
 
 test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋升及好感达标重置', () => {
@@ -567,18 +530,20 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (6) + derived DAG (11) + coManaged (3)
+  // Ensure classification declaration separates non-derived codeOnly (4) + derived DAG (11) + coManaged (3)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 4)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 11)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 3)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与好感')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
   assert.ok(affectionRuleEntry.content.includes('-8 ~ +3'))
+  assert.equal(affectionRuleEntry.content.includes('每日 +5'), false)
   const affectionCodeEntry = codeList.find(e => e.comment === '03_[mvu_code] 好感动态封顶与阶段晋升')
-  assert.ok(affectionCodeEntry.content.includes('DAILY_AFFECTION_GAIN_CAP'))
-  assert.ok(affectionCodeEntry.content.includes('今日好感已涨'))
+  assert.ok(affectionCodeEntry.content.includes('SINGLE_TURN_AFFECTION_MAX'))
+  assert.equal(affectionCodeEntry.content.includes('DAILY_AFFECTION_GAIN_CAP'), false)
+  assert.equal(affectionCodeEntry.content.includes('今日好感已涨'), false)
   const gateCodeEntry = codeList.find(e => e.comment === '04_[mvu_code] 世界书动态开关门控')
   assert.ok(gateCodeEntry.content.includes('foregroundHidden'))
   assert.ok(gateCodeEntry.content.includes('hideAllUpdatesFromForeground: true'))
@@ -1094,7 +1059,7 @@ function makeEngineController() {
 test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
   const ctrl = createLinweiMvuController()
   assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 4)
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(
       LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),
@@ -1486,8 +1451,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/生理周期/周期阶段',
     '/系统门控',
     '/系统门控/应当注入时空',
-    '/系统门控/今日好感已涨',
-    '/系统门控/今日好感统计日',
     '/时空/累计天数',
     '/时空/当前时间',
     '/时空/本轮经过分钟',
@@ -1529,7 +1492,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
       阶段好感上限: 55,
       当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
-    系统门控: { 距上次时空注入轮数: 1, 今日好感已涨: 2 },
+    系统门控: { 距上次时空注入轮数: 1 },
   })
   const mixedChat = {
     mode: 'story',
@@ -1563,8 +1526,8 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   const forceReq = projectMvuBackgroundRequest(forceFrame)
   const forcePromptText = JSON.stringify(forceReq)
   assert.equal(forcePromptText.includes('系统门控'), false, '/force 后台提示词快照不应暴露 unlisted 的 /系统门控')
-  assert.equal(forcePromptText.includes('今日好感已涨'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感已涨')
-  assert.equal(forcePromptText.includes('今日好感统计日'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感统计日')
+  assert.equal(forcePromptText.includes('应当注入时空'), false, '/force 后台提示词快照不应暴露 unlisted 的 应当注入时空')
+  assert.equal(forcePromptText.includes('距上次时空注入轮数'), false, '/force 后台提示词快照不应暴露 unlisted 的 距上次时空注入轮数')
   assert.equal(forcePromptText.includes('累计天数'), true, '/force 后台提示词应正常解锁非 unlisted 的 codeOnly 基础变量 累计天数')
 
   const mod = createMvuSettlementModule({
@@ -1580,7 +1543,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     turn: 2,
     messageId: 2,
     swipeId: 0,
-    storyText: '调试改累计天数=4，同时尝试改 unlisted 计数器。',
+    storyText: '调试改累计天数=4，同时尝试改 unlisted 门控字段。',
     currentVariables: { stat_data: makeBaseline() },
     mvuControllers: [engineCtrl],
     mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
@@ -1588,14 +1551,14 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     submission: {
       operations: [
         { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
-        { op: 'replace', path: '/stat_data/系统门控/今日好感已涨', value: 99 },
-        { op: 'replace', path: '/stat_data/系统门控/今日好感统计日', value: 99 },
+        { op: 'replace', path: '/stat_data/系统门控/距上次时空注入轮数', value: 99 },
+        { op: 'replace', path: '/stat_data/系统门控/应当注入时空', value: false },
       ],
     },
   })
   assert.equal(forceUnlistedWrite.variables.stat_data.时空.累计天数, 4)
-  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感已涨, 0, '/force 下 unlisted 计数器 今日好感已涨 不可被后台直改')
-  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感统计日, 1, '/force 下 unlisted 计数器 今日好感统计日 不可被后台直改')
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.距上次时空注入轮数, 0, '/force 下 unlisted 门控字段 距上次时空注入轮数 不可被后台直改')
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.应当注入时空, true, '/force 下 unlisted 门控字段 应当注入时空 不可被后台直改')
 
   // 6) 玩家状态栏渲染（status-block.html）与正常后台结算完全不受影响
   const displayStat = maskMvuStatDataForDisplay(statData, cardVisibility)
@@ -1639,7 +1602,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(settled.variables.stat_data.时空.当前时间, '12:20')
   assert.equal(settled.variables.stat_data.关系.好感度, 17)
   assert.equal(settled.variables.stat_data.关系.当前阶段任务.破冰谈心, true)
-  assert.equal(settled.variables.stat_data.系统门控.今日好感已涨, 2)
 })
 
 // ==================== 随身手机模块单测 ====================
@@ -1675,7 +1637,8 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
   assert.equal(parsedInit.关系.好感度, 22)
   assert.equal(parsedInit.关系.阶段索引, 1)
   assert.equal(parsedInit.关系.关系阶段, '陌生合租')
-  assert.equal(parsedInit.系统门控.今日好感统计日, 4)
+  assert.equal('今日好感已涨' in parsedInit.系统门控, false)
+  assert.equal('今日好感统计日' in parsedInit.系统门控, false)
   assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted', '完整保留 $meta.visibility')
 
   // 第 2 号开局第 1 轮回微信推进 +2 分钟后，林微仍应留在街角咖啡馆写生，不会因生理期被瞬移回卧室
@@ -1740,7 +1703,8 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   assert.equal(parsedInit.关系.阶段索引, 2)
   assert.equal(parsedInit.关系.关系阶段, '渐渐熟络')
   assert.equal(parsedInit.关系.阶段好感上限, 55)
-  assert.equal(parsedInit.系统门控.今日好感统计日, 5)
+  assert.equal('今日好感已涨' in parsedInit.系统门控, false)
+  assert.equal('今日好感统计日' in parsedInit.系统门控, false)
   assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted')
 
   // 跑一轮常规对话（默认 +2 分钟 -> 11:37）校验与 DAG 100% 自洽（不回退为生理期第 3 天）
@@ -2185,6 +2149,8 @@ test('全量变量精简审计回归：8 个冗余/过时变量与空壳 /日程
     assert.equal('待办约定' in vars.记忆与扩展.预留扩展, false, '/记忆与扩展/预留扩展/待办约定 应已移除')
     assert.equal('时空注入计数' in vars.系统门控, false, '/系统门控/时空注入计数 应已移除')
     assert.equal('应当注入日程' in vars.系统门控, false, '/系统门控/应当注入日程 应已移除')
+    assert.equal('今日好感已涨' in vars.系统门控, false, '/系统门控/今日好感已涨 应已移除')
+    assert.equal('今日好感统计日' in vars.系统门控, false, '/系统门控/今日好感统计日 应已移除')
   }
 
   // 旧存档兼容：包含已被删的旧字段时，运行 tick + derived DAG + worldbookGate 均不报错
