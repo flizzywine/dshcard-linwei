@@ -219,15 +219,32 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   const preview = flattenText(mod.__test.AppointmentList({
     list: [], scenes: [{ id: 'd1', day: 6, time: '11:00', title: '窗台上迷路的猫' }],
   }))
-  assert.match(preview, /日程预告.*随剧情变化.*11:00.*窗台上迷路的猫/s)
+  assert.match(preview, /第6天.*11:00.*窗台上迷路的猫/s)
   assert.doesNotMatch(preview, /待办|超时|暂无日程与约定/)
-  assert.match(preview, /地点未定.*参与者未记录/s)
+  assert.match(preview, /参与者未记录.*地点未定/s)
   const rich = flattenText(mod.__test.AppointmentList({
     list: [], scenes: [{ id: 'd2', day: 6, weekday: '周六', time: '09:45', location: '小区超市', participants: ['林微'], title: '采购日用品' }],
   }))
-  assert.match(rich, /周六 09:45.*小区超市.*林微.*采购日用品/s)
+  assert.match(rich, /周六.*09:45.*采购日用品.*林微.*小区超市/s)
   assert.doesNotMatch(rich, /陈言/)
-  const { renderScheduleItemRow } = mod.__test
+  const { scheduleDays, renderScheduleItemRow } = mod.__test
+  const friday = { id: 'a', title: '散步', day: 5, period: '晚上', time: '19:00', weekday: '周五' }
+  const scenes = [
+    { day: 7, period: '上午', title: '读书' },
+    { day: 6, period: '清晨', title: '晨跑' },
+    { day: 5, period: '深夜', title: '看星星' },
+    { day: 5, period: '下午', title: '画画' },
+    { ...friday, id: 'copy' },
+  ]
+  const list = [friday, { day: 6, period: '深夜', time: '00:15', title: '看月亮' },
+    { day: 5, period: '晚上', time: '18:10', title: '吃饭' }, friday]
+  const days = scheduleDays(scenes, list)
+  assert.deepEqual(Array.from(days, group => Array.from(group.rows, row => row.title)),
+    [['画画', '吃饭', '散步', '看星星'], ['看月亮', '晨跑'], ['读书']])
+  assert.equal(days[0].rows[2].kind, 'appointment')
+  const flow = flattenText(mod.__test.AppointmentList({ list, scenes }))
+  assert.equal(flow.match(/第5天/g).length, 1)
+  assert.match(flow, /散步.*约定.*看星星.*第6天.*凌晨.*00:15.*晨跑.*第7天/s)
   const aptRow = renderScheduleItemRow(
     { id: 'apt_1', timing: 'overdue', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', participants: ['林微', '陈言'], status: 'pending' },
     1,
@@ -235,7 +252,7 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
     '15:15',
   )
   assert.equal(aptRow.props.className, 'lw-appt-item is-overdue', 'appointment 超时 75m 仍保持 is-overdue 标红')
-  assert.match(flattenText(aptRow), /约定.*14:00.*江边咖啡馆.*林微、陈言.*江边喝咖啡/s)
+  assert.match(flattenText(aptRow), /14:00.*江边喝咖啡.*约定.*林微、陈言.*江边咖啡馆/s)
 })
 
 test('随手拍回车只预览，重拍保留配文，取消不发送，确认传入独立图文', () => {

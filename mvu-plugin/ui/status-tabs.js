@@ -16,7 +16,7 @@ function renderOverviewTab({
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
         h('span', null, '📅 日程与约定'),
-        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
+        h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '随剧情变化')),
       h(AppointmentList, {
         list: pendingAppointments, scenes,
         completedList: completedAppointments,
@@ -62,7 +62,7 @@ function renderSpaceTab({
 
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
-        h('span', null, '📅 日程与约定时间轴'),
+        h('span', null, '📅 日程与约定'),
         h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
       h(AppointmentList, {
         list: pendingAppointments, scenes,

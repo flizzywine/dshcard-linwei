@@ -368,19 +368,22 @@ const UNIFIED_CSS = `
 
 /* Memory, Appointments & Outfit */
 .lw-appt-empty { font-size: 11.5px; color: var(--ink-3); padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--bg-card); }
-.lw-appt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.lw-appt-item { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); }
-.lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
-.lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
-.lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
-.lw-appt-preview li + li { border-top: 1px solid var(--border); padding-top: 5px; }
+.lw-agenda-day + .lw-agenda-day { margin-top: 9px; }
+.lw-agenda-date { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 11px; font-weight: 700; }
+.lw-agenda-date::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.lw-appt-list { list-style: none; margin: 5px 0 0; padding: 0; }
+.lw-appt-item { display: grid; grid-template-columns: 40px minmax(0, 1fr); position: relative; padding: 3px 0 7px 14px; }
+.lw-appt-item:last-child { padding-bottom: 0; }
+.lw-appt-item:not(:last-child)::before { content: ""; position: absolute; top: 11px; bottom: -11px; left: 4px; width: 1px; background: var(--border); }
+.lw-appt-item::after { content: ""; position: absolute; top: 9px; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--violet); }
+.lw-appt-item.is-scene::after { background: var(--ink-3); opacity: .55; }
+.lw-appt-item.is-due::after { background: var(--emerald); box-shadow: 0 0 0 3px var(--emerald-soft); }
+.lw-appt-item.is-overdue::after { background: var(--rose); }
 .lw-appt-details { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.lw-appt-meta, .lw-appt-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; line-height: 1.5; }
-.lw-appt-meta { justify-content: space-between; }
-.lw-appt-who { font-size: 11px; color: var(--ink-2); }
-.lw-appt-details span { min-width: 0; max-width: 100%; }
-.lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lw-appt-meta { font-size: 11px; color: var(--ink-3); line-height: 1.5; margin-top: 1px; }
+.lw-appt-row { display: flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; }
+.lw-appt-time { font-size: 11px; color: var(--ink-2); line-height: 17px; font-variant-numeric: tabular-nums; }
+.lw-appt-time span { display: block; }
 .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .lw-appt-src { font-size: 9.5px; line-height: 1.25; padding: 1.5px 5.5px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-3); }
 .lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
@@ -390,11 +393,10 @@ const UNIFIED_CSS = `
 .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
 .lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
 .lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
-.lw-appt-loc { font-size: 11px; color: var(--ink-3); }
 .lw-appt-done-details { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
 .lw-appt-done-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); list-style: none; user-select: none; }
 .lw-appt-done-summary::-webkit-details-marker { display: none; }
-.lw-appt-done-list { margin-top: 6px; }
+.lw-appt-done-summary + .lw-agenda-day { margin-top: 8px; }
 .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
 

@@ -641,6 +641,7 @@ function createLinweiClientPlugin() {
       OUT_ROOMS,
       RoomGrid,
       AppointmentList,
+      scheduleDays,
       renderScheduleItemRow,
       renderSpaceTab,
       renderMemoryTab,

@@ -161,48 +161,70 @@ function computeAppointmentTiming(item) {
   return { status, label: { upcoming: '待办', due: item.time ? '已到点' : '当前时段', overdue: '已超时' }[status] }
 }
 
-function scheduleDetails(item) {
-  const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
-  return h('div', { className: 'lw-appt-details' },
-    h('div', { className: 'lw-appt-meta' },
-      h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${[item.period, item.time].filter(Boolean).join(' ')}`),
-      h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
-    h('div', { className: 'lw-appt-action' },
-      h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
-      h('span', { className: 'lw-appt-title' }, item.title)))
+// 与 appointments.mjs 的自然时段一致。明确凌晨时刻使用实际日历日，模糊深夜从当日 22 点起。
+const periodHour = { 清晨: 5, 上午: 8, 中午: 12, 下午: 14, 晚上: 18, 深夜: 22 }
+function scheduleMinute(item) {
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(item.time || '')
+  return clock ? Number(clock[1]) * 60 + Number(clock[2]) : (periodHour[item.period] ?? 24) * 60
+}
+
+function scheduleDays(scenes, appointments) {
+  const days = new Map()
+  const seen = new Set()
+  // 同一条记录同时出现在预告和约定中时保留约定的状态，不能只按时段去重。
+  for (const [items, kind] of [[appointments, 'appointment'], [scenes, 'scene']]) {
+    for (const item of items) {
+      if (!item) continue
+      const day = Number(item.day)
+      const identity = JSON.stringify([day, scheduleMinute(item), item.title, item.location, [...(item.participants || [])].sort()])
+      if ((item.id && seen.has(item.id)) || seen.has(identity)) continue
+      if (item.id) seen.add(item.id)
+      seen.add(identity)
+      if (!days.has(day)) days.set(day, { day, weekday: '', rows: [] })
+      const group = days.get(day)
+      group.weekday ||= item.weekday
+      group.rows.push({ ...item, kind })
+    }
+  }
+  const groups = [...days.values()].sort((a, b) => a.day - b.day)
+  for (const group of groups) group.rows.sort((a, b) => scheduleMinute(a) - scheduleMinute(b))
+  return groups
 }
 
 function renderScheduleItemRow(item, idx) {
-  const timing = computeAppointmentTiming(item)
-  const st = timing.status || 'upcoming'
-  return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
-    h('div', { className: 'lw-appt-row' },
-      h('span', { className: 'lw-appt-badges' },
-        h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
-        h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
-    scheduleDetails(item))
+  const timing = item.kind === 'appointment' ? computeAppointmentTiming(item) : null
+  const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
+  return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${timing?.status || 'scene'}` },
+    h('div', { className: 'lw-appt-time' },
+      item.time && scheduleMinute(item) < 300 ? '凌晨' : item.period,
+      item.time && h('span', null, item.time)),
+    h('div', { className: 'lw-appt-details' },
+      h('div', { className: 'lw-appt-row' },
+        h('span', { className: 'lw-appt-title' }, item.title),
+        timing && h('span', { className: 'lw-appt-badges' },
+          h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
+          h('span', { className: `lw-appt-badge is-${timing.status}` }, timing.label))),
+      h('div', { className: 'lw-appt-meta' }, names || '参与者未记录', ' · ', item.location || '地点未定')))
 }
 
-function AppointmentList({ list, scenes = [], completedList }) {
-  const items = Array.isArray(list) ? list.filter(Boolean) : []
-  const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
+function scheduleFlow(groups) {
+  return groups.map(({ day, weekday, rows }) =>
+    h('div', { key: day, className: 'lw-agenda-day' },
+      h('div', { className: 'lw-agenda-date' }, `第${day}天 ${weekday || ''}`),
+      h('ol', { className: 'lw-appt-list' }, rows.map(renderScheduleItemRow))))
+}
+
+function AppointmentList({ list = [], scenes = [], completedList = [] }) {
+  const days = scheduleDays(scenes, list)
+  const completed = scheduleDays([], completedList)
   return h(React.Fragment, null,
-    scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
-      h('div', { className: 'lw-card-hd' }, '日程预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
-      h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
-        h('li', { key: item.id }, scheduleDetails(item))))),
-    items.length === 0 && !completed.length && !scenes.length
-      ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
-      : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-          items.map((item, idx) => renderScheduleItemRow(item, idx))),
-    completed.length > 0
-      ? h('details', { className: 'lw-appt-done-details' },
-          h('summary', { className: 'lw-appt-done-summary' },
-            h('span', null, `已完成（${completed.length} 项）`),
-            h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
-          h('ul', { className: 'lw-appt-list lw-appt-done-list' },
-            completed.map((item, idx) => renderScheduleItemRow(item, idx))))
-      : null)
+    scheduleFlow(days),
+    !days.length && !completed.length && h('div', { className: 'lw-appt-empty' }, '暂无日程'),
+    completed.length > 0 && h('details', { className: 'lw-appt-done-details' },
+      h('summary', { className: 'lw-appt-done-summary' },
+        h('span', null, `已完成（${completed.reduce((sum, group) => sum + group.rows.length, 0)} 项）`),
+        h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
+      scheduleFlow(completed)))
 }
 
 const WECHAT_CAND_CACHE_MAX = 30

@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '68b36e3c953f'
+    const CLIENT_REVISION = 'a05a2f6e1fba'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -380,19 +380,22 @@ window.__ModuleLoader__.load({
 
     /* Memory, Appointments & Outfit */
     .lw-appt-empty { font-size: 11.5px; color: var(--ink-3); padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--bg-card); }
-    .lw-appt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-    .lw-appt-item { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); }
-    .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
-    .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
-    .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
-    .lw-appt-preview li + li { border-top: 1px solid var(--border); padding-top: 5px; }
+    .lw-agenda-day + .lw-agenda-day { margin-top: 9px; }
+    .lw-agenda-date { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 11px; font-weight: 700; }
+    .lw-agenda-date::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+    .lw-appt-list { list-style: none; margin: 5px 0 0; padding: 0; }
+    .lw-appt-item { display: grid; grid-template-columns: 40px minmax(0, 1fr); position: relative; padding: 3px 0 7px 14px; }
+    .lw-appt-item:last-child { padding-bottom: 0; }
+    .lw-appt-item:not(:last-child)::before { content: ""; position: absolute; top: 11px; bottom: -11px; left: 4px; width: 1px; background: var(--border); }
+    .lw-appt-item::after { content: ""; position: absolute; top: 9px; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--violet); }
+    .lw-appt-item.is-scene::after { background: var(--ink-3); opacity: .55; }
+    .lw-appt-item.is-due::after { background: var(--emerald); box-shadow: 0 0 0 3px var(--emerald-soft); }
+    .lw-appt-item.is-overdue::after { background: var(--rose); }
     .lw-appt-details { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-    .lw-appt-meta, .lw-appt-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; line-height: 1.5; }
-    .lw-appt-meta { justify-content: space-between; }
-    .lw-appt-who { font-size: 11px; color: var(--ink-2); }
-    .lw-appt-details span { min-width: 0; max-width: 100%; }
-    .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-    .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .lw-appt-meta { font-size: 11px; color: var(--ink-3); line-height: 1.5; margin-top: 1px; }
+    .lw-appt-row { display: flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; }
+    .lw-appt-time { font-size: 11px; color: var(--ink-2); line-height: 17px; font-variant-numeric: tabular-nums; }
+    .lw-appt-time span { display: block; }
     .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .lw-appt-src { font-size: 9.5px; line-height: 1.25; padding: 1.5px 5.5px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-3); }
     .lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
@@ -402,11 +405,10 @@ window.__ModuleLoader__.load({
     .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
     .lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
     .lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
-    .lw-appt-loc { font-size: 11px; color: var(--ink-3); }
     .lw-appt-done-details { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
     .lw-appt-done-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); list-style: none; user-select: none; }
     .lw-appt-done-summary::-webkit-details-marker { display: none; }
-    .lw-appt-done-list { margin-top: 6px; }
+    .lw-appt-done-summary + .lw-agenda-day { margin-top: 8px; }
     .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
 
@@ -1386,48 +1388,70 @@ window.__ModuleLoader__.load({
       return { status, label: { upcoming: '待办', due: item.time ? '已到点' : '当前时段', overdue: '已超时' }[status] }
     }
 
-    function scheduleDetails(item) {
-      const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
-      return h('div', { className: 'lw-appt-details' },
-        h('div', { className: 'lw-appt-meta' },
-          h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${[item.period, item.time].filter(Boolean).join(' ')}`),
-          h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
-        h('div', { className: 'lw-appt-action' },
-          h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
-          h('span', { className: 'lw-appt-title' }, item.title)))
+    // 与 appointments.mjs 的自然时段一致。明确凌晨时刻使用实际日历日，模糊深夜从当日 22 点起。
+    const periodHour = { 清晨: 5, 上午: 8, 中午: 12, 下午: 14, 晚上: 18, 深夜: 22 }
+    function scheduleMinute(item) {
+      const clock = /^(\d{1,2}):(\d{2})$/.exec(item.time || '')
+      return clock ? Number(clock[1]) * 60 + Number(clock[2]) : (periodHour[item.period] ?? 24) * 60
+    }
+
+    function scheduleDays(scenes, appointments) {
+      const days = new Map()
+      const seen = new Set()
+      // 同一条记录同时出现在预告和约定中时保留约定的状态，不能只按时段去重。
+      for (const [items, kind] of [[appointments, 'appointment'], [scenes, 'scene']]) {
+        for (const item of items) {
+          if (!item) continue
+          const day = Number(item.day)
+          const identity = JSON.stringify([day, scheduleMinute(item), item.title, item.location, [...(item.participants || [])].sort()])
+          if ((item.id && seen.has(item.id)) || seen.has(identity)) continue
+          if (item.id) seen.add(item.id)
+          seen.add(identity)
+          if (!days.has(day)) days.set(day, { day, weekday: '', rows: [] })
+          const group = days.get(day)
+          group.weekday ||= item.weekday
+          group.rows.push({ ...item, kind })
+        }
+      }
+      const groups = [...days.values()].sort((a, b) => a.day - b.day)
+      for (const group of groups) group.rows.sort((a, b) => scheduleMinute(a) - scheduleMinute(b))
+      return groups
     }
 
     function renderScheduleItemRow(item, idx) {
-      const timing = computeAppointmentTiming(item)
-      const st = timing.status || 'upcoming'
-      return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
-        h('div', { className: 'lw-appt-row' },
-          h('span', { className: 'lw-appt-badges' },
-            h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
-            h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
-        scheduleDetails(item))
+      const timing = item.kind === 'appointment' ? computeAppointmentTiming(item) : null
+      const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
+      return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${timing?.status || 'scene'}` },
+        h('div', { className: 'lw-appt-time' },
+          item.time && scheduleMinute(item) < 300 ? '凌晨' : item.period,
+          item.time && h('span', null, item.time)),
+        h('div', { className: 'lw-appt-details' },
+          h('div', { className: 'lw-appt-row' },
+            h('span', { className: 'lw-appt-title' }, item.title),
+            timing && h('span', { className: 'lw-appt-badges' },
+              h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
+              h('span', { className: `lw-appt-badge is-${timing.status}` }, timing.label))),
+          h('div', { className: 'lw-appt-meta' }, names || '参与者未记录', ' · ', item.location || '地点未定')))
     }
 
-    function AppointmentList({ list, scenes = [], completedList }) {
-      const items = Array.isArray(list) ? list.filter(Boolean) : []
-      const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
+    function scheduleFlow(groups) {
+      return groups.map(({ day, weekday, rows }) =>
+        h('div', { key: day, className: 'lw-agenda-day' },
+          h('div', { className: 'lw-agenda-date' }, `第${day}天 ${weekday || ''}`),
+          h('ol', { className: 'lw-appt-list' }, rows.map(renderScheduleItemRow))))
+    }
+
+    function AppointmentList({ list = [], scenes = [], completedList = [] }) {
+      const days = scheduleDays(scenes, list)
+      const completed = scheduleDays([], completedList)
       return h(React.Fragment, null,
-        scenes.length > 0 && h('div', { className: 'lw-appt-preview' },
-          h('div', { className: 'lw-card-hd' }, '日程预告', h('span', { className: 'lw-card-sub' }, '随剧情变化')),
-          h('ul', { className: 'lw-appt-list' }, scenes.map(item =>
-            h('li', { key: item.id }, scheduleDetails(item))))),
-        items.length === 0 && !completed.length && !scenes.length
-          ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
-          : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-              items.map((item, idx) => renderScheduleItemRow(item, idx))),
-        completed.length > 0
-          ? h('details', { className: 'lw-appt-done-details' },
-              h('summary', { className: 'lw-appt-done-summary' },
-                h('span', null, `已完成（${completed.length} 项）`),
-                h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
-              h('ul', { className: 'lw-appt-list lw-appt-done-list' },
-                completed.map((item, idx) => renderScheduleItemRow(item, idx))))
-          : null)
+        scheduleFlow(days),
+        !days.length && !completed.length && h('div', { className: 'lw-appt-empty' }, '暂无日程'),
+        completed.length > 0 && h('details', { className: 'lw-appt-done-details' },
+          h('summary', { className: 'lw-appt-done-summary' },
+            h('span', null, `已完成（${completed.reduce((sum, group) => sum + group.rows.length, 0)} 项）`),
+            h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
+          scheduleFlow(completed)))
     }
 
     const WECHAT_CAND_CACHE_MAX = 30
@@ -1508,7 +1532,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
             h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '暂无约定')),
+            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : '随剧情变化')),
           h(AppointmentList, {
             list: pendingAppointments, scenes,
             completedList: completedAppointments,
@@ -1554,7 +1578,7 @@ window.__ModuleLoader__.load({
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 日程与约定时间轴'),
+            h('span', null, '📅 日程与约定'),
             h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项约定` : `第 ${day} 天 ${clock}`)),
           h(AppointmentList, {
             list: pendingAppointments, scenes,
@@ -2809,6 +2833,7 @@ window.__ModuleLoader__.load({
           OUT_ROOMS,
           RoomGrid,
           AppointmentList,
+          scheduleDays,
           renderScheduleItemRow,
           renderSpaceTab,
           renderMemoryTab,
