@@ -2,6 +2,22 @@
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
+export const VALID_SCENE_LOCATIONS = Object.freeze([
+  '客厅沙发',
+  '客厅画架',
+  '开放厨房',
+  '我的卧室',
+  '林微卧室',
+  '洗手间',
+  '浴室',
+  '街角咖啡馆',
+  '街区商店',
+  '公司',
+  '晚风游乐场',
+  '外出',
+])
+const VALID_SCENE_LOCATION_SET = new Set(VALID_SCENE_LOCATIONS)
+const LOCATION_PATHS = new Set(['/时空/主角位置', '/时空/林微位置'])
 export const OPENING_PRESET_DEFAULT = 'default'
 export const OPENING_PRESET_AFTERNOON_PHONE = 'afternoon-phone'
 export const OPENING_PRESET_FRIDAY_SCHEDULE = 'friday-schedule'
@@ -853,6 +869,63 @@ export function normalizeKeyMemoryOperations({ state, operations = [] } = {}) {
   return nonMemoryOps
 }
 
+const LOCATION_ALIAS_RULES = Object.freeze([
+  { pattern: /咖啡/, target: '街角咖啡馆' },
+  { pattern: /商店|便利店|超市|小卖部|杂货店|菜市场|生鲜店/, target: '街区商店' },
+  { pattern: /游乐场|游乐园|摩天轮|过山车/, target: '晚风游乐场' },
+  { pattern: /厨房|灶台|料理台/, target: '开放厨房' },
+  { pattern: /办公室|工位|写字楼|公司|单位|职场/, target: '公司' },
+  { pattern: /浴室|淋浴|浴缸/, target: '浴室' },
+  { pattern: /洗手间|卫生间|厕所|盥洗室/, target: '洗手间' },
+  { pattern: /(?:林微|她)(?:的)?(?:卧室|房间|屋子?)/, target: '林微卧室' },
+  { pattern: /(?:陈言|我|男主|自己)(?:的)?(?:卧室|房间|屋子?)/, target: '我的卧室' },
+  { pattern: /画架|画桌|画室/, target: '客厅画架' },
+  { pattern: /沙发|茶几|客厅/, target: '客厅沙发' },
+])
+
+/**
+ * [地点口语同义词/模糊简称归一化]
+ * 仅对不在合法枚举（VALID_SCENE_LOCATIONS）内的字符串做安全映射，已是合法枚举的值保持原样；
+ * 未命中任何明确同义词规则的未知字符串原样返回，交由引擎 $meta.limits 严格校验。
+ */
+export function normalizeSceneLocation(rawValue) {
+  if (typeof rawValue !== 'string') return rawValue
+  const trimmed = rawValue.trim()
+  if (!trimmed) return rawValue
+  if (VALID_SCENE_LOCATION_SET.has(trimmed)) return trimmed
+  for (const rule of LOCATION_ALIAS_RULES) {
+    if (rule.pattern.test(trimmed)) return rule.target
+  }
+  return rawValue
+}
+
+/**
+ * [位置操作归一化]
+ * 在 modulate 阶段拦截 /时空/主角位置 与 /时空/林微位置 的非精确口语简称（如「咖啡屋」「咖啡店」「便利店」「厨房」「工位」等），
+ * 安全归一化为合法枚举名，避免被 strictSet / $meta.limits 拒收或触发回退。
+ */
+export function normalizeLocationOperations({ operations = [] } = {}) {
+  if (!Array.isArray(operations) || !operations.some(op => LOCATION_PATHS.has(normalizePointer(op?.path)))) {
+    return { operations: Array.isArray(operations) ? operations : [], signals: [] }
+  }
+
+  const signals = []
+  const nextOps = operations.map(op => {
+    const ptr = normalizePointer(op?.path)
+    if (!LOCATION_PATHS.has(ptr) || op?.op === 'remove' || typeof op?.value !== 'string') {
+      return op
+    }
+    const normalized = normalizeSceneLocation(op.value)
+    if (normalized !== op.value) {
+      signals.push(`位置归一化（${ptr}）：${op.value} → ${normalized}`)
+      return { ...op, value: normalized }
+    }
+    return op
+  })
+
+  return { operations: nextOps, signals }
+}
+
 /**
  * [本轮经过分钟归一化与分段回滚保护]
  * 将 LLM 提交的 /时空/本轮经过分钟（无论 replace / delta / 多条叠加）统一规整为单条合法 replace，
@@ -913,15 +986,22 @@ export function createLinweiMvuController() {
         state: ctx?.state,
         operations: Array.isArray(res?.operations) ? res.operations : [],
       })
+      const locNormalized = normalizeLocationOperations({
+        operations: memNormalized,
+      })
       const elapsedNormalized = normalizeElapsedMinutesOperations({
         baseline: ctx?.baseline,
         state: ctx?.state,
-        operations: memNormalized,
+        operations: locNormalized.operations,
         toolOperations: ctx?.toolOperations,
       })
       return {
         ...res,
         operations: elapsedNormalized.operations,
+        signals: [
+          ...(Array.isArray(res?.signals) ? res.signals : []),
+          ...(Array.isArray(locNormalized.signals) ? locNormalized.signals : []),
+        ],
         codeDeltas: {
           ...(res?.codeDeltas || {}),
           ...elapsedNormalized.codeDeltas,

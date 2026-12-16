@@ -18,6 +18,9 @@ import {
   detectLinweiOpeningPreset,
   buildAfternoonPhoneInitialVariables,
   buildFridayScheduleInitialVariables,
+  VALID_SCENE_LOCATIONS,
+  normalizeSceneLocation,
+  normalizeLocationOperations,
 } from '../mvu-plugin/controller.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -2358,4 +2361,155 @@ test('系统后指令 post_history_instructions 包含推进关系亲密发展�
   assert.ok(phi.includes('制造合理且自然的机会，推进两人关系亲密发展。'))
   assert.ok(phi.includes('只输出纯文字剧情正文'))
   assert.ok(phi.includes('严格遵守当前时空、林微在场状态、关系阶段与生理体感'))
+})
+
+test('位置同义词归一化（normalizeSceneLocation / normalizeLocationOperations）：口语简称安全映射，合法枚举原样保留，非法未知值交回 limits 校验', () => {
+  // 1) 所有合法枚举保持原样
+  for (const loc of VALID_SCENE_LOCATIONS) {
+    assert.equal(normalizeSceneLocation(loc), loc)
+  }
+  assert.equal(normalizeSceneLocation(' 街角咖啡馆 '), '街角咖啡馆')
+
+  // 2) 口语同义词/模糊简称映射
+  const aliasCases = [
+    ['咖啡屋', '街角咖啡馆'],
+    ['咖啡店', '街角咖啡馆'],
+    ['街角咖啡', '街角咖啡馆'],
+    ['楼下咖啡馆', '街角咖啡馆'],
+    ['便利店', '街区商店'],
+    ['超市', '街区商店'],
+    ['楼下商店', '街区商店'],
+    ['游乐场', '晚风游乐场'],
+    ['游乐园', '晚风游乐场'],
+    ['摩天轮', '晚风游乐场'],
+    ['厨房', '开放厨房'],
+    ['办公室', '公司'],
+    ['工位', '公司'],
+    ['卫生间', '洗手间'],
+    ['淋浴间', '浴室'],
+    ['林微房间', '林微卧室'],
+    ['陈言卧室', '我的卧室'],
+    ['画架旁', '客厅画架'],
+    ['客厅', '客厅沙发'],
+  ]
+  for (const [input, expected] of aliasCases) {
+    assert.equal(normalizeSceneLocation(input), expected, `${input} 应归一化为 ${expected}`)
+  }
+
+  // 3) 完全未知地点不乱映射，保留原值交由 $meta.limits 校验
+  assert.equal(normalizeSceneLocation('火星基地'), '火星基地')
+
+  // 4) normalizeLocationOperations 仅转换位置路径，且记录 signals
+  const res = normalizeLocationOperations({
+    operations: [
+      { op: 'replace', path: '/stat_data/时空/主角位置', value: '工位' },
+      { op: 'replace', path: '/stat_data/时空/林微位置', value: '咖啡屋' },
+      { op: 'replace', path: '/stat_data/关系/林微心境', value: '放松温和' },
+    ],
+  })
+  assert.equal(res.operations[0].value, '公司')
+  assert.equal(res.operations[1].value, '街角咖啡馆')
+  assert.equal(res.operations[2].value, '放松温和')
+  assert.equal(res.signals.length, 2)
+})
+
+test('真实 MVU 结算回归：口语位置名（工位/咖啡屋/街角咖啡）在 modulate 归一化后顺利落盘、正确推导在场与咖啡馆硬任务，且合法「外出」原样保留', async () => {
+  const appliedLog = []
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(appliedLog, { strictReplace: true }),
+  })
+
+  // 1) 主角去「工位」、林微去「咖啡屋」→ 归一化为「公司」与「街角咖啡馆」，零报错 updated
+  const base1 = makeBaseline({
+    时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:50', 时段: '午后', 主角位置: '开放厨房', 林微位置: '开放厨房', 林微在场状态: '同处一室' },
+    关系: { 好感度: 29, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const res1 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-1',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-loc-alias',
+    turn: 2,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '午饭后陈言去公司上班，林微背着画袋去街角咖啡屋写生。',
+    currentVariables: { stat_data: base1 },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 70 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '工位' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '咖啡屋' },
+      ],
+    },
+  })
+  assert.equal(res1.receipt.status, 'updated')
+  assert.equal(res1.receipt.failures?.length || 0, 0)
+  assert.equal(res1.variables.stat_data.时空.主角位置, '公司')
+  assert.equal(res1.variables.stat_data.时空.林微位置, '街角咖啡馆')
+  assert.equal(res1.variables.stat_data.时空.林微在场状态, '各自独处')
+
+  // 2) 双方在「咖啡店」/「街角咖啡」同处一室 → 均归一化为「街角咖啡馆」并自动达成硬任务 咖啡馆偶遇或约会
+  const res2 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-2',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-loc-alias',
+    turn: 3,
+    messageId: 6,
+    swipeId: 0,
+    storyText: '下班后陈言顺路拐进咖啡店，在窗边坐到林微对面。',
+    currentVariables: res1.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 20 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '咖啡店' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '街角咖啡' },
+      ],
+    },
+  })
+  assert.equal(res2.receipt.status, 'updated')
+  assert.equal(res2.receipt.failures?.length || 0, 0)
+  assert.equal(res2.variables.stat_data.时空.主角位置, '街角咖啡馆')
+  assert.equal(res2.variables.stat_data.时空.林微位置, '街角咖啡馆')
+  assert.equal(res2.variables.stat_data.时空.林微在场状态, '同处一室')
+  assert.equal(res2.variables.stat_data.关系.当前阶段任务.咖啡馆偶遇或约会, true)
+
+  // 3) 真正去到已知地点之外（例如江边散步）提交「外出」，合法枚举原样保留
+  const res3 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-3',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 3,
+    sessionId: 's-loc-alias',
+    turn: 4,
+    messageId: 8,
+    swipeId: 0,
+    storyText: '晚饭后两人一起去江边慢慢散步。',
+    currentVariables: res2.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '外出' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '外出' },
+      ],
+    },
+  })
+  assert.equal(res3.receipt.status, 'updated')
+  assert.equal(res3.variables.stat_data.时空.主角位置, '外出')
+  assert.equal(res3.variables.stat_data.时空.林微位置, '外出')
+
+  // 4) 01_[mvu_update] 提示词规范校验：明确优先使用精确地点枚举名，特别是咖啡馆/咖啡屋/写生填街角咖啡馆，仅在全部已知地点之外才填外出
+  const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
+  assert.ok(timeRuleEntry)
+  assert.match(timeRuleEntry.content, /优先使用精确地点枚举名/)
+  assert.match(timeRuleEntry.content, /咖啡馆\/咖啡屋\/写生/)
+  assert.match(timeRuleEntry.content, /街角咖啡馆/)
+  assert.match(timeRuleEntry.content, /全部已知地点之外/)
 })
