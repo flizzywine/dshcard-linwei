@@ -1044,19 +1044,6 @@ window.__ModuleLoader__.load({
     .lw-home-bar { appearance: none; border: 0; background: var(--lp-tabbar-bg); height: 16px; width: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
     .lw-home-bar i { display: block; width: 92px; height: 4px; border-radius: 999px; background: var(--lp-home-bar); }
 
-    .lw-foot {
-      padding: 6px 12px;
-      border-top: 1px solid var(--border-soft);
-      background: var(--bg-sub);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      font-size: 10.5px;
-      color: var(--ink-3);
-      flex-wrap: wrap;
-    }
-
     @container (max-width: 340px) {
       .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .lw-ov-loc { grid-template-columns: 1fr; }
@@ -2788,18 +2775,7 @@ window.__ModuleLoader__.load({
                           phone: nextPhone,
                           context: nextCtx || context,
                         })),
-                      })),
-
-          // Footer
-          h('div', { className: 'lw-foot' },
-            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
-            !isLatest
-              ? h('button', {
-                  type: 'button',
-                  style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 10.5 },
-                  onClick: () => setHistOpen(false),
-                }, '收起历史状态 ▴')
-              : h('span', null, '一体化 MVU 状态面板'))))
+                      }))))
     }
 
     function createLinweiClientPlugin() {

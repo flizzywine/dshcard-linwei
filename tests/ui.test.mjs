@@ -202,4 +202,10 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.equal(photoText.includes('随手拍'), false)
   assert.equal(UNIFIED_CSS.includes('.lw-vf-c'), false)
   assert.equal(UNIFIED_CSS.includes('.lw-polaroid-film'), false)
+
+  // 6) 底部说明页脚已彻底移除
+  assert.equal(clientSource.includes('一体化 MVU 状态面板'), false)
+  assert.equal(clientSource.includes('程序自动同步时空'), false)
+  assert.equal(clientSource.includes('lw-foot'), false)
+  assert.equal(UNIFIED_CSS.includes('.lw-foot'), false)
 })

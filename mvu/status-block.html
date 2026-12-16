@@ -177,7 +177,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
 .mem-item::before{content:"";position:absolute;left:-16px;top:6px;width:6px;height:6px;border-radius:50%;background:var(--rose)}
 
 /* Footer */
-.foot{padding:6px 12px;border-top:1px solid var(--border-soft);background:var(--bg-sub);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:var(--ink-3);flex-wrap:wrap}
 
 @media (max-width:520px){
   .hero{grid-template-columns:1fr;gap:8px}
@@ -323,11 +322,6 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
         <div class="appt-box" id="mem-appt">待办约定：无</div>
       </div>
     </div>
-  </div>
-
-  <div class="foot">
-    <span id="foot-left">linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升</span>
-    <span id="foot-right">纯文字 MVU 状态面板</span>
   </div>
 </div>
 
@@ -718,7 +712,7 @@ html,body{margin:0;padding:0;min-height:0;background:transparent;color:var(--ink
   }
 
   start().catch(function (err) {
-    document.getElementById('foot-left').textContent = '状态面板读取失败：' + (err && err.message ? err.message : String(err));
+    console.error('状态面板读取失败：', err);
   });
 })();
 </script>

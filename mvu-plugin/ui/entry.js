@@ -559,18 +559,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
                       phone: nextPhone,
                       context: nextCtx || context,
                     })),
-                  })),
-
-      // Footer
-      h('div', { className: 'lw-foot' },
-        h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
-        !isLatest
-          ? h('button', {
-              type: 'button',
-              style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 10.5 },
-              onClick: () => setHistOpen(false),
-            }, '收起历史状态 ▴')
-          : h('span', null, '一体化 MVU 状态面板'))))
+                  }))))
 }
 
 function createLinweiClientPlugin() {

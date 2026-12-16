@@ -1033,19 +1033,6 @@ inset 0 0 0 5.5px rgba(255, 255, 255, 0.08);
 .lw-home-bar { appearance: none; border: 0; background: var(--lp-tabbar-bg); height: 16px; width: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
 .lw-home-bar i { display: block; width: 92px; height: 4px; border-radius: 999px; background: var(--lp-home-bar); }
 
-.lw-foot {
-  padding: 6px 12px;
-  border-top: 1px solid var(--border-soft);
-  background: var(--bg-sub);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  font-size: 10.5px;
-  color: var(--ink-3);
-  flex-wrap: wrap;
-}
-
 @container (max-width: 340px) {
   .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lw-ov-loc { grid-template-columns: 1fr; }
