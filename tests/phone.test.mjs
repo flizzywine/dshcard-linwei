@@ -2809,3 +2809,45 @@ test('位置结算只读取本局当前版本的玩家输入和成功微信，�
   await start('')
   assert.equal(await section(), '')
 })
+
+test('右栏在开场正文先到时等待同楼 MVU，快切与首轮结算只读实际快照', async () => {
+  const { registerLinweiPhoneModule } = await import('../mvu-plugin/phone.mjs')
+  const card = buildMvuCard().data
+  const gameId = 'opening-before-variables'
+  let getState, turn = 1, index = 0, variables = null, reads = 0
+  const openings = [card.first_mes, ...card.alternate_greetings]
+  const stats = openings.map((text, i) => i ? JSON.parse(text.match(/<initvar>([\s\S]+)<\/initvar>/)[1]) : initialVariables)
+  registerLinweiPhoneModule({ tavern: {
+    handle(name, handler) {
+      if (name.endsWith('/phone:state')) getState = () => handler({ gameId })
+    },
+    async getTurnState() {
+      reads++
+      return { turn, textVersion: String(index), greeting: turn === 1, settled: true }
+    },
+    async getTurn({ turn: t }) {
+      return { turn: t, greeting: t === 1, text: openings[index], rawText: openings[index], variables }
+    },
+  } })
+  for (index = 0; index < openings.length; index++) {
+    variables = null
+    const pending = getState()
+    await new Promise(resolve => setImmediate(resolve))
+    variables = { stat_data: structuredClone(stats[index]) }
+    assert.deepEqual((await pending).statData, stats[index])
+  }
+  index = 1
+  variables = null
+  const switching = getState()
+  await new Promise(resolve => setImmediate(resolve))
+  index = 2
+  variables = { stat_data: structuredClone(stats[index]) }
+  const switched = await switching
+  assert.deepEqual(switched.statData, stats[index])
+  assert.equal(switched.phone.unreadFromLinwei, 0)
+  turn = 2
+  variables.stat_data.关系.好感度++
+  reads = 0
+  assert.equal((await getState()).statData.关系.好感度, 29)
+  assert.equal(reads, 1)
+})

@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '08a0870cf54f'
+    const CLIENT_REVISION = 'ad5e6802c84c'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -2539,8 +2539,13 @@ window.__ModuleLoader__.load({
           const request = ++phoneRead
           if (!gameId || !alive) return
           call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-            .then(res => { if (alive && request === phoneRead && res) setPayload(res) })
-            .catch(() => {})
+            .then(res => {
+              if (!alive || request !== phoneRead || !res) return
+              setPayload(res.openingPending ? { unavailable: true } : res)
+            })
+            .catch(() => {
+              if (alive && request === phoneRead) setPayload(previous => previous || { unavailable: true })
+            })
         }
         const safeLoadAppts = () => {
           const request = ++appointmentRead
@@ -2586,7 +2591,11 @@ window.__ModuleLoader__.load({
 
       if (!gameId) return null
 
-      const data = payload?.statData || {}
+      if (!payload || payload.unavailable) {
+        return h('div', { className: 'lw-panel-root', role: 'status' },
+          payload ? '暂时无法读取林微状态' : '正在读取林微状态…')
+      }
+      const data = payload.statData || {}
       const ts = data.时空 || {}
       const sch = data.日程 || {}
       const cyc = data.生理周期 || {}

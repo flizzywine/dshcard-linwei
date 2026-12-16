@@ -1588,6 +1588,10 @@ export function registerLinweiPhoneModule(ctx) {
   async function readStatusData(gameId, turnHint = 0) {
     const statData = await readTurnStatData(gameId, turnHint)
     if (statData) return statData
+    return readOpeningFallback(gameId)
+  }
+
+  async function readOpeningFallback(gameId) {
     const preset = await resolveOpeningPreset(gameId)
     return preset === OPENING_PRESET_AFTERNOON_PHONE
         ? AFTERNOON_PHONE_FALLBACK_STAT_DATA
@@ -2179,16 +2183,18 @@ export function registerLinweiPhoneModule(ctx) {
 
     reg("phone:state", async ({ gameId, turn } = {}) => {
       if (!gameId) throw new Error("缺少 gameId")
-      return withGameLock(gameId, async () => {
+      const read = () => withGameLock(gameId, async () => {
         const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
         const { state, head, turn: resolvedTurn } = await projectPhoneState(gameId, {
           turnOverride: requestedTurn,
         })
-        const statData = await readStatusData(gameId, resolvedTurn || head.turn)
+        const variables = await readTurnStatData(gameId, resolvedTurn || head.turn)
+        const statData = variables || await readOpeningFallback(gameId)
         const context = extractLinweiPhoneContext(statData)
         return {
           phone: state,
           context,
+          ...(head.turn === 1 && resolvedTurn === 1 && !variables ? { openingPending: true } : {}),
           statData,
           turn: resolvedTurn || head.turn,
           latestTurn: head.turn,
@@ -2196,6 +2202,16 @@ export function registerLinweiPhoneModule(ctx) {
           textVersion: head.textVersion,
         }
       })
+
+      // 开场正文的变更事件早于同楼 MVU 初始化，后者不再触发 watchStage。
+      // 仅当首楼还只有时空兜底时等待真实变量。锁外等待，重新投影以跟随快切。
+      let result = await read()
+      for (const delay of [80, 160, 320, 640, 1280, 1500, 1500, 1500]) {
+        if (!result.openingPending) break
+        await new Promise(resolve => setTimeout(resolve, delay))
+        result = await read()
+      }
+      return result
     })
 
     reg("phone:album-snap", async ({ gameId, caption, location } = {}) => {

@@ -393,8 +393,13 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       const request = ++phoneRead
       if (!gameId || !alive) return
       call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-        .then(res => { if (alive && request === phoneRead && res) setPayload(res) })
-        .catch(() => {})
+        .then(res => {
+          if (!alive || request !== phoneRead || !res) return
+          setPayload(res.openingPending ? { unavailable: true } : res)
+        })
+        .catch(() => {
+          if (alive && request === phoneRead) setPayload(previous => previous || { unavailable: true })
+        })
     }
     const safeLoadAppts = () => {
       const request = ++appointmentRead
@@ -440,7 +445,11 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
 
   if (!gameId) return null
 
-  const data = payload?.statData || {}
+  if (!payload || payload.unavailable) {
+    return h('div', { className: 'lw-panel-root', role: 'status' },
+      payload ? '暂时无法读取林微状态' : '正在读取林微状态…')
+  }
+  const data = payload.statData || {}
   const ts = data.时空 || {}
   const sch = data.日程 || {}
   const cyc = data.生理周期 || {}
