@@ -107,42 +107,7 @@ export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DE
   }
 
   if (openingPreset === OPENING_PRESET_FRIDAY_SCHEDULE) {
-    const seeded = ensureDailyRoutines(base, 5, { nowClock: '11:35', completeBeforeClock: true }).state
-    const presetIso = '2026-01-05T11:35:00.000Z'
-    return sanitizeAppointmentsState({
-      version: 2,
-      nextSeq: 3,
-      seededDays: seeded.seededDays,
-      items: [
-        ...seeded.items,
-        {
-          id: 'apt_1',
-          source: SCHEDULE_SOURCE_APPOINTMENT,
-          routineKey: '',
-          day: 5,
-          time: '12:00',
-          title: '一起在客厅吃午饭',
-          location: '客厅',
-          status: 'pending',
-          createdDay: 5,
-          createdTime: '11:35',
-          updatedAt: presetIso,
-        },
-        {
-          id: 'apt_2',
-          source: SCHEDULE_SOURCE_APPOINTMENT,
-          routineKey: '',
-          day: 5,
-          time: '19:00',
-          title: '晚饭后去江边散步',
-          location: '江边',
-          status: 'pending',
-          createdDay: 5,
-          createdTime: '11:35',
-          updatedAt: presetIso,
-        },
-      ],
-    })
+    return ensureDailyRoutines(base, 5, { nowClock: '11:35', completeBeforeClock: true }).state
   }
 
   return base

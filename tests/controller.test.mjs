@@ -1718,6 +1718,7 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   assert.equal(alt3, fridayScheduleGreeting)
   assert.doesNotMatch(alt3, />\s*\*\*林微（微信）\*\*[：:]/, '严禁在开场白正文写死微信引用块范例')
   assert.doesNotMatch(fridayScheduleGreetingBody, /林微（微信）|微信[：:]\s*[「“]/, '开场白正文不得出现手写微信对话范例')
+  assert.doesNotMatch(fridayScheduleGreetingBody, /按之前说好的|江边.*散步|一起吃午饭/, '第 3 号开场白正文不应把午饭/散步写成已敲定的预置约定')
 
   const initMatch = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(alt3)
   assert.ok(initMatch, '第 3 号备选开场白末尾应附带 <initvar> 块')

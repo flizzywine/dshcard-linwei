@@ -192,7 +192,7 @@ test('后台完整 CRUD（list/add/update/complete/cancel/delete）、前瞻注�
   assert.equal(toTotalMinutes(2, '00:00') - toTotalMinutes(1, '23:30'), 30)
 })
 
-test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已完成、前瞻注入 12:00 约定与 14:00 日常、19:00 不重复塞入', () => {
+test('第 3 号开场白（周五 11:35）日程初始化：09:00 画稿已完成、初始 0 条预置约定、前瞻注入 12:00 午饭与 14:00 写生日常', () => {
   const state = createInitialAppointmentsState(OPENING_PRESET_FRIDAY_SCHEDULE)
   const nowCtx = { day: 5, weekday: '周五', clock: '11:35' }
 
@@ -203,28 +203,23 @@ test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已�
   const pendingRoutines = state.items.filter(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.status === 'pending')
   assert.equal(pendingRoutines.length, 5)
 
-  // 2) 预置 2 条测试约定
-  const apt1 = state.items.find(i => i.id === 'apt_1')
-  const apt2 = state.items.find(i => i.id === 'apt_2')
-  assert.equal(apt1.day, 5)
-  assert.equal(apt1.time, '12:00')
-  assert.equal(apt1.title, '一起在客厅吃午饭')
-  assert.equal(apt2.day, 5)
-  assert.equal(apt2.time, '19:00')
-  assert.equal(apt2.title, '晚饭后去江边散步')
+  // 2) 开局不预置任何假约定（0 条 appointment，nextSeq 保持 1），完全由正文互动后后台动态写入
+  const presetAppointments = state.items.filter(i => i.source === SCHEDULE_SOURCE_APPOINTMENT)
+  assert.equal(presetAppointments.length, 0)
+  assert.equal(state.nextSeq, 1)
 
-  // 3) 前台 11:35 前瞻注入：取最近 2 项（12:00 约定 + 14:00 写生日常），12:00 午饭日常去重，最近约定已在前 2 项故不追加 19:00 散步
+  // 3) 前台 11:35 前瞻注入：取最近 2 项日常（12:00 午饭 + 14:00 街角咖啡馆写生），无预置约定
   const reminder = buildAppointmentTurnReminder(state, nowCtx)
-  assert.ok(reminder.includes('[约定] 第5天 12:00「一起在客厅吃午饭」（客厅） · 即将到点，约 25 分钟后'))
+  assert.ok(reminder.includes('[日常] 第5天 12:00「午饭」（开放厨房） · 即将到点，约 25 分钟后'))
   assert.ok(reminder.includes('[日常] 第5天 14:00「街角咖啡馆写生」（街角咖啡馆） · 稍后，约 2.4 小时后'))
-  assert.equal(reminder.includes('晚饭后去江边散步'), false, '最近第 1 条约定已在前 2 项中，19:00 散步不应被塞入')
-  assert.equal(reminder.includes('12:00「午饭」'), false, '与 12:00 约定重合的日常午饭不应重复刷屏')
+  assert.equal(reminder.includes('[约定]'), false, '开局无预置约定，不应注入任何约定条目')
 
   // 4) 前台只读 schedule_read 查阅今天与明天（周六）安排
   const readToday = queryScheduleRead(state, { scope: 'today' }, nowCtx)
   assert.equal(readToday.ok, true)
-  assert.ok(readToday.summary.includes('一起在客厅吃午饭'))
-  assert.ok(readToday.summary.includes('晚饭后去江边散步'))
+  assert.equal(readToday.items.filter(i => i.source === SCHEDULE_SOURCE_APPOINTMENT).length, 0)
+  assert.ok(readToday.summary.includes('午饭'))
+  assert.ok(readToday.summary.includes('街角咖啡馆写生'))
   assert.ok(readToday.summary.includes('画稿'))
 
   const readTomorrow = queryScheduleRead(state, { day: 6 }, nowCtx)
