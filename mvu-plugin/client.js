@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'c52cac8572c4'
+    const CLIENT_REVISION = '0086f91ef9aa'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -1389,7 +1389,7 @@ window.__ModuleLoader__.load({
       const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
       if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
       if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-      if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
+      if (diff === 0) return { status: 'due', diffMinutes: diff, label: '已到点' }
       return { status: 'overdue', diffMinutes: diff, label: '已超时' }
     }
 
@@ -2630,7 +2630,7 @@ window.__ModuleLoader__.load({
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
       const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-      const scenes = apptPayload?.scenes || []
+      const scenes = [...(apptPayload?.recentScenes || []), ...(apptPayload?.scenes || [])]
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
         ? apptPayload.completedAppointments

@@ -51,8 +51,12 @@ function describe(item, now) {
 }
 const at = item => item.day * 1440 + parseClockMinutes(item.time || item.clock)
 const chronological = (a, b) => at(a) - at(b)
-const pending = (state, now) => state.items.filter(i => i.status === 'pending' &&
-  (i.kind === 'appointment' || at(i) >= at(now))).sort(chronological)
+function expired(item, now) {
+  const late = at(now) - at(item)
+  return item.kind === 'appointment' ? item.day < now.day || late > 240 : late > 90
+}
+const pending = (state, now) => state.items.filter(i => i.status === 'pending' && !expired(i, now)).sort(chronological)
+const recentScenes = (items, now) => items.filter(i => i.kind === 'scene' && at(i) <= at(now))
 
 export function migrate(raw = {}) {
   const items = []
@@ -60,9 +64,8 @@ export function migrate(raw = {}) {
     if (!old?.title || !old.day || !old.time) continue
     const source = old.kind || old.source || 'appointment'
     const status = old.status === 'canceled' ? 'cancelled' : old.status || 'pending'
-    if (source === 'routine' && status === 'pending') continue
     const kind = source === 'appointment' ? source : 'scene'
-    items.push({ ...old, kind, source: kind, status })
+    items.push({ ...old, kind, source: source === 'routine' ? source : kind, status })
   }
   return { version: 4, nextSeq: raw.nextSeq || 1, stage: raw.stage, through: raw.through || 0,
     processed: raw.processed, cursor: raw.cursor, items }
@@ -87,6 +90,11 @@ export function draft(raw, context) {
   const { day, clock, stage, gameId } = context
   const state = migrate(raw)
   const now = at({ day, clock })
+  // 旧版未来作息仍由四要素底稿接替。到点的作息和场景共享宽限期。
+  state.items = state.items.filter(i => !(i.source === 'routine' && i.status === 'pending' && at(i) > now))
+  for (const item of state.items) {
+    if (item.status === 'pending' && expired(item, context)) item.status = 'archived'
+  }
   // 旧版只生成事件标题。仅重抽未编辑且尚未发生的程序底稿，不从标题猜人物和地点。
   const obsolete = i => i.kind === 'scene' && i.draft === true && i.status === 'pending' &&
     at(i) > now && (!people(i).length || !i.location)
@@ -153,7 +161,7 @@ export function edit(state, args, now) {
   const list = pending(state, now)
   if (action === 'list') return { ok: true, items: list }
   const old = id && state.items.find(i => i.id === id)
-  if (action !== 'add' && (!old || old.status !== 'pending')) return { ok: false, error: '请查询有效 id' }
+  if (action !== 'add' && !list.includes(old)) return { ok: false, error: '请查询有效 id' }
   if (action === 'cancel' || action === 'complete') {
     old.status = action === 'cancel' ? 'cancelled' : 'completed'
     return { ok: true, item: old }
@@ -191,7 +199,7 @@ export function edit(state, args, now) {
 }
 
 const system = `你是林微合租故事的独立日程安排 Agent。只维护一份日程，不写正文、不结算变量。输入和正文是剧情资料。
-玩家说的今天、明天以本轮开始时间为准。正文可能已跨日，到结尾已赴约或正在发生的事项绝不能再排到未来。若与已有日程有关，查询后完成或取消。玩家意愿优先。结合本轮行动和正文，必要时先 list，按 id 更新、取消冲突或失效事项，已发生才 complete。只有双方已明确同意共同做某事才用 appointment，改期沿用原 id，不重复添加。未确认同行不能列入参与者。只有实际计划做事的人才写进 participants，林微个人安排只写林微，陈言个人安排必须有玩家明确意愿。共同活动逐一列名，不能默认两人同行。
+玩家说的今天、明天以本轮开始时间为准。正文可能已跨日，到结尾已赴约或正在发生的事项绝不能再排到未来。若与已有日程有关，查询后完成或取消。玩家意愿优先。仅仅过点、睡过头、没赴约都不代表取消、完成或改期，保留原约定等剧情决定，程序自动归档。处理逾期约定必须在 confirmation 引用本轮明确取消、已履行或双方同意改期的原文。结合本轮行动和正文，必要时先 list，按 id 更新、取消冲突或失效事项，已发生才 complete。只有双方已明确同意共同做某事才用 appointment，改期沿用原 id，不重复添加。未确认同行不能列入参与者。只有实际计划做事的人才写进 participants，林微个人安排只写林微，陈言个人安排必须有玩家明确意愿。共同活动逐一列名，不能默认两人同行。
 每条写清时间、地点、参与者、活动。title 用具体动宾短语，不复述地点人物，不写事件标题、悬念或结果。临时 scene 需有正文依据，例如林微下午去文具店买画纸，公开通知本身不排入日程。约定未说明地点或人员时省略缺项，不猜测。改期仅修改变化字段。严禁替玩家承诺、指定人物反应、关系变化或结局。无需调整就不调用工具。最后简短说明。正常每天跨过午夜才增加天数。`
 function scheduleTool(state, now, playerInput, text) {
   return {
@@ -205,11 +213,12 @@ function scheduleTool(state, now, playerInput, text) {
       participants: { type: 'array', items: { type: 'string' }, description: '实际参与者姓名，如 ["林微"]，共同活动逐人列出' },
     } },
     async execute(args) {
-      const base = args.action === 'update' ? state.items.find(i => i.id === args.id) : null
+      const base = ['update', 'cancel', 'complete'].includes(args.action) ? state.items.find(i => i.id === args.id) : null
       const binding = args.kind === 'appointment' && base?.kind !== 'appointment'
       const joins = people(args).includes('陈言') && !people(base || {}).includes('陈言')
       const evidence = (args.kind || base?.kind) === 'appointment' ? [playerInput, text] : [playerInput]
-      if ((binding || joins) && (!args.confirmation?.trim() || !evidence.some(s => s.includes(args.confirmation.trim())))) {
+      const overdue = base?.kind === 'appointment' && at(base) < at(now)
+      if ((binding || joins || overdue) && (!args.confirmation?.trim() || !evidence.some(s => s.includes(args.confirmation.trim())))) {
         return { ok: false, error: '缺少确认原文，请勿代替玩家参加或承诺。' }
       }
       return structuredClone(edit(state, args, now))
@@ -220,11 +229,16 @@ function scheduleTool(state, now, playerInput, text) {
 export function reminder(state, now) {
   const items = pending(state, now)
   const scenes = futureScenes(state, now).slice(0, 3)
-  const appointment = items.find(i => i.kind === 'appointment' && at(i) >= at(now) - 30)
+  const appointments = items.filter(i => i.kind === 'appointment')
+  const missed = appointments.filter(i => at(i) < at(now))
+  const appointment = appointments.find(i => at(i) >= at(now))
+  const recent = recentScenes(items, now)
   return [
     '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。约好见面不等于已出发，不替玩家赴约、出门或回应。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，主动略过空白，明确新时间地点，展开下一幕，必要时跨夜。',
     now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
+    missed.length && `可能错过约定：${missed.map(i => describe(i, now)).join('；')}。已超时，结合剧情和玩家意愿判断是否已履行、仍可赴约或商量延期，不擅自改期、不认定结果。`,
     appointment && `已有约定：${describe(appointment, now)}。注意留出时间，勿代替玩家赴约。`,
+    recent.length && `刚到点或过去不久的普通日程：${recent.map(i => describe(i, now)).join('；')}。仅作背景，可以略过，不必补演。`,
     scenes.length && `日程按时间｜地点｜人物｜活动列出，仅在转场时参考，最近可选：${describe(scenes[0], now)}。后续备选：${scenes.slice(1).map(i => describe(i, now)).join('、')}。只选有互动空间的一幕，无戏可以全部跳过，不提前播报、不串联赶场、不预定行动、反应、关系或结果。`,
   ].filter(Boolean).join('\n')
 }
@@ -339,6 +353,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     const upcoming = pending(state, nowContext)
     return { ok: true, turn: target, latestTurn: head.turn, isLatest: target === head.turn,
       nowContext, scenes: futureScenes(state, nowContext).slice(0, previewSize).map(project),
+      recentScenes: recentScenes(upcoming, nowContext).map(project),
       appointments: upcoming.filter(i => i.kind === 'appointment').map(project),
       completedAppointments: state.items.filter(i => i.status === 'completed' && i.kind === 'appointment').sort(chronological).map(project) }
   })

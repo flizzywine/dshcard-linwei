@@ -167,7 +167,7 @@ function computeAppointmentTiming(item, nowDay, nowClock) {
   const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
   if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
   if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-  if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
+  if (diff === 0) return { status: 'due', diffMinutes: diff, label: '已到点' }
   return { status: 'overdue', diffMinutes: diff, label: '已超时' }
 }
 

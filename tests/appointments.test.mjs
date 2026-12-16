@@ -349,3 +349,62 @@ test('周五午餐开场明确两点写生，跨日约定挤掉已生成的个�
   item.time = '00:10'
   assert.ok(!draft(state, context).items.some(i => i.id === id))
 })
+
+test('同轮跨多节点：普通日程宽限 90 分钟，约定同日宽限 240 分钟，归档不可再编辑', () => {
+  const clock = { ...now, clock: '17:00' }
+  const items = [
+    ['scene', '15:30'], ['scene', '15:29'], ['routine', '15:30'], ['routine', '15:29'],
+    ['appointment', '13:00'], ['appointment', '12:59'], ['appointment', '16:59'], ['appointment', '18:00'],
+  ].map(([kind, time], n) => ({ id: 't' + n, day: 1, time, kind, title: '测试事项' + n, status: 'pending' }))
+  const state = draft({ items }, clock)
+  const text = reminder(state, clock)
+  const list = edit(state, { action: 'list' }, clock).items
+  for (const [n, item] of items.entries()) {
+    const active = [0, 2, 4, 6, 7].includes(n)
+    assert.equal(list.some(i => i.id === item.id), active)
+    assert.equal(text.includes(item.title), active)
+    if (!active) {
+      assert.equal(state.items.find(i => i.id === item.id).status, 'archived')
+      assert.equal(edit(state, { action: 'update', id: item.id, day: 2 }, clock).ok, false)
+    }
+  }
+  assert.match(text, /可能错过约定：.*测试事项4.*测试事项6/)
+  assert.match(text, /已有约定：.*测试事项7/)
+  const previews = list.filter(i => i.draft)
+  assert.equal(previews.length, 5)
+  assert.equal(previews.filter(i => text.includes(i.title)).length, 3)
+  const later = draft(state, { ...clock, clock: '17:01' })
+  assert.deepEqual(later.items.filter(i => i.id.startsWith('t') && i.status === 'pending').map(i => i.id), ['t6', 't7'])
+  assert.deepEqual(draft({ items }, clock), state)
+  const midnight = draft({ items: items.slice(0, 2).map((i, n) =>
+    ({ ...i, time: '23:59', kind: n ? 'appointment' : 'scene' })) }, { ...now, day: 2, clock: '00:00' })
+  assert.equal(midnight.items.find(i => i.id === 't1').status, 'archived')
+  assert.equal(midnight.items.find(i => i.id === 't0').status, 'pending')
+})
+
+test('面板、前瞻和后台按分支时钟恢复，不能无依据取消逾期约定', async () => {
+  const { api, records, run, versions } = host()
+  const get = api.getTurn
+  let clock = '15:30'
+  api.getTurn = args => ({ ...get(args), variables: { stat_data: { 时空: { 累计天数: 1, 当前时间: clock } } } })
+  records.set('opening', { turn: 1, value: { stage: 1, items: [
+    { id: 'a', day: 1, time: '13:00', title: '拼图', kind: 'appointment', status: 'pending' },
+    { id: 'b', day: 1, time: '14:00', title: '写生', kind: 'scene', status: 'pending' },
+  ] } })
+  let result
+  api.runTask = async ({ tools: [tool] }) => { result = await tool.execute({ action: 'cancel', id: 'a' }) }
+  await run(2)
+  assert.equal(result.ok, false)
+  assert.equal((await api.view()).recentScenes.length, 1)
+  assert.equal((await api.view()).scenes.length, 5)
+  clock = '17:01'
+  await run(3)
+  assert.equal((await api.view()).appointments.length, 0)
+  assert.equal((await api.view()).recentScenes.length, 0)
+  versions.pop()
+  clock = '15:30'
+  assert.equal((await api.view()).appointments.length, 1)
+  versions.push('regen')
+  await run(3)
+  assert.match(await api.section({ gameId: 'a', turn: 4 }), /可能错过约定：.*拼图/)
+})

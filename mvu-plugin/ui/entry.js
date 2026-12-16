@@ -462,7 +462,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
   const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-  const scenes = apptPayload?.scenes || []
+  const scenes = [...(apptPayload?.recentScenes || []), ...(apptPayload?.scenes || [])]
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
   const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
     ? apptPayload.completedAppointments
