@@ -2851,3 +2851,23 @@ test('右栏在开场正文先到时等待同楼 MVU，快切与首轮结算只�
   assert.equal((await getState()).statData.关系.好感度, 29)
   assert.equal(reads, 1)
 })
+
+test('随手拍配文和纯照片只投影一次，原生轮号跳过开场切换且保留历史同图', () => {
+  for (const text of ['', '你送的绿萝长新叶了！']) {
+    const photo = '玻璃窗边的绿萝'
+    const { mainChatText } = applyPlayerWechatMessage(createInitialPhoneState(), { text, photo })
+    assert.equal(mainChatText, '[手机微信] 我给林微发了条微信：[照片：玻璃窗边的绿萝]' + (text ? ' ' + text : ''))
+    const userAction = parsePlayerPhoneInput(mainChatText)
+    const user = { role: 'user', turn: 0, sourceText: mainChatText }
+    const transcriptRows = [{ role: 'assistant', turn: 1 }, user]
+    const activeTurnBuffer = { targetTurn: 3, userAction }
+    const live = projectPhoneStateFromBranch({ transcriptRows, maxTurn: 2, activeTurnBuffer })
+    assert.deepEqual(live.messages.map(m => [m.photo, m.text]), [[photo, text]])
+    const saved = [...transcriptRows.slice(0, 1), { ...user, turn: 3 }, { role: 'assistant', turn: 3 }]
+    const restored = projectPhoneStateFromBranch({ transcriptRows: saved, maxTurn: 3 })
+    assert.deepEqual(restored.messages.map(m => [m.photo, m.text]), [[photo, text]])
+    assert.equal(projectPhoneStateFromBranch({ transcriptRows: saved, maxTurn: 1 }).messages.length, 0)
+    assert.equal(projectPhoneStateFromBranch({ transcriptRows: [...saved, user], maxTurn: 4,
+      activeTurnBuffer: { targetTurn: 5, userAction } }).messages.length, 2)
+  }
+})

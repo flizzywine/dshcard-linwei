@@ -702,7 +702,12 @@ inset 0 0 0 5.5px rgba(255, 255, 255, 0.08);
   cursor: pointer;
   padding: 0;
 }
+.lw-camera { max-height: 85%; overflow-y: auto; }
+.lw-camera > * { flex: none; }
+.lw-camera .lw-chat-textarea { flex: none; width: 100%; overflow-y: auto; border-radius: 10px; }
+.lw-camera .lw-polaroid { max-height: 110px; overflow-y: auto; }
 .lw-snap-actions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: flex-end;

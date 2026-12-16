@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'ad5e6802c84c'
+    const CLIENT_REVISION = '68b36e3c953f'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -714,7 +714,12 @@ window.__ModuleLoader__.load({
       cursor: pointer;
       padding: 0;
     }
+    .lw-camera { max-height: 85%; overflow-y: auto; }
+    .lw-camera > * { flex: none; }
+    .lw-camera .lw-chat-textarea { flex: none; width: 100%; overflow-y: auto; border-radius: 10px; }
+    .lw-camera .lw-polaroid { max-height: 110px; overflow-y: auto; }
     .lw-snap-actions {
+      flex-wrap: wrap;
       display: flex;
       align-items: center;
       justify-content: flex-end;
@@ -1638,6 +1643,8 @@ window.__ModuleLoader__.load({
       setPlusView,
       snapDraft,
       setSnapDraft,
+      snapCaption,
+      setSnapCaption,
       album,
       selectedAlbumId,
       setSelectedAlbumId,
@@ -1650,6 +1657,51 @@ window.__ModuleLoader__.load({
       handleSendWechat,
       handleAlbumSnapOnly,
     }) {
+      const startSnap = () => {
+        setSnapCaption(chatDraft)
+        setPlusView('snap')
+      }
+      const preview = plusView === 'preview'
+      const takePhoto = () => {
+        if (!busy && snapDraft.trim()) setPlusView('preview')
+      }
+      const cancelSnap = () => {
+        setSnapDraft('')
+        setSnapCaption('')
+        setPlusView('')
+      }
+      const camera = () => h('div', { className: 'lw-plus-drawer lw-camera' },
+        h('div', { className: 'lw-drawer-hd' },
+          h('span', null, preview ? '照片预览' : '随手拍'),
+          h('button', { type: 'button', className: 'lw-drawer-back', disabled: busy, onClick: cancelSnap }, '取消')),
+        preview
+          ? h(React.Fragment, null,
+              h(PolaroidPhotoCard, { photo: snapDraft.trim() }),
+              h('textarea', {
+                className: 'lw-chat-textarea', rows: 2, maxLength: 800,
+                'aria-label': '照片配文', placeholder: '对林微说点什么（选填）',
+                value: snapCaption, disabled: busy, onChange: e => setSnapCaption(e.target.value),
+              }))
+          : h('textarea', {
+              className: 'lw-chat-textarea', rows: 3, maxLength: 200,
+              'aria-label': '照片画面', placeholder: '描述画面，比如刚端上桌的番茄鸡蛋面',
+              value: snapDraft, disabled: busy, onChange: e => setSnapDraft(e.target.value),
+              onKeyDown: e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                  e.preventDefault()
+                  takePhoto()
+                }
+              },
+            }),
+        h('div', { className: 'lw-snap-actions' },
+          h('button', {
+            type: 'button', className: 'lw-appbar-btn', disabled: busy || (!preview && !snapDraft.trim()),
+            onClick: preview ? () => setPlusView('snap') : handleAlbumSnapOnly,
+          }, preview ? '重拍' : '仅存相册'),
+          h('button', {
+            type: 'button', className: 'lw-appbar-btn is-accent', disabled: busy || !snapDraft.trim(),
+            onClick: preview ? () => sendWechatPayload(snapCaption, snapDraft) : takePhoto,
+          }, preview ? '发送给林微' : '拍照预览')))
       return h('div', { className: 'lw-phone-body' },
         h('div', { className: 'lw-appbar' },
           h('div', { className: 'lw-appbar-title' },
@@ -1683,7 +1735,7 @@ window.__ModuleLoader__.load({
               })),
 
         isLatest
-          ? h(React.Fragment, null,
+          ? (preview || plusView === 'snap' ? camera() : h(React.Fragment, null,
               candOpen
                 ? h('div', { className: 'lw-cand-panel', role: 'region', 'aria-label': '微信候选项' },
                     h('div', { className: 'lw-cand-head' },
@@ -1785,7 +1837,7 @@ window.__ModuleLoader__.load({
                       ? h('div', { className: 'lw-plus-grid' },
                           h('button', {
                             type: 'button', className: 'lw-plus-tile', disabled: busy,
-                            onClick: () => setPlusView('snap'),
+                            onClick: startSnap,
                           },
                             h('span', { className: 'lw-plus-icon' }, '📷'),
                             h('span', null, '随手拍')),
@@ -1797,37 +1849,7 @@ window.__ModuleLoader__.load({
                               '🖼️',
                               album.length > 0 ? h('span', { className: 'lw-plus-count' }, String(album.length)) : null),
                             h('span', null, '相册')))
-                      : plusView === 'snap'
-                        ? h(React.Fragment, null,
-                            h('div', { className: 'lw-drawer-hd' },
-                              h('button', {
-                                type: 'button', className: 'lw-drawer-back',
-                                onClick: () => setPlusView('menu'),
-                              }, '‹ 📷 随手拍'),
-                              h('span', null, `${context.gameTime || ''} · ${context.heroLocation || '客厅'}`)),
-                            h('input', {
-                              type: 'text', className: 'lw-pill-input lw-photo-input', maxLength: 200,
-                              placeholder: '描述拍下的画面（如：餐桌上刚端上来的番茄牛腩面）…',
-                              value: snapDraft, disabled: busy,
-                              onChange: e => setSnapDraft(e.target.value),
-                              onKeyDown: e => {
-                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                                  e.preventDefault()
-                                  sendWechatPayload(chatDraft, snapDraft)
-                                }
-                              },
-                            }),
-                            h('div', { className: 'lw-snap-actions' },
-                              h('button', {
-                                type: 'button', className: 'lw-appbar-btn',
-                                disabled: busy || !snapDraft.trim(), onClick: handleAlbumSnapOnly,
-                              }, '仅存相册'),
-                              h('button', {
-                                type: 'button', className: 'lw-appbar-btn is-accent',
-                                disabled: busy || !snapDraft.trim(),
-                                onClick: () => sendWechatPayload(chatDraft, snapDraft),
-                              }, '拍完直接发送')))
-                        : h(React.Fragment, null,
+                      : h(React.Fragment, null,
                             h('div', { className: 'lw-drawer-hd' },
                               h('button', {
                                 type: 'button', className: 'lw-drawer-back',
@@ -1835,7 +1857,7 @@ window.__ModuleLoader__.load({
                               }, `‹ 🖼️ 手机相册 (${album.length})`),
                               h('button', {
                                 type: 'button', className: 'lw-appbar-btn',
-                                onClick: () => setPlusView('snap'),
+                                onClick: startSnap,
                               }, '+ 拍一张')),
                             album.length === 0
                               ? h('div', { className: 'lw-empty', style: { margin: '2px 0', padding: '10px 8px' } }, '相册还是空的，点右上角「+ 拍一张」留住眼前画面吧。')
@@ -1866,7 +1888,7 @@ window.__ModuleLoader__.load({
                                     onClick: () => sendWechatPayload(chatDraft, selectedAlbumItem.caption),
                                   }, '直接发送给林微'))
                               : null))
-                : null)
+                : null))
           : h('div', { className: 'lw-readonly-note' }, '历史轮次快照 · 请在最新轮次发送消息'))
     }
 
@@ -2162,8 +2184,17 @@ window.__ModuleLoader__.load({
 
       const [chatDraft, setChatDraft] = useState('')
       const [chatPhoto, setChatPhoto] = useState('')
-      const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
+      const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'preview' | 'album'
       const [snapDraft, setSnapDraft] = useState('')
+      const [snapCaption, setSnapCaption] = useState('')
+      const sending = useRef(false)
+
+      useEffect(() => {
+        setPlusView('')
+        setSnapDraft('')
+        setSnapCaption('')
+      }, [gameId, turn, textVersion])
+
       const [selectedAlbumId, setSelectedAlbumId] = useState('')
       const [candidates, setCandidates] = useState(() => (initialCached ? initialCached.candidates : []))
       const [candOpen, setCandOpen] = useState(() => Boolean(initialCached?.open))
@@ -2236,7 +2267,8 @@ window.__ModuleLoader__.load({
       const sendWechatPayload = async (textOverride, photoOverride) => {
         const text = String(textOverride ?? chatDraft).trim()
         const photo = String(photoOverride ?? chatPhoto).trim()
-        if ((!text && !photo) || busy || !isLatest) return
+        if ((!text && !photo) || busy || sending.current || !isLatest) return
+        sending.current = true
         setBusy(true)
         setNotice(null)
         try {
@@ -2244,6 +2276,7 @@ window.__ModuleLoader__.load({
           setChatDraft('')
           setChatPhoto('')
           setSnapDraft('')
+          setSnapCaption('')
           setSelectedAlbumId('')
           setPlusView('')
           clearWechatCandidateCache(candCacheKey)
@@ -2258,6 +2291,7 @@ window.__ModuleLoader__.load({
         } catch (err) {
           setNotice({ type: 'err', text: String(err?.message || err || '发送失败') })
         } finally {
+          sending.current = false
           setBusy(false)
         }
       }
@@ -2342,6 +2376,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await call(ui, 'phone:album-snap', { gameId, caption })
           setSnapDraft('')
+          setSnapCaption('')
           if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.photo?.id) setSelectedAlbumId(res.photo.id)
           setPlusView('album')
@@ -2463,6 +2498,8 @@ window.__ModuleLoader__.load({
                     setPlusView,
                     snapDraft,
                     setSnapDraft,
+                    snapCaption,
+                    setSnapCaption,
                     album,
                     selectedAlbumId,
                     setSelectedAlbumId,

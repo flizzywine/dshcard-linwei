@@ -1367,6 +1367,10 @@ export function projectPhoneStateFromBranch({
     if (!row || typeof row !== "object") continue
     let t = Math.floor(Number(row.turn) || 0)
     if (t < 1 && row.role === "user") {
+      // 开场切换会占用原生轮号。正文生成前，末尾尚未配对的玩家行可能为
+      // turn 0，不能按上一轮 + 1 重放已经在当前缓冲中的同一条输入。
+      if (row === rows.at(-1) && activeTurnBuffer?.targetTurn > 0 &&
+          activeTurnBuffer.userAction?.mainChatText === String(row.sourceText || row.text || '').trim()) continue
       t = lastAssignedTurn + 1
     }
     if (t < 1) continue

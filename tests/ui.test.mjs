@@ -237,3 +237,36 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.equal(aptRow.props.className, 'lw-appt-item is-overdue', 'appointment 超时 75m 仍保持 is-overdue 标红')
   assert.match(flattenText(aptRow), /约定.*14:00.*江边咖啡馆.*林微、陈言.*江边喝咖啡/s)
 })
+
+test('随手拍回车只预览，重拍保留配文，取消不发送，确认传入独立图文', () => {
+  const source = readFileSync(new URL('../mvu-plugin/ui/phone-wechat.js', import.meta.url), 'utf8')
+  const nodes = [], sent = []
+  const render = vm.runInNewContext(source + '\nrenderPhoneWechatView', {
+    React: { Fragment: 'fragment' }, PolaroidPhotoCard: 'photo',
+    h(type, props, ...children) { nodes.push({ type, props, children }) },
+  })
+  const state = {
+    status: {}, messages: [], isLatest: true, candidates: [], chatDraft: '', chatPhoto: '',
+    plusView: 'snap', snapDraft: '窗外的云', snapCaption: '',
+    setPlusView(value) { state.plusView = value },
+    setSnapDraft(value) { state.snapDraft = value },
+    setSnapCaption(value) { state.snapCaption = value },
+    sendWechatPayload(...args) { sent.push(args) },
+  }
+  function control(name) {
+    nodes.length = 0
+    render(state)
+    return nodes.find(n => n.props?.['aria-label'] === name || n.children.includes(name)).props
+  }
+  control('照片画面').onKeyDown({ key: 'Enter', preventDefault() {} })
+  control('照片配文').onChange({ target: { value: '像鲸鱼吗？' } })
+  control('重拍').onClick()
+  control('照片画面').onChange({ target: { value: '一朵白云' } })
+  control('拍照预览').onClick()
+  assert.equal(control('照片配文').value, '像鲸鱼吗？')
+  assert.deepEqual(sent, [])
+  control('发送给林微').onClick()
+  assert.deepEqual(sent, [['像鲸鱼吗？', '一朵白云']])
+  control('取消').onClick()
+  assert.deepEqual([state.plusView, state.snapDraft, state.snapCaption, sent.length], ['', '', '', 1])
+})

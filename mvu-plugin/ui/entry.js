@@ -16,8 +16,17 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
 
   const [chatDraft, setChatDraft] = useState('')
   const [chatPhoto, setChatPhoto] = useState('')
-  const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
+  const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'preview' | 'album'
   const [snapDraft, setSnapDraft] = useState('')
+  const [snapCaption, setSnapCaption] = useState('')
+  const sending = useRef(false)
+
+  useEffect(() => {
+    setPlusView('')
+    setSnapDraft('')
+    setSnapCaption('')
+  }, [gameId, turn, textVersion])
+
   const [selectedAlbumId, setSelectedAlbumId] = useState('')
   const [candidates, setCandidates] = useState(() => (initialCached ? initialCached.candidates : []))
   const [candOpen, setCandOpen] = useState(() => Boolean(initialCached?.open))
@@ -90,7 +99,8 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
   const sendWechatPayload = async (textOverride, photoOverride) => {
     const text = String(textOverride ?? chatDraft).trim()
     const photo = String(photoOverride ?? chatPhoto).trim()
-    if ((!text && !photo) || busy || !isLatest) return
+    if ((!text && !photo) || busy || sending.current || !isLatest) return
+    sending.current = true
     setBusy(true)
     setNotice(null)
     try {
@@ -98,6 +108,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setChatDraft('')
       setChatPhoto('')
       setSnapDraft('')
+      setSnapCaption('')
       setSelectedAlbumId('')
       setPlusView('')
       clearWechatCandidateCache(candCacheKey)
@@ -112,6 +123,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
     } catch (err) {
       setNotice({ type: 'err', text: String(err?.message || err || '发送失败') })
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
@@ -196,6 +208,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
     try {
       const res = await call(ui, 'phone:album-snap', { gameId, caption })
       setSnapDraft('')
+      setSnapCaption('')
       if (res?.phone) onUpdate(res.phone, res.context)
       if (res?.photo?.id) setSelectedAlbumId(res.photo.id)
       setPlusView('album')
@@ -317,6 +330,8 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
                 setPlusView,
                 snapDraft,
                 setSnapDraft,
+                snapCaption,
+                setSnapCaption,
                 album,
                 selectedAlbumId,
                 setSelectedAlbumId,
