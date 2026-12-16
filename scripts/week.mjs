@@ -9,6 +9,6 @@ for (let day = 1; day <= 7; day++) {
   const weekday = '周' + '一二三四五六日'[day - 1]
   state = draft(state, { gameId, stage, weekday, day, clock: '07:00' })
   for (const item of state.items.filter(i => i.day === day)) {
-    console.log([weekday, item.time, item.location, item.participants.join('、'), item.title].join('｜'))
+    console.log([weekday, item.period, item.location, item.participants.join('、'), item.title].join('｜'))
   }
 }

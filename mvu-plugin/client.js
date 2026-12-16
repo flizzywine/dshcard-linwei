@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '0086f91ef9aa'
+    const CLIENT_REVISION = 'dc40d64b69b0'
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -382,7 +382,6 @@ window.__ModuleLoader__.load({
     .lw-appt-empty { font-size: 11.5px; color: var(--ink-3); padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--bg-card); }
     .lw-appt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     .lw-appt-item { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); }
-    .lw-appt-item.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); }
     .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
     .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
     .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
@@ -399,7 +398,6 @@ window.__ModuleLoader__.load({
     .lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
     .lw-appt-badge { font-size: 10px; line-height: 1.25; padding: 2px 6px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-2); }
     .lw-appt-badge.is-upcoming { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
-    .lw-appt-badge.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
     .lw-appt-badge.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); color: var(--emerald); }
     .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
     .lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
@@ -1268,11 +1266,6 @@ window.__ModuleLoader__.load({
 
     const str = (v, fallback) => (v === undefined || v === null || v === '' ? (fallback || '—') : String(v))
 
-    function parseMinutes(clockText) {
-      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-      if (!m) return 12 * 60
-      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
-    }
 
     function getStageTasks(stageIndex, tasks, currentDay) {
       const t = tasks || {}
@@ -1380,32 +1373,27 @@ window.__ModuleLoader__.load({
         list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
     }
 
-    function computeAppointmentTiming(item, nowDay, nowClock) {
+    function computeAppointmentTiming(item) {
       if (item?.status === 'completed') {
-        return { status: 'completed', diffMinutes: 0, label: '已完成' }
+        return { status: 'completed', label: '已完成' }
       }
-      const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
-      const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
-      const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
-      if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
-      if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-      if (diff === 0) return { status: 'due', diffMinutes: diff, label: '已到点' }
-      return { status: 'overdue', diffMinutes: diff, label: '已超时' }
+      const status = item.timing || 'upcoming'
+      return { status, label: { upcoming: '待办', due: item.time ? '已到点' : '当前时段', overdue: '已超时' }[status] }
     }
 
     function scheduleDetails(item) {
       const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
       return h('div', { className: 'lw-appt-details' },
         h('div', { className: 'lw-appt-meta' },
-          h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${item.time}`),
+          h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${[item.period, item.time].filter(Boolean).join(' ')}`),
           h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
         h('div', { className: 'lw-appt-action' },
           h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
           h('span', { className: 'lw-appt-title' }, item.title)))
     }
 
-    function renderScheduleItemRow(item, idx, nowDay, nowClock) {
-      const timing = computeAppointmentTiming(item, nowDay, nowClock)
+    function renderScheduleItemRow(item, idx) {
+      const timing = computeAppointmentTiming(item)
       const st = timing.status || 'upcoming'
       return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
         h('div', { className: 'lw-appt-row' },
@@ -1415,7 +1403,7 @@ window.__ModuleLoader__.load({
         scheduleDetails(item))
     }
 
-    function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock }) {
+    function AppointmentList({ list, scenes = [], completedList }) {
       const items = Array.isArray(list) ? list.filter(Boolean) : []
       const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
       return h(React.Fragment, null,
@@ -1426,14 +1414,14 @@ window.__ModuleLoader__.load({
         items.length === 0 && !completed.length && !scenes.length
           ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
           : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-              items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
+              items.map((item, idx) => renderScheduleItemRow(item, idx))),
         completed.length > 0
           ? h('details', { className: 'lw-appt-done-details' },
               h('summary', { className: 'lw-appt-done-summary' },
                 h('span', null, `已完成（${completed.length} 项）`),
                 h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
               h('ul', { className: 'lw-appt-list lw-appt-done-list' },
-                completed.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))))
+                completed.map((item, idx) => renderScheduleItemRow(item, idx))))
           : null)
     }
 
@@ -1519,8 +1507,6 @@ window.__ModuleLoader__.load({
           h(AppointmentList, {
             list: pendingAppointments, scenes,
             completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
           })),
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1568,8 +1554,6 @@ window.__ModuleLoader__.load({
           h(AppointmentList, {
             list: pendingAppointments, scenes,
             completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
           })))
     }
 
@@ -1618,8 +1602,6 @@ window.__ModuleLoader__.load({
           h(AppointmentList, {
             list: pendingAppointments, scenes,
             completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
           })),
 
         h('div', { className: 'lw-card' },

@@ -353,7 +353,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/appointments.mjs',
       sourceText: appointmentsSource,
       summary:
-        '【只读 · 源码自动生成】程序按阶段生成时间、地点、人物与活动。每轮正文结算后由独立日程安排 Agent 编辑统一日程，按正文版本保存。',
+        '【只读 · 源码自动生成】每个自然时段只安排一件主要活动。程序按阶段生成日期时段、地点、人物与活动。每轮正文结算后由独立日程安排 Agent 编辑统一日程，按正文版本保存。',
       fns: [
         migrate,
         edit,
@@ -582,7 +582,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       system_prompt: '',
       post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
       creator: 'DSH Tavern Prototype',
-      character_version: '0.8.0-mvu-rhythm',
+      character_version: '0.9.0-mvu-periods',
       creator_notes:
         '《同居女友（林微）》纯文字 MVU、动态世界书、随身手机、分阶段场景底稿与独立后台日程安排 Agent。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],

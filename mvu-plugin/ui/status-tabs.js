@@ -20,8 +20,6 @@ function renderOverviewTab({
       h(AppointmentList, {
         list: pendingAppointments, scenes,
         completedList: completedAppointments,
-        nowDay: Number(day) || 1,
-        nowClock: clock,
       })),
     h('div', { className: 'lw-card' },
       h('div', { className: 'lw-card-hd' },
@@ -69,8 +67,6 @@ function renderSpaceTab({
       h(AppointmentList, {
         list: pendingAppointments, scenes,
         completedList: completedAppointments,
-        nowDay: Number(day) || 1,
-        nowClock: clock,
       })))
 }
 
@@ -119,8 +115,6 @@ function renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, complet
       h(AppointmentList, {
         list: pendingAppointments, scenes,
         completedList: completedAppointments,
-        nowDay: Number(day) || 1,
-        nowClock: clock,
       })),
 
     h('div', { className: 'lw-card' },

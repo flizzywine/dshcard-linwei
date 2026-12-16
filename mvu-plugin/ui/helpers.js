@@ -46,11 +46,6 @@ async function sendToMainChat(ui, gameId, text) {
 
 const str = (v, fallback) => (v === undefined || v === null || v === '' ? (fallback || '—') : String(v))
 
-function parseMinutes(clockText) {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-  if (!m) return 12 * 60
-  return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
-}
 
 function getStageTasks(stageIndex, tasks, currentDay) {
   const t = tasks || {}
@@ -158,32 +153,27 @@ function OutfitTags({ text }) {
     list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
 }
 
-function computeAppointmentTiming(item, nowDay, nowClock) {
+function computeAppointmentTiming(item) {
   if (item?.status === 'completed') {
-    return { status: 'completed', diffMinutes: 0, label: '已完成' }
+    return { status: 'completed', label: '已完成' }
   }
-  const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
-  const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
-  const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
-  if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
-  if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-  if (diff === 0) return { status: 'due', diffMinutes: diff, label: '已到点' }
-  return { status: 'overdue', diffMinutes: diff, label: '已超时' }
+  const status = item.timing || 'upcoming'
+  return { status, label: { upcoming: '待办', due: item.time ? '已到点' : '当前时段', overdue: '已超时' }[status] }
 }
 
 function scheduleDetails(item) {
   const names = Array.isArray(item.participants) ? item.participants.join('、') : ''
   return h('div', { className: 'lw-appt-details' },
     h('div', { className: 'lw-appt-meta' },
-      h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${item.time}`),
+      h('span', { className: 'lw-appt-time' }, `第${item.day}天 ${item.weekday || ''} ${[item.period, item.time].filter(Boolean).join(' ')}`),
       h('span', { className: 'lw-appt-loc' }, item.location || '地点未定')),
     h('div', { className: 'lw-appt-action' },
       h('span', { className: 'lw-appt-who' }, names || '参与者未记录'),
       h('span', { className: 'lw-appt-title' }, item.title)))
 }
 
-function renderScheduleItemRow(item, idx, nowDay, nowClock) {
-  const timing = computeAppointmentTiming(item, nowDay, nowClock)
+function renderScheduleItemRow(item, idx) {
+  const timing = computeAppointmentTiming(item)
   const st = timing.status || 'upcoming'
   return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
     h('div', { className: 'lw-appt-row' },
@@ -193,7 +183,7 @@ function renderScheduleItemRow(item, idx, nowDay, nowClock) {
     scheduleDetails(item))
 }
 
-function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock }) {
+function AppointmentList({ list, scenes = [], completedList }) {
   const items = Array.isArray(list) ? list.filter(Boolean) : []
   const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
   return h(React.Fragment, null,
@@ -204,14 +194,14 @@ function AppointmentList({ list, scenes = [], completedList, nowDay, nowClock })
     items.length === 0 && !completed.length && !scenes.length
       ? h('div', { className: 'lw-appt-empty' }, '暂无已确认的约定')
       : items.length > 0 && h('ul', { className: 'lw-appt-list' },
-          items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
+          items.map((item, idx) => renderScheduleItemRow(item, idx))),
     completed.length > 0
       ? h('details', { className: 'lw-appt-done-details' },
           h('summary', { className: 'lw-appt-done-summary' },
             h('span', null, `已完成（${completed.length} 项）`),
             h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
           h('ul', { className: 'lw-appt-list lw-appt-done-list' },
-            completed.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))))
+            completed.map((item, idx) => renderScheduleItemRow(item, idx))))
       : null)
 }
 

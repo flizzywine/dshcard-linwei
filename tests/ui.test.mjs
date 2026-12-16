@@ -105,7 +105,7 @@ test('client.js 状态栏升级校验：统一展示「📅 日程与约定」�
   assert.ok(clientSource.includes("call(ui, 'appointments:state'"), 'client.js 应查询 appointments:state')
   assert.ok(clientSource.includes("watchState?.(gameId, 'appointments'"), 'client.js 应订阅 appointments 频道实时同步')
   assert.ok(clientSource.includes('lw-appt-done-details'), 'client.js 应支持折叠查看已完成项')
-  for (const badge of ['待办', '即将到点', '已到点', '已完成', '已超时']) {
+  for (const badge of ['待办', '当前时段', '已到点', '已完成', '已超时']) {
     assert.ok(clientSource.includes(`'${badge}'`), `client.js 应支持动态状态徽标「${badge}」`)
   }
 })
@@ -229,7 +229,7 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.doesNotMatch(rich, /陈言/)
   const { renderScheduleItemRow } = mod.__test
   const aptRow = renderScheduleItemRow(
-    { id: 'apt_1', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', participants: ['林微', '陈言'], status: 'pending' },
+    { id: 'apt_1', timing: 'overdue', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', participants: ['林微', '陈言'], status: 'pending' },
     1,
     5,
     '15:15',
