@@ -482,7 +482,14 @@ test('前台 turnSection 前瞻注入专项：远期 3 小时前瞻 2 项、3 �
   assert.ok(bulletLines3[2].includes('[约定] 第5天 19:30「江边夜跑」（江边步道） · 稍后，约 8.5 小时后'))
   assert.equal(reminder3Items.includes('美术馆看展'), false, '第 2 条未完成约定不应注入')
   assert.equal(reminder3Items.includes('看露天电影'), false, '第 3 条未完成约定不应注入')
-  assert.ok(reminder3Items.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；如需查看更多日程可调用 `schedule_read`'))
+  assert.ok(reminder3Items.includes('这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃'))
+  assert.ok(
+    reminder3Items.includes(
+      '远期日程与约定仅作背景记忆参考，严禁为了赶去赴约而在本轮擅自跨时段快进；本轮只细腻展开当前时间段的场景，何时推进到后续时段交由玩家决定',
+    ),
+    '应包含防抢跑节奏刹车约束，禁止因远期约定擅自跨时段快进',
+  )
+  assert.ok(reminder3Items.includes('如需查看更多日程可调用 `schedule_read`'))
 
   // 3) 当最近第 1 条约定已在前 2 项中时去重（不重复也不顺延补第 2 条约定），仅输出 2 条
   //    此时 17:00：14:00 写生已超时 180 分钟（>90m）自动淡出，前 2 项变为 18:30 做晚饭 + 19:30 江边夜跑
