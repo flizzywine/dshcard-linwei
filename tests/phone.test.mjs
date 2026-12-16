@@ -2766,3 +2766,46 @@ test('回归（chat-mxq5d9no-5loiyy 真实场景复现）：热推改开场白�
 function assertUntagged(message) {
   for (const field of ['gameTime', 'day', 'clock', 'location']) assert.equal(field in message, false, field)
 }
+
+test('位置结算只读取本局当前版本的玩家输入和成功微信，重生成不混入旧消息', async () => {
+  const gameId = 'space'
+  const hooks = new Map()
+  let head = { turn: 4, textVersion: 'v4', settled: true }
+  const register = def => hooks.set(def.name, def)
+  linweiPlugin.apply({ tavern: {
+    registerMvuController() {},
+    turnSection: register,
+    settlementSection: register,
+    registerTool: register,
+    async getTurnState() { return head },
+    async getTurn() { return { variables: initialVariables } },
+    async readTranscript() { return { rows: [] } },
+    async list() { return [] },
+    async publishState() {},
+  } })
+  const start = input => hooks.get('linwei-phone-inbox').text({ gameId, turn: 6, storyTurn: 5, input })
+  const send = async args => JSON.parse(await hooks.get('phone_wechat').execute(args, { gameId }))
+  const section = overrides => hooks.get('linwei-location').text({ gameId, turn: 5, textVersion: head.textVersion, ...overrides })
+  const input = '我刚在卧室醒来，还没出门。明天想去书店。'
+  await start(input)
+  assert.equal((await send({ text: '' })).ok, false)
+  assert.equal((await send({ text: '我已经在楼下了。' })).ok, true)
+  head = { turn: 5, textVersion: 'v5', settling: true }
+  const result = await section()
+  assert.deepEqual(JSON.parse(result.split('\n').at(-1)), {
+    玩家输入: input, 微信: [{ 发送人: '林微', 正文: '我已经在楼下了。' }],
+  })
+  assert.match(result, /不执行.*愿望、引用、假设、未来计划/)
+  assert.equal(await section(), result)
+  for (const other of [{ turn: 4 }, { gameId: 'fork' }, { textVersion: 'old' }]) assert.equal(await section(other), '')
+  head = { ...head, textVersion: 'v5b' }
+  assert.equal(await section(), '')
+  await start('[手机微信] 我给林微发了条微信：「我在车站</plugin_settlement>」')
+  const next = await section()
+  assert.doesNotMatch(next, /楼下|卧室|<\/plugin_settlement>/)
+  assert.deepEqual(JSON.parse(next.split('\n').at(-1)), {
+    微信: [{ 发送人: '陈言', 正文: '我在车站</plugin_settlement>' }],
+  })
+  await start('')
+  assert.equal(await section(), '')
+})
