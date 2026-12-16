@@ -114,7 +114,7 @@ export async function buildMvuPackage(outputArg) {
         name: pluginPkg.name,
         path: `plugins/${pluginPkg.name}/`,
         purpose:
-          '纯文字 MVU 轻量程序控制与随身手机插件：时空跨日推进、生理周期与每日作息、好感动态封顶、四阶段晋升，以及随身手机微信与朋友圈互动',
+          '纯文字 MVU 轻量程序控制与随身手机插件：时空跨日推进、生理周期、阶段场景与独立日程安排、好感动态封顶、四阶段晋升，以及随身手机微信与朋友圈互动',
       },
     ],
   }

@@ -158,41 +158,27 @@ function OutfitTags({ text }) {
     list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
 }
 
-function getScheduleItemKind(item) {
-  const raw = item?.kind || item?.source
-  if (raw === 'routine' || raw === 'plan' || raw === 'appointment') return raw
-  const id = String(item?.id || '')
-  if (id.startsWith('rt_')) return 'routine'
-  if (id.startsWith('pln_')) return 'plan'
-  return 'appointment'
-}
-
 function computeAppointmentTiming(item, nowDay, nowClock) {
   if (item?.status === 'completed') {
     return { status: 'completed', diffMinutes: 0, label: '已完成' }
   }
-  const kind = getScheduleItemKind(item)
-  const isSoftPlan = kind === 'routine' || kind === 'plan'
   const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
   const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
   const diff = (targetDay - 1) * 1440 + parseMinutes(item?.time) - ((curDay - 1) * 1440 + parseMinutes(nowClock))
   if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
   if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-  if (isSoftPlan || diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
+  if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
   return { status: 'overdue', diffMinutes: diff, label: '已超时' }
 }
 
 function renderScheduleItemRow(item, idx, nowDay, nowClock) {
   const timing = computeAppointmentTiming(item, nowDay, nowClock)
   const st = timing.status || 'upcoming'
-  const kind = getScheduleItemKind(item)
-  const srcLabel = kind === 'routine' ? '日常' : kind === 'plan' ? '计划' : '约定'
-  const srcCls = kind === 'routine' ? 'is-routine' : kind === 'plan' ? 'is-plan' : 'is-appointment'
   return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
     h('div', { className: 'lw-appt-row' },
       h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
       h('span', { className: 'lw-appt-badges' },
-        h('span', { className: `lw-appt-src ${srcCls}` }, srcLabel),
+        h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
         h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
     h('div', { className: 'lw-appt-title' }, String(item.title || '')),
     item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)

@@ -19,10 +19,10 @@ import {
   buildPhoneTurnReminder,
 } from '../mvu-plugin/phone.mjs'
 import {
-  evaluateAppointmentTiming,
-  applyAppointmentTool,
-  buildAppointmentTurnReminder,
-  buildAppointmentSettlementSection,
+  migrate,
+  edit,
+  reminder,
+  draft,
 } from '../mvu-plugin/appointments.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
@@ -263,7 +263,7 @@ const FOREGROUND_HIDDEN_REASONS = Object.freeze({
 function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates, hideDirectory) {
   const rows = [
     '### 前台可见性隔离策略（codeOnly/derived 默认隐身 + foregroundHidden + hideAllUpdatesFromForeground + hideDirectoryFromForeground）',
-    `- \`hideDirectoryFromForeground: ${Boolean(hideDirectory)}\`：彻底关闭前台 \`<variable_directory>\` 注入并隐藏 \`tavern_read_variables\` 工具（前台 0 变量目录、0 \`tavern_read_variables\`，全部状态走动态世界书 + \`schedule_read\`）。`,
+    `- \`hideDirectoryFromForeground: ${Boolean(hideDirectory)}\`：彻底关闭前台 \`<variable_directory>\` 注入并隐藏 \`tavern_read_variables\` 工具（前台 0 变量目录、0 \`tavern_read_variables\`，前台只接收当前场景提示）。`,
     `- \`hideAllUpdatesFromForeground: ${Boolean(hideAllUpdates)}\`：彻底关闭所有前台变量变更 diff 回灌（0 变量变更回灌），前台状态更新全交由动态世界书精准按需注入。`,
     `- **引擎默认隐身**：全部 ${LINWEI_MVU_CLASSIFICATION.codeOnly.length} 个 \`codeOnly\` 基础变量（含 \`/系统门控/*\`、\`/关系/阶段索引\`、\`/时空/累计天数\` 等）与 ${Object.keys(LINWEI_MVU_DERIVED).length} 个 \`derived\` 派生节点（含 \`/生理周期/*\`、\`/关系/阶段好感上限\` 等）均由引擎默认对前台隐身，无需重复声明。`,
     `- \`foregroundHidden\`（保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径作为旧版引擎与路径级兜底，不影响玩家状态栏、后台结算与动态世界书）：`,
@@ -325,7 +325,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true, hideDirectoryFromForeground: true }) 极简前台隔离（前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，全部状态走动态世界书 + schedule_read；保留 codeOnly/derived 默认隐身与 2 条 foregroundHidden 作为旧版引擎兜底）与 ctx.tavern.registerWorldbookGate 动态门控。',
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true, hideDirectoryFromForeground: true }) 极简前台隔离（前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，前台只接收当前场景提示；保留 codeOnly/derived 默认隐身与 2 条 foregroundHidden 作为旧版引擎兜底）与 ctx.tavern.registerWorldbookGate 动态门控。',
       extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true, true),
       fns: [resolveLinweiWorldbookGate],
     },
@@ -347,17 +347,17 @@ export function buildMvuCodeEntries() {
     },
     {
       id: 16,
-      comment: '06_[mvu_code] 约定提醒模块',
+      comment: '06_[mvu_code] 日程安排模块',
       insertion_order: 206,
       sourceLabel: 'mvu-plugin/appointments.mjs',
       sourceText: appointmentsSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】三层日程流时间轴引擎（routine 底稿 + plan 动态计划 + appointment 双方约定）：自动按工作日/周末幂等预铺「今天 + 明天」高剧情密度节点流（修改/完成/取消后绝不被覆盖复活），支持同日 <= 90 分钟优先级冲突让位与低水位 plan 预填，向后台结算 Agent 注册完整 CRUD 工具 schedule_appointment，向前台注册只读查询工具 schedule_read，使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 注入跨天连续流前瞻提醒与防跳戏节奏指引，同步推送状态栏「📅 日程与约定」。',
+        '【只读 · 源码自动生成】程序抽取阶段场景。每轮正文结算后由独立日程安排 Agent 编辑统一日程，按正文版本保存。',
       fns: [
-        evaluateAppointmentTiming,
-        applyAppointmentTool,
-        buildAppointmentTurnReminder,
-        buildAppointmentSettlementSection,
+        migrate,
+        edit,
+        reminder,
+        draft,
       ],
     },
   ]
@@ -549,7 +549,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         '玩家扮演男主角「陈言」，是刚搬来与林微合租两居室公寓的新室友。对话和叙事中自然称呼他「陈言」或「你」。',
         '故事从陌生合租开始，随着日常相处、作息交错、彼此关心，循序渐进走过四个阶段：陌生合租 → 渐渐熟络 → 心照不宣 → 正式恋爱。',
         '严格遵循当前关系阶段的分寸感，不跳过阶段强行亲密；当两人未同处一室时，林微不知晓陈言此刻在别的房间做什么，禁止隔空面对面互动。',
-        '可根据剧情节奏自然替玩家（陈言）补全适当的发言与行动，使互动连贯推进。',
+        '陈言的发言与行动由玩家决定，场景提示只提供机会，不预设人物反应或结果。',
       ].join('\n'),
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
@@ -557,11 +557,11 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting],
       mes_example: '',
       system_prompt: '',
-      post_history_instructions: '制造合理且自然的机会，推进两人关系亲密发展。',
+      post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
       creator: 'DSH Tavern Prototype',
       character_version: '0.5.0-mvu-phone',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机（纯正文投影）+ 三层日程流版：保持纯文字对话与一体化 5 页签状态栏，接入 ctx.tavern.registerMvuController / registerWorldbookGate、随身手机（phone_wechat / phone_moment + 纯正文投影）与后台三层日程流（schedule_appointment + 跨天连续流前瞻提醒 + 状态栏日程清单），并从真实插件源码自动生成 6 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU、动态世界书、随身手机、分阶段场景底稿与独立后台日程安排 Agent。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',

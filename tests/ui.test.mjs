@@ -92,7 +92,7 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   )
 })
 
-test('client.js 状态栏升级校验：统一展示「📅 日程与约定」清单、日常/约定轻徽标、五档状态与已完成折叠', () => {
+test('client.js 状态栏升级校验：统一展示「📅 日程与约定」清单、约定轻徽标、五档状态与已完成折叠', () => {
   const clientSource = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
   assert.doesNotThrow(() => new vm.Script(clientSource, { filename: 'mvu-plugin/client.js' }))
   assert.equal(clientSource.includes('mem.最近事件'), false, 'client.js 不应再读取 mem.最近事件')
@@ -101,10 +101,6 @@ test('client.js 状态栏升级校验：统一展示「📅 日程与约定」�
   assert.ok(clientSource.includes("call(ui, 'appointments:state'"), 'client.js 应查询 appointments:state')
   assert.ok(clientSource.includes("watchState?.(gameId, 'appointments'"), 'client.js 应订阅 appointments 频道实时同步')
   assert.ok(clientSource.includes('lw-appt-done-details'), 'client.js 应支持折叠查看已完成项')
-  for (const srcBadge of ['日常', '计划', '约定']) {
-    assert.ok(clientSource.includes(`'${srcBadge}'`), `client.js 应区分来源轻徽标「${srcBadge}」`)
-  }
-  assert.ok(clientSource.includes('.lw-appt-src.is-plan'), 'client.js 应包含 plan 计划轻徽标样式')
   for (const badge of ['待办', '即将到点', '已到点', '已完成', '已超时']) {
     assert.ok(clientSource.includes(`'${badge}'`), `client.js 应支持动态状态徽标「${badge}」`)
   }
@@ -216,20 +212,7 @@ test('client.js 精简与自由真实地名回归：移除林微心境/关键记
   assert.equal(UNIFIED_CSS.includes('.lw-loc-act'), false)
   assert.equal(UNIFIED_CSS.includes('.lw-sched-list'), false)
 
-  // 8) 三层日程流标签渲染：appointment(约定) / plan(计划) / routine(日常)，且软计划超 60m 不标红 overdue
   const { renderScheduleItemRow } = mod.__test
-  const planRow = renderScheduleItemRow(
-    { id: 'pln_1', kind: 'plan', source: 'plan', day: 5, time: '14:00', title: '去旧书店挑画册', location: '街角旧书店', status: 'pending' },
-    0,
-    5,
-    '15:15',
-  )
-  assert.equal(planRow.props.className, 'lw-appt-item is-due', 'plan 超时 75m 不应标红 is-overdue')
-  const planRowText = flattenText(planRow)
-  assert.ok(planRowText.includes('计划'))
-  assert.ok(planRowText.includes('去旧书店挑画册'))
-  assert.equal(planRowText.includes('已超时'), false)
-
   const aptRow = renderScheduleItemRow(
     { id: 'apt_1', kind: 'appointment', source: 'appointment', day: 5, time: '14:00', title: '江边喝咖啡', location: '江边咖啡馆', status: 'pending' },
     1,

@@ -505,7 +505,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
       '05_[mvu_code] 随身手机模块',
-      '06_[mvu_code] 约定提醒模块',
+      '06_[mvu_code] 日程安排模块',
     ],
   )
 
@@ -570,10 +570,10 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   assert.ok(phoneCodeEntry.content.includes('applyLinweiWechatTool'))
   assert.ok(phoneCodeEntry.content.includes('applyLinweiMomentTool'))
   assert.ok(phoneCodeEntry.content.includes('buildPhoneTurnReminder'))
-  const apptCodeEntry = codeList.find(e => e.comment === '06_[mvu_code] 约定提醒模块')
-  assert.ok(apptCodeEntry.content.includes('applyAppointmentTool'))
-  assert.ok(apptCodeEntry.content.includes('buildAppointmentTurnReminder'))
-  assert.ok(apptCodeEntry.content.includes('buildAppointmentSettlementSection'))
+  const apptCodeEntry = codeList.find(e => e.comment === '06_[mvu_code] 日程安排模块')
+  assert.ok(apptCodeEntry.content.includes('edit'))
+  assert.ok(apptCodeEntry.content.includes('reminder'))
+  assert.ok(apptCodeEntry.content.includes('draft'))
   assert.equal(
     entries.some(e => e.comment === '世界观与四阶段关系设定'),
     false,
@@ -2201,19 +2201,14 @@ test('彻底移除 /关系/林微心境、/记忆与扩展/关键记忆 与「�
   }
 })
 
-test('角色描述与全局场景回归：固定男主「陈言」、允许自然替陈言补全发言与行动、不含 {{user}} 替换冲突病句，且清空卡片级 scenario', () => {
+test('角色描述与全局场景回归：固定男主「陈言」、保留玩家选择、不含 {{user}} 替换冲突病句，且清空卡片级 scenario', () => {
   const card = buildMvuCard()
   const desc = card.data.description
   assert.match(desc, /玩家扮演男主角「陈言」/)
-  assert.match(desc, /替玩家（陈言）补全适当的发言与行动/)
+  assert.match(desc, /陈言的发言与行动由玩家决定/)
   assert.doesNotMatch(desc, /\{\{user\}\}\s*扮演/, '禁止出现 {{user}} 扮演，避免替换为默认「你」后与前文冲突')
   assert.doesNotMatch(desc, /代替\s*\{\{user\}\}/, '禁止出现代替{{user}}，避免替换为默认「你」后语义冲突')
   assert.doesNotMatch(JSON.stringify(card), /\{\{user\}\}/, '卡片产物中不应残留易与「你」冲突的 {{user}} 模板')
-  assert.doesNotMatch(
-    JSON.stringify(card),
-    /不得代替|不代替陈言|不抢玩家控制权|严禁擅自替陈言编造/,
-    '卡片产物中不应再包含禁止替玩家（陈言）发言/行动或防抢控制权的限制语句',
-  )
   assert.equal(card.data.scenario, '', '卡片级 scenario 应清空，避免覆盖开场 2/3 的多日时空设定')
 })
 
@@ -2357,11 +2352,11 @@ test('真实引擎旧存档无缝迁移回归：旧 stat_data 缺少 /时空/林
   )
 })
 
-test('系统后指令 post_history_instructions 精简为仅保留推进关系亲密发展的自然引导', () => {
+test('系统后指令 post_history_instructions 保留选择空间', () => {
   const card = buildMvuCard()
   assert.equal(
     card.data.post_history_instructions,
-    '制造合理且自然的机会，推进两人关系亲密发展。',
+    '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
   )
 })
 

@@ -251,7 +251,7 @@ function createGameLock() {
     if (!gameId) return Promise.resolve().then(fn)
     const prev = gameLocks.get(gameId) || Promise.resolve()
     const run = prev.catch(() => {}).then(fn)
-    const tracked = run.finally(() => {
+    const tracked = run.catch(() => {}).finally(() => {
       if (gameLocks.get(gameId) === tracked) gameLocks.delete(gameId)
     })
     gameLocks.set(gameId, tracked)
