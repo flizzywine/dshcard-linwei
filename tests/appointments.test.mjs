@@ -12,6 +12,9 @@ import {
   queryScheduleRead,
   buildAppointmentTurnReminder,
   buildAppointmentSettlementSection,
+  sanitizeAppointmentsState,
+  isDeprecatedSleepRoutine,
+  LATE_NIGHT_TRANSITION_HINT,
   APPOINTMENTS_PLUGIN_NAME,
   APPOINTMENTS_STATE_CHANNEL,
   SCHEDULE_SOURCE_ROUTINE,
@@ -30,15 +33,17 @@ test('统一日程日常自动铺设：区分工作日与周末，且对修改/�
   let state = createInitialAppointmentsState()
   const weekdayRes = ensureDailyRoutines(state, 1)
   state = weekdayRes.state
-  assert.equal(weekdayRes.added.length, 6)
+  assert.equal(weekdayRes.added.length, 5)
   assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '09:00' && i.title === '画稿'))
   assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '14:00' && i.title === '街角咖啡馆写生'))
+  assert.equal(state.items.some(i => i.day === 1 && (i.title === '睡觉' || i.id.endsWith('_sleep'))), false, '工作日日常日程不应包含睡觉节点')
 
   const weekendRes = ensureDailyRoutines(state, 6)
   state = weekendRes.state
-  assert.equal(weekendRes.added.length, 6)
+  assert.equal(weekendRes.added.length, 5)
   assert.ok(state.items.some(i => i.day === 6 && i.time === '09:30' && i.title === '睡懒觉/早餐'))
   assert.ok(state.items.some(i => i.day === 6 && i.time === '14:00' && i.title === '逛展/画画'))
+  assert.equal(state.items.some(i => i.day === 6 && (i.title === '睡觉' || i.id.endsWith('_sleep'))), false, '周末日常日程不应包含睡觉节点')
 
   // 1) update 改期/改地点一条日常（第 1 天 14:00 写生 -> 推迟到 15:30 阳台写生）
   const updRes = applyAppointmentTool(
@@ -75,7 +80,7 @@ test('统一日程日常自动铺设：区分工作日与周末，且对修改/�
   assert.equal(cafeItem.title, '阳台水彩写生')
   assert.equal(drawItem.status, 'completed')
   assert.equal(dinnerItem.status, 'cancelled')
-  assert.equal(reSeeded.state.items.filter(i => i.day === 1).length, 6)
+  assert.equal(reSeeded.state.items.filter(i => i.day === 1).length, 5)
 })
 
 test('后台完整 CRUD（list/add/update/complete/cancel/delete）、前瞻注入、routine 超时淡出与重叠去重', () => {
@@ -131,7 +136,7 @@ test('后台完整 CRUD（list/add/update/complete/cancel/delete）、前瞻注�
     nowCtx,
   )
   assert.equal(listDay4Routines.ok, true)
-  assert.equal(listDay4Routines.count, 6)
+  assert.equal(listDay4Routines.count, 5)
 
   // 5) 前瞻注入：不再受 diff <= 30 门槛限制；17:59 时 routine 超时 >90m（09:00/12:00/14:00）自动淡出，
   //    同时间 18:30 做晚饭与 apt_1 重合去重，仅注入接下来最近的 2 项（18:30 apt_1 + 22:00 洗澡），不注入远期 apt_2
@@ -197,12 +202,12 @@ test('第 3 号开场白（周五 11:35）日程初始化：09:00 画稿已完�
   const state = createInitialAppointmentsState(OPENING_PRESET_FRIDAY_SCHEDULE)
   const nowCtx = { day: 5, weekday: '周五', clock: '11:35' }
 
-  // 1) 当天周五日常：09:00 画稿已完成，其余 5 项待办
+  // 1) 当天周五日常：09:00 画稿已完成，其余 4 项待办（不含睡觉）
   const draw = state.items.find(i => i.id === 'rt_d5_draw')
   assert.ok(draw)
   assert.equal(draw.status, 'completed')
   const pendingRoutines = state.items.filter(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.status === 'pending')
-  assert.equal(pendingRoutines.length, 5)
+  assert.equal(pendingRoutines.length, 4)
 
   // 2) 开局不预置任何假约定（0 条 appointment，nextSeq 保持 1），完全由正文互动后后台动态写入
   const presetAppointments = state.items.filter(i => i.source === SCHEDULE_SOURCE_APPOINTMENT)
@@ -559,7 +564,7 @@ test('回归：超时 >90 分钟的日常（18:30 做晚饭 @ 21:10）自动移�
   assert.equal(settle2110.includes('做晚饭'), false)
   assert.equal(settle2110.includes('画稿'), false)
   assert.ok(settle2110.includes('rt_d5_bath'), '未过时的 22:00 洗澡日常应保留在后台结算清单')
-  assert.ok(settle2110.includes('rt_d5_sleep'), '未过时的 23:30 睡觉日常应保留在后台结算清单')
+  assert.equal(settle2110.includes('rt_d5_sleep'), false, '日常日程已移除睡觉节点，不应出现在后台结算清单')
   assert.ok(settle2110.includes('apt_1') && settle2110.includes('已超时'), '同时间超时的双方约定应保留在后台结算清单并标「已超时」')
 
   const turn2110 = buildAppointmentTurnReminder(state, { day: 5, clock: '21:10' })
@@ -635,18 +640,18 @@ test('回归：超时 >90 分钟的日常（18:30 做晚饭 @ 21:10）自动移�
   const pendingIds = rpcState.appointments.map(a => a.id)
   assert.deepEqual(
     pendingIds,
-    ['apt_1', 'rt_d5_bath', 'rt_d5_sleep'],
-    '21:10 状态栏待办列表应自动移除 09:00/12:00/14:00/18:30 过时日常，仅保留超时约定与 22:00/23:30 未过时日常',
+    ['apt_1', 'rt_d5_bath'],
+    '21:10 状态栏待办列表应自动移除 09:00/12:00/14:00/18:30 过时日常，仅保留超时约定与 22:00 未过时日常',
   )
   assert.equal(rpcState.appointments.some(a => a.id === 'rt_d5_dinner'), false)
   const aptInRpc = rpcState.appointments.find(a => a.id === 'apt_1')
   assert.equal(aptInRpc.timing.status, 'overdue')
   assert.equal(aptInRpc.timing.label, '已超时')
 
-  // publishState 推送的 pendingCount 也应与状态栏待办数严格一致（3 项）
+  // publishState 推送的 pendingCount 也应与状态栏待办数严格一致（2 项）
   const lastPub = [...publishedEvents].reverse().find(e => e.name === APPOINTMENTS_STATE_CHANNEL)
   assert.ok(lastPub)
-  assert.equal(lastPub.data.pendingCount, 3)
+  assert.equal(lastPub.data.pendingCount, 2)
 
   // turn-settled 推送同样应过滤已淡出日常
   for (const fn of settledListeners) {
@@ -655,7 +660,7 @@ test('回归：超时 >90 分钟的日常（18:30 做晚饭 @ 21:10）自动移�
   await new Promise(r => setTimeout(r, 10))
   const settledPub = [...publishedEvents].reverse().find(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.reason === 'turn-settled')
   assert.ok(settledPub)
-  assert.equal(settledPub.data.pendingCount, 3)
+  assert.equal(settledPub.data.pendingCount, 2)
 
   // 5) 双方约定超时自动归档边界：
   //    a) 同日正好超时 4 小时（diff === -240，18:30 @ 22:30）仍保留「已超时」；
@@ -696,4 +701,123 @@ test('回归：超时 >90 分钟的日常（18:30 做晚饭 @ 21:10）自动移�
     false,
     '跨天约定应从前台前瞻注入自动移出',
   )
+})
+
+test('回归：移除日常睡觉节点、深夜 >=23:00 自由翻篇轻提示与旧存档睡觉 routine 向后兼容', () => {
+  // 1) 工作日与周末生成的日常日程均不再包含「睡觉」
+  const weekday = ensureDailyRoutines(createInitialAppointmentsState(), 3).state
+  const weekend = ensureDailyRoutines(createInitialAppointmentsState(), 7).state
+  assert.equal(weekday.items.some(i => i.title === '睡觉' || i.routineKey.endsWith(':sleep')), false)
+  assert.equal(weekend.items.some(i => i.title === '睡觉' || i.routineKey.endsWith(':sleep')), false)
+
+  // 2) 23:00 前即使当日已无待办，也不注入深夜翻篇提示
+  let doneTodayState = ensureDailyRoutines(createInitialAppointmentsState(), 5).state
+  for (const item of doneTodayState.items) {
+    doneTodayState = applyAppointmentTool(
+      doneTodayState,
+      { action: 'complete', id: item.id },
+      { day: 5, clock: '22:40' },
+    ).state
+  }
+  assert.equal(
+    buildAppointmentTurnReminder(doneTodayState, { day: 5, clock: '22:59' }),
+    '',
+    '23:00 前无待办时应保持 0 注入，不注入深夜翻篇提示',
+  )
+
+  // 3) 23:00 后且当日无剩余待办时注入深夜翻篇轻提示（文案克制且不含「道晚安」「清晨」等硬框死表述）
+  const lateNightEmpty = buildAppointmentTurnReminder(doneTodayState, { day: 5, clock: '23:00' })
+  assert.ok(lateNightEmpty.includes(LATE_NIGHT_TRANSITION_HINT), '23:00 无待办应注入深夜翻篇轻提示')
+  assert.equal(lateNightEmpty.includes('道晚安'), false, '深夜轻提示不应包含「道晚安」硬框死表述')
+  assert.equal(lateNightEmpty.includes('清晨'), false, '深夜轻提示不应包含「清晨」硬框死表述')
+
+  // 当日无剩余待办但存在次日约定时：保留次日约定前瞻并追加深夜翻篇轻提示
+  const withTomorrowApt = applyAppointmentTool(
+    doneTodayState,
+    { action: 'add', day: 6, time: '10:30', title: '周末逛插画展', location: '市美术馆' },
+    { day: 5, clock: '22:50' },
+  ).state
+  const lateNightWithTomorrow = buildAppointmentTurnReminder(withTomorrowApt, { day: 5, clock: '23:15' })
+  assert.ok(lateNightWithTomorrow.includes('周末逛插画展'), '应保留次日约定作为背景参考')
+  assert.ok(lateNightWithTomorrow.includes(LATE_NIGHT_TRANSITION_HINT), '当日无剩余待办时应追加深夜翻篇轻提示')
+  assert.equal(lateNightWithTomorrow.includes('道晚安'), false)
+  assert.equal(lateNightWithTomorrow.includes('清晨'), false)
+
+  // 4) 23:00 后若当日仍有未完成约定，优先显示该约定且不注入深夜翻篇提示
+  const withLateApt = applyAppointmentTool(
+    doneTodayState,
+    { action: 'add', day: 5, time: '23:30', title: '阳台看流星雨', location: '客厅阳台' },
+    { day: 5, clock: '22:50' },
+  ).state
+  const lateNightWithTodayApt = buildAppointmentTurnReminder(withLateApt, { day: 5, clock: '23:05' })
+  assert.ok(lateNightWithTodayApt.includes('[约定] 第5天 23:30「阳台看流星雨」（客厅阳台）'))
+  assert.equal(
+    lateNightWithTodayApt.includes(LATE_NIGHT_TRANSITION_HINT),
+    false,
+    '当日仍有未完成约定时不应注入深夜翻篇提示',
+  )
+
+  // 5) 旧存档残留的 routine 睡觉条目不会出现在活跃待办、后台结算或前台注入里，且不误伤自定义 appointment
+  const legacySleepRoutine = {
+    id: 'rt_d5_sleep',
+    source: SCHEDULE_SOURCE_ROUTINE,
+    routineKey: '5:sleep',
+    day: 5,
+    time: '23:30',
+    title: '睡觉',
+    location: '林微卧室',
+    status: 'pending',
+    createdDay: 5,
+    createdTime: '00:00',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+  const customSleepApt = {
+    id: 'apt_1',
+    source: SCHEDULE_SOURCE_APPOINTMENT,
+    routineKey: '',
+    day: 5,
+    time: '23:40',
+    title: '睡觉',
+    location: '林微卧室',
+    status: 'pending',
+    createdDay: 5,
+    createdTime: '22:00',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  // 直接判定函数也会忽略旧 routine 睡觉，但保留自定义 appointment
+  assert.equal(isDeprecatedSleepRoutine(legacySleepRoutine), true)
+  assert.equal(isDeprecatedSleepRoutine(customSleepApt), false)
+  assert.equal(isActivePendingAppointment(legacySleepRoutine, 5, '22:30'), false)
+  assert.equal(isActivePendingAppointment(customSleepApt, 5, '22:30'), true)
+
+  const legacyOnlyState = {
+    version: 2,
+    nextSeq: 1,
+    seededDays: [5],
+    items: [legacySleepRoutine],
+  }
+  const sanitizedLegacyOnly = sanitizeAppointmentsState(legacyOnlyState)
+  assert.equal(sanitizedLegacyOnly.items.length, 0, '旧存档残留的 routine 睡觉条目应在清洗时移除')
+  assert.ok(sanitizedLegacyOnly.seededDays.includes(5), '移除旧睡觉条目后仍保留该日 seededDays 标记')
+
+  const legacyTurn2310 = buildAppointmentTurnReminder(legacyOnlyState, { day: 5, clock: '23:10' })
+  assert.equal(legacyTurn2310.includes('睡觉'), false, '前台注入不应再显示旧存档残留的 routine 睡觉')
+  assert.ok(legacyTurn2310.includes(LATE_NIGHT_TRANSITION_HINT), '旧存档仅剩睡觉 routine 时在 23:10 应视为当日无待办并触发深夜轻提示')
+
+  const legacySettle2230 = buildAppointmentSettlementSection(legacyOnlyState, { day: 5, clock: '22:30' })
+  assert.equal(legacySettle2230.includes('rt_d5_sleep'), false)
+  assert.equal(legacySettle2230.includes('睡觉'), false)
+
+  // 含玩家自定义 appointment 的旧存档：routine 睡觉被移除，自定义 appointment 完整保留
+  const legacyMixedState = {
+    version: 2,
+    nextSeq: 2,
+    seededDays: [5],
+    items: [legacySleepRoutine, customSleepApt],
+  }
+  const mixedTurn2310 = buildAppointmentTurnReminder(legacyMixedState, { day: 5, clock: '23:10' })
+  assert.ok(mixedTurn2310.includes('[约定] 第5天 23:40「睡觉」（林微卧室）'), '不应误伤玩家主动创建的自定义 appointment')
+  assert.equal(mixedTurn2310.includes('[日常]'), false)
+  assert.equal(mixedTurn2310.includes(LATE_NIGHT_TRANSITION_HINT), false)
 })

@@ -34,6 +34,9 @@ export const ROUTINE_FADE_OUT_MINUTES = 90
 export const APPOINTMENT_FADE_OUT_MINUTES = 240
 export const ROUTINE_OVERLAP_MINUTES = 15
 export const TURN_REMINDER_LOOKAHEAD_LIMIT = 2
+export const LATE_NIGHT_REMINDER_MINUTES = 23 * 60
+export const LATE_NIGHT_TRANSITION_HINT =
+  '已入深夜，今日已无待办安排。若当下互动告一段落，可随剧情节奏自然翻篇至次日任意合适时段继续，不必拘泥于固定收尾方式或固定时间点。'
 
 export const SCHEDULE_SOURCE_ROUTINE = 'routine'
 export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
@@ -44,7 +47,6 @@ export const WEEKDAY_ROUTINE_TEMPLATES = Object.freeze([
   { key: 'cafe', time: '14:00', title: '街角咖啡馆写生', location: '街角咖啡馆' },
   { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
   { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
-  { key: 'sleep', time: '23:30', title: '睡觉', location: '林微卧室' },
 ])
 
 export const WEEKEND_ROUTINE_TEMPLATES = Object.freeze([
@@ -53,7 +55,6 @@ export const WEEKEND_ROUTINE_TEMPLATES = Object.freeze([
   { key: 'art', time: '14:00', title: '逛展/画画', location: '客厅画架' },
   { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
   { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
-  { key: 'sleep', time: '23:50', title: '睡觉', location: '林微卧室' },
 ])
 
 function cleanText(value, maxLen) {
@@ -97,6 +98,20 @@ function inferRoutineDayFromKeyOrId(routineKey, id) {
   const idMatch = /^rt_d(\d+)_/.exec(String(id || ''))
   if (idMatch) return Math.max(1, Number(idMatch[1]))
   return null
+}
+
+/**
+ * 向后兼容判断：识别旧存档中残留的 routine 类型「睡觉」条目。
+ * 仅匹配 routine，绝不误伤玩家/剧情主动创建的自定义 appointment。
+ */
+export function isDeprecatedSleepRoutine(item) {
+  if (!item || typeof item !== 'object') return false
+  const source = normalizeSource(item.source, item.id)
+  if (source !== SCHEDULE_SOURCE_ROUTINE) return false
+  const routineKey = String(item.routineKey || '').trim()
+  const id = String(item.id || '').trim()
+  const title = cleanText(item.title, 80)
+  return routineKey.endsWith(':sleep') || /^rt_d\d+_sleep$/.test(id) || title === '睡觉'
 }
 
 export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DEFAULT) {
@@ -153,6 +168,7 @@ export function sanitizeAppointmentsState(raw) {
     if (source === SCHEDULE_SOURCE_ROUTINE) {
       const inferredDay = inferRoutineDayFromKeyOrId(routineKey, id)
       if (inferredDay) seededDaysSet.add(inferredDay)
+      if (isDeprecatedSleepRoutine({ id, source, routineKey, title })) continue
     }
 
     const status =
@@ -292,6 +308,9 @@ export function evaluateAppointmentTiming(item, nowDay, nowClock) {
   const nowTotal = toTotalMinutes(curDay, nowClock)
   const diff = targetTotal - nowTotal
 
+  if (isDeprecatedSleepRoutine(item)) {
+    return { status: 'cancelled', diffMinutes: diff, label: '已取消', faded: true }
+  }
   if (item?.status === 'completed') {
     return { status: 'completed', diffMinutes: diff, label: '已完成', faded: false }
   }
@@ -745,12 +764,8 @@ function formatTurnReminderStatusLabel(timing) {
 
 /**
  * [前台前瞻日程与约定提醒构造器（turnSection）]
- * - 先收集所有当前仍有效的 pending 事项（剔除超时 >90 分钟自然淡出的 routine，保留超时的 appointment 以提醒爽约，
- *   并剔除与同时间待办 appointment 重合的 routine），按目标时间（day * 1440 + minutes）升序排序（同时间 appointment 优先）；
- * - 选出注入条目（每次最多 2~3 条）：
- *   a) 排序后接下来最近的 2 项待办事项（不再受 diff <= 30 分钟门槛限制）；
- *   b) 排序后最近的第 1 条未完成双方约定（source === 'appointment'），若不在上述 2 项中则追加进来（去重）；
- * - 若完全没有任何有效待办事项，返回空字符串（0 噪音不注入）。
+ * 收集有效 pending 事项（剔除超时 >90m 淡出 routine、旧存档睡觉日常与同时间重合 routine），按时间升序取最近 2 项并补足最近第 1 条未完成约定；
+ * >= 23:00 且当日无剩余活跃待办时追加深夜自由翻篇轻提示；其他时段无待办则 0 注入。
  */
 export function buildAppointmentTurnReminder(state, nowContext = {}) {
   const clean = sanitizeAppointmentsState(state)
@@ -764,29 +779,34 @@ export function buildAppointmentTurnReminder(state, nowContext = {}) {
     findOverlappingAppointmentForRoutine(item, clean.items)
   ))
 
-  if (!activePending.length) return ''
+  const lateNight =
+    parseClockMinutes(nowClock) >= LATE_NIGHT_REMINDER_MINUTES &&
+    !activePending.some(item => item.day === nowDay)
+
+  if (!activePending.length) {
+    return lateNight ? `【深夜节奏轻提示】\n${LATE_NIGHT_TRANSITION_HINT}` : ''
+  }
 
   const selected = activePending.slice(0, TURN_REMINDER_LOOKAHEAD_LIMIT)
-  const nearestAppointment = activePending.find(
-    item => item.source === SCHEDULE_SOURCE_APPOINTMENT,
-  )
-  if (nearestAppointment && !selected.some(item => item.id === nearestAppointment.id)) {
-    selected.push(nearestAppointment)
+  const nearestApt = activePending.find(item => item.source === SCHEDULE_SOURCE_APPOINTMENT)
+  if (nearestApt && !selected.some(item => item.id === nearestApt.id)) {
+    selected.push(nearestApt)
   }
 
   const lines = selected.map(item => {
     const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    const sourceLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-    const locPart = item.location ? `（${item.location}）` : ''
-    const statusLabel = formatTurnReminderStatusLabel(timing)
-    return `- [${sourceLabel}] 第${item.day}天 ${item.time}「${item.title}」${locPart} · ${statusLabel}`
+    const src = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
+    const loc = item.location ? `（${item.location}）` : ''
+    return `- [${src}] 第${item.day}天 ${item.time}「${item.title}」${loc} · ${formatTurnReminderStatusLabel(timing)}`
   })
 
-  return [
+  const out = [
     '【接下来临近的日程与约定】',
     ...lines,
     '这是接下来临近的安排，非必须，可结合当前剧情自然选择执行、推迟或放弃；远期日程与约定仅作背景记忆参考，严禁为了赶去赴约而在本轮擅自跨时段快进；本轮只细腻展开当前时间段的场景，何时推进到后续时段交由玩家决定；如需查看更多日程可调用 `schedule_read`。',
-  ].join('\n')
+  ]
+  if (lateNight) out.push(LATE_NIGHT_TRANSITION_HINT)
+  return out.join('\n')
 }
 
 /**
