@@ -209,7 +209,7 @@ test('随身手机：深夜 00:30 发微信直通主对话（无离线滞留）�
   assert.ok(momentModePrompt.includes('分支 B'))
 })
 
-test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0 Token 静默与主动调用更新 lastProactiveTurn 与红点', () => {
+test('随身手机自主互动：独处分开时提示微信，同室节点只提示朋友圈、3 轮冷却 0 Token 静默与主动调用更新 lastProactiveTurn 与红点', () => {
   const init = createInitialPhoneState()
   assert.equal(init.lastProactiveTurn, -99)
 
@@ -241,9 +241,16 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
   assert.ok(apartHint.includes('phone_wechat'))
   assert.ok(apartHint.includes('phone_moment'))
 
-  // 新时段/日程生活节点：即使同处一室也放行自主互动提示
+  // 新时段并不意味着两人分开
   const nodeHint = buildPhoneTurnReminder(init, lifeNodeCtx, '早安，新的一天开始了', 4)
-  assert.ok(nodeHint.includes('[随身手机 · 自主互动]'))
+  assert.match(nodeHint, /当面说.*phone_moment/)
+  assert.doesNotMatch(nodeHint, /phone_wechat|自主互动/)
+  const rooms = extractLinweiPhoneContext({ stat_data: makeBaseline({
+    时空: { 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
+  }) })
+  assert.match(buildPhoneTurnReminder(init, rooms, '我在房间里看书', 4), /仍分开.*见面后.*phone_wechat/)
+  assert.match(buildPhoneTurnReminder(init, lifeNodeCtx, '我给林微发微信传定位', 4), /玩家自然语言同步指引/)
+  assert.match(buildPhoneTurnReminder(init, lifeNodeCtx, '[手机微信] 请收文件', 4), /防重复发送/)
 
   // 第 4 轮林微主动发微信：更新 lastProactiveTurn=4 且点亮未读红点
   const proactiveWechat = applyLinweiWechatTool(
@@ -474,7 +481,11 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
 
   const inst = mountPhotoHost()
   // 工具 schema 校验：phone_wechat 不再强制 text，包含 photo；phone_moment 包含 photo
-  const wxSchema = inst.tools.get('phone_wechat').parameters
+  const wechat = inst.tools.get('phone_wechat')
+  assert.match(wechat.instruction, /同轮见面或分开.*默认当面说.*不把对白转发.*传资料或定位.*不便出声.*不同房间.*其他联系人和朋友圈/)
+  assert.match(wechat.description, /当面说.*玩家明确/)
+  assert.doesNotMatch(wechat.parameters.properties.sender.description, /剧情自然需要/)
+  const wxSchema = wechat.parameters
   assert.ok(wxSchema.properties.photo, 'phone_wechat schema 应包含 photo 属性')
   assert.equal(Array.isArray(wxSchema.required) && wxSchema.required.includes('text'), false, 'phone_wechat 应允许只发照片不填 text')
   assert.ok(inst.tools.get('phone_moment').parameters.properties.photo, 'phone_moment schema 应包含 photo 属性')
