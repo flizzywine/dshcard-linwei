@@ -1609,7 +1609,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
 test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结构、无微信引用污染、initvar 与 DAG/作息完全自洽', () => {
   const card = buildMvuCard()
   assert.ok(Array.isArray(card.data.alternate_greetings), 'alternate_greetings 应为数组')
-  assert.equal(card.data.alternate_greetings.length, 2, '应包含第 2 号与第 3 号两条备选开场白')
+  assert.equal(card.data.alternate_greetings.length, 3)
 
   // 默认第 1 号开场白 100% 保持原样且不含 <initvar>
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -1671,7 +1671,7 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
 
 test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：无微信引用污染、initvar 与 DAG/阶段/生理期完全自洽', () => {
   const card = buildMvuCard()
-  assert.equal(card.data.alternate_greetings.length, 2)
+  assert.equal(card.data.alternate_greetings.length, 3)
 
   // 校验第 1 号与第 2 号 100% 保持原样
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -2519,4 +2519,22 @@ test('真实 MVU 结算回归：口语位置名归一化生效、自由真实新
   assert.match(timeRuleEntry.content, /街角咖啡馆/)
   assert.match(timeRuleEntry.content, /真实地名/)
   assert.equal(timeRuleEntry.content.includes('外出'), false)
+})
+
+test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌生期', () => {
+  const rawText = buildMvuCard().data.alternate_greetings[2]
+  const [text, init] = rawText.split('<initvar>')
+  const statData = JSON.parse(init.split('</initvar>')[0])
+  assert.match(text, /^\[日程测试\] 周五傍晚·玄关的纸箱/)
+  for (const input of [{ openingId: 'alternate:2' }, { greetingIndex: 3 }, { swipeId: 3 }, { text }, { rawText }, { statData }]) {
+    assert.equal(detectLinweiOpeningPreset(input), 'friday-box')
+  }
+  const { $meta, ...time } = statData.时空
+  assert.deepEqual(time, {
+    累计天数: 5, 星期: '周五', 当前时间: '17:50', 本轮经过分钟: 0, 时段: '傍晚',
+    主角位置: '玄关', 林微位置: '玄关', 林微在场状态: '同处一室',
+  })
+  assert.deepEqual(statData.关系, initialVariables.关系)
+  assert.equal(statData.关系.阶段索引, 1)
+  assert.equal(initialVariables.时空.累计天数, 1)
 })

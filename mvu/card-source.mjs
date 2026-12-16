@@ -10,6 +10,7 @@ import {
   resolveLinweiWorldbookGate,
   buildAfternoonPhoneInitialVariables,
   buildFridayScheduleInitialVariables,
+  BOX_OPENING_STAT,
 } from '../mvu-plugin/controller.mjs'
 import {
   applyLinweiWechatTool,
@@ -501,6 +502,28 @@ export const fridayScheduleGreeting = [
   '</initvar>',
 ].join('\n')
 
+const boxVariables = structuredClone(initialVariables)
+Object.assign(boxVariables.时空, BOX_OPENING_STAT.时空)
+Object.assign(boxVariables.系统门控, BOX_OPENING_STAT.系统门控)
+Object.assign(boxVariables.生理周期, {
+  周期天数: fridayScheduleInitialVariables.生理周期.周期天数,
+  周期阶段: fridayScheduleInitialVariables.生理周期.周期阶段,
+})
+
+const boxGreeting = [
+  '[日程测试] 周五傍晚·玄关的纸箱',
+  '',
+  '合租第五天，周五傍晚五点五十分。你和林微蹲在玄关，刚把新到的置物架拆了包。两个人还不太熟，刚才隔着纸箱递零件，说得最多的一句是“麻烦让一下”。',
+  '',
+  '林微拿指尖拨着盒盖里的螺丝，又数了一遍。“七枚。说明书上画了八枚……是不是滚进纸板缝里了？”',
+  '',
+  '“附近那家五金店周末也开门，真少了还能配。”她抬起纸箱一角，里面沙沙响了一声。她停住手，抬头看你：“你帮我照一下这条缝，还是咱们把箱底拆开看看？”',
+  '',
+  '<initvar>',
+  JSON.stringify(boxVariables, null, 2),
+  '</initvar>',
+].join('\n')
+
 function buildExternalClassification() {
   const map = {}
   for (const path of LINWEI_MVU_CLASSIFICATION.codeOnly) {
@@ -554,7 +577,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting],
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting],
       mes_example: '',
       system_prompt: '',
       post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',

@@ -1,4 +1,4 @@
-import { formatClockMinutes, parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE } from './controller.mjs'
+import { formatClockMinutes, parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE, OPENING_PRESET_BOX, BOX_OPENING_STAT } from './controller.mjs'
 import { computeTextDigest, createTimelineStore, findSnapshotInArchive, readGameTimeInfo, resolveActiveTurn } from './timeline-store.mjs'
 
 const plugin = 'linwei-mvu-controller'
@@ -135,6 +135,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     let stat = await timeline.readTurnStatData(gameId, Math.max(1, turn))
     if (!stat) {
       const preset = await timeline.resolveOpeningPreset(gameId)
+      if (preset === OPENING_PRESET_BOX) stat = BOX_OPENING_STAT
       if (preset === OPENING_PRESET_AFTERNOON_PHONE) stat = AFTERNOON_PHONE_FALLBACK_TIME
       if (preset === OPENING_PRESET_FRIDAY_SCHEDULE) stat = { ...FRIDAY_SCHEDULE_FALLBACK_TIME, 关系: { 阶段索引: 2 } }
     }

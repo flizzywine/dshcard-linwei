@@ -21,6 +21,13 @@ export const OPENING_PRESET_DEFAULT = 'default'
 export const OPENING_PRESET_AFTERNOON_PHONE = 'afternoon-phone'
 export const OPENING_PRESET_FRIDAY_SCHEDULE = 'friday-schedule'
 
+export const OPENING_PRESET_BOX = 'friday-box'
+export const BOX_OPENING_STAT = {
+  时空: { 累计天数: 5, 星期: '周五', 当前时间: '17:50', 时段: '傍晚', 主角位置: '玄关', 林微位置: '玄关', 林微在场状态: '同处一室' },
+  关系: { 阶段索引: 1 },
+  系统门控: { 应当注入时空: true },
+}
+
 export const STAGE_CONFIG = Object.freeze({
   1: { name: '陌生合租', cap: 25, minDayToPromote: 2 },
   2: { name: '渐渐熟络', cap: 55, minDayToPromote: 4 },
@@ -534,7 +541,7 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
 }
 
 /**
- * [开场白识别：第 1 号初见开局 / 第 2 号午后手机开局 / 第 3 号周五日程约定测试]
+ * [开场白识别：第 1 号初见开局 / 第 2 号午后手机开局 / 第 3 号周五日程约定测试 / 第 4 号玄关纸箱]
  * 支持按 openingId / greetingIndex / swipeId、开场白正文特征或初始 stat_data 判定当前对局开场白预设，
  * 确保各开场白的初始状态、手机预置消息与日程约定互不污染，且支持第 0 轮切换开场白与回退对齐。
  */
@@ -542,15 +549,18 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
   const normalizedOpeningId = String(openingId || '').trim()
   if (normalizedOpeningId === 'alternate:0') return OPENING_PRESET_AFTERNOON_PHONE
   if (normalizedOpeningId === 'alternate:1') return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (normalizedOpeningId === 'alternate:2') return OPENING_PRESET_BOX
   if (normalizedOpeningId === 'primary') return OPENING_PRESET_DEFAULT
 
   const idx = Number.isInteger(greetingIndex) ? greetingIndex : Number.isInteger(swipeId) ? swipeId : null
   if (idx === 1) return OPENING_PRESET_AFTERNOON_PHONE
   if (idx === 2) return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (idx === 3) return OPENING_PRESET_BOX
   if (idx === 0) return OPENING_PRESET_DEFAULT
 
   const src = String(rawText || text || '')
   if (src.trim()) {
+    if (src.includes('[日程测试] 周五傍晚·玄关的纸箱')) return OPENING_PRESET_BOX
     const hasDay4Afternoon = /(?:合租(?:已是)?第四天|第四天|第\s*4\s*天|周四下午|14:30)/.test(src)
     const hasOffice = /(?:公司工位|工位|写字楼|公司)/.test(src)
     const hasPhone = /(?:手机|微信|屏幕)/.test(src)
@@ -569,6 +579,7 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
     statData && typeof statData === 'object' && statData.stat_data && typeof statData.stat_data === 'object'
       ? statData.stat_data
       : statData
+  if (root?.时空?.累计天数 === 5 && root.时空.当前时间 === '17:50' && root.时空.主角位置 === '玄关') return OPENING_PRESET_BOX
   if (
     root &&
     typeof root === 'object' &&

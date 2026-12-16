@@ -10,6 +10,7 @@ import {
   OPENING_PRESET_DEFAULT,
   OPENING_PRESET_AFTERNOON_PHONE,
   OPENING_PRESET_FRIDAY_SCHEDULE,
+  OPENING_PRESET_BOX, BOX_OPENING_STAT,
 } from './controller.mjs'
 import {
   computeTextDigest,
@@ -1424,7 +1425,7 @@ export function projectPhoneStateFromBranch({
       ? AFTERNOON_PHONE_FALLBACK_STAT_DATA
       : effectivePreset === OPENING_PRESET_FRIDAY_SCHEDULE
         ? FRIDAY_SCHEDULE_FALLBACK_STAT_DATA
-        : null
+        : effectivePreset === OPENING_PRESET_BOX ? BOX_OPENING_STAT : null
 
   let prevVars = firstAssistant?.variables || fallbackOpeningStat
   const activeTargetTurn = activeTurnBuffer?.targetTurn ? Math.floor(Number(activeTurnBuffer.targetTurn)) : 0
@@ -1600,7 +1601,7 @@ export function registerLinweiPhoneModule(ctx) {
         ? AFTERNOON_PHONE_FALLBACK_STAT_DATA
         : preset === OPENING_PRESET_FRIDAY_SCHEDULE
           ? FRIDAY_SCHEDULE_FALLBACK_STAT_DATA
-          : null,
+          : preset === OPENING_PRESET_BOX ? BOX_OPENING_STAT : null,
     )
   }
 
