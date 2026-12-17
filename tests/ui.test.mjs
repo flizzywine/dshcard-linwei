@@ -351,7 +351,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   props.payload.quotes = [{ name:'浅湾', price:12000, open:11900, series:[[11900,12000],[11800,12000],[11700,12000]] }]
   button('30日').onClick()
   button('卖出').onClick()
-  button('全部').onClick()
+  button('全卖').onClick()
   assert.ok(button('确认卖出浅湾').disabled)
   button('买入').onClick()
   button('全部').onClick()
@@ -359,6 +359,6 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   const buy = button('确认买入浅湾').onClick
   await Promise.all([buy(), buy()])
   assert.equal(calls.length, 4)
-  assert.equal(calls[3].payload.lots, 41666)
+  assert.equal(calls[3].payload.lots, 41600)
   assert.equal(calls[3].payload.price, 12000)
 })

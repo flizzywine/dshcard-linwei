@@ -2,7 +2,7 @@ import { market, marketSeed } from '../mvu-plugin/market.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLinweiMvuController } from '../mvu-plugin/controller.mjs'
-import { deliveryBatch, initialWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale } from '../mvu-plugin/economy.mjs'
+import { minimumBuy, buyPortion, deliveryBatch, initialWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale } from '../mvu-plugin/economy.mjs'
 import { makeBaseline, loadDshTavernDomainModules } from './helpers.mjs'
 
 const shop = (id, count = 1) => ({ kind: 'shop', quantities: products.map((_, i) => i === id ? count : 0) })
@@ -101,7 +101,7 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
   delete stat.经济
   const quotes = [{ name:'跳糖', price:289, open:300 }]
   const payload = { turn:3, textVersion:'v', day:1, clock:'23:59', balance:50000,
-    kind:'trade', side:'buy', coin:0, price:289, lots:734169 }
+    kind:'trade', side:'buy', coin:0, price:289, lots:734100 }
   const prepare = patch => prepareEconomy({ payload:{ ...payload,...patch }, quotes,
     state:{ turn:3, textVersion:'v', variables:{ stat_data:stat } } })
   for (const patch of [{ delta:9999 },{ price:288 },{ coin:5 },{ side:'sell' },{ side:'short' },{ lots:1 },
@@ -113,17 +113,17 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
   assert.equal(result.set['/时空/当前时间'], '00:04')
   assert.equal(result.set['/时空/累计天数'], 2)
   const wallet = result.operations[0].value
-  assert.equal(wallet.余额分, 28782)
+  assert.equal(wallet.余额分, 28784)
   const next = makeBaseline({ 时空:{ 当前时间:'00:04', 累计天数:2 } })
   next.经济 = wallet
   const current = [{ name:'跳糖', price:327, open:310 }]
   const sale = quoteTrade(next, { ...payload, price:327, side:'sell', lots:367084 }, current)
   const after = walletAfter(next, sale, 2)
-  assert.equal(after.余额分, 40785)
-  assert.deepEqual(after.交易.positions[0], { lots:367085, cost:10609 })
+  assert.equal(after.余额分, 40787)
+  assert.deepEqual(after.交易.positions[0], { lots:367016, cost:10607 })
   assert.equal(wallet.交易.records.length, 1)
   const pnl = portfolio({ ...next, 经济:after }, current)
-  assert.equal(pnl.today, pnl.value + sale.delta - Math.floor(734169 * 310 / scale))
+  assert.equal(pnl.today, pnl.value + sale.delta - Math.floor(734100 * 310 / scale))
   assert.equal(pnl.profit, pnl.value + after.余额分 - 50000)
 })
 
@@ -131,11 +131,61 @@ test('同价往返及拆单不增加现金，清仓归零', () => {
   for (const price of [111, 289, 12001]) {
     const stat = makeBaseline()
     const quotes = [{ name:'测试', price, open:price }]
-    for (const [side,lots] of [['buy',10003],['sell',1000],['sell',9003]]) {
+    for (const [side,lots] of [['buy',10000],['sell',1000],['sell',9000]]) {
       const order = quoteTrade(stat, { coin:0, side, price, lots }, quotes)
       stat.经济 = walletAfter(stat, order, 1)
     }
     assert.ok(stat.经济.余额分 <= 50000)
     assert.deepEqual(stat.经济.交易.positions[0], { lots:0, cost:0 })
   }
+})
+
+test('按未取整金额检查一元，比例和全部按步长向下取整', () => {
+  for (const price of [1, 100, 303, 606, 9999, 10000, 12001]) {
+    const min = minimumBuy(price)
+    assert.ok(min >= 100 && min % 100 === 0 && min * price >= 100 * scale)
+    assert.ok((min - 100) * price < 100 * scale)
+    for (const balance of [0, 99, 100, 50000]) for (const part of [1,2,3,4]) {
+      const qty = buyPortion(balance, price, part)
+      const budget = balance * part * scale / 4
+      assert.ok(qty % 100 === 0 && qty * price <= budget && (qty + 100) * price > budget)
+    }
+  }
+  const order = lots => quoteTrade(makeBaseline(), { coin:0, side:'buy', price:303, lots }, [{price:303,open:303}])
+  assert.throws(() => order(3300), /至少买入/) // ¥0.9999
+  assert.throws(() => order(3401), /两位/)
+  assert.equal(order(3400).delta, -104)
+})
+
+test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允许主动整仓清理，回退保留原仓', () => {
+  const stat = makeBaseline()
+  const position = { lots:734169, cost:21218 }
+  const receipt = { kind:'trade', coin:0, start:0, delta:-21218, orders:[], position,
+    trade:{ day:1, clock:'11:35', price:289, lots:734169, side:'buy', name:'跳糖', delta:-21218 },
+    endDay:1, endTime:'11:40' }
+  const replay = () => tick(stat,{data:{economy:receipt}}).set['/经济']
+  const wallet = replay()
+  assert.deepEqual(wallet.交易.positions[0],position)
+  const quotes = [{ name:'跳糖', price:330, open:330 }]
+  const baseline = makeBaseline()
+  baseline.经济 = wallet
+  const sell = (lots, extra={}) => prepareEconomy({ quotes, state:{ turn:2, variables:{stat_data:baseline} },
+    payload:{kind:'trade',side:'sell',price:330,coin:0,lots,turn:2,day:1,clock:baseline.时空.当前时间,balance:28782,...extra} })
+  assert.throws(() => sell(734168), /余仓/)
+  assert.throws(() => sell(1), /卖出不足/)
+  assert.equal(sell(734169).data.economy.delta, 24227)
+  assert.throws(() => sell(734169,{clearDust:true}))
+  assert.deepEqual(replay(),wallet)
+  baseline.经济 = structuredClone(wallet)
+  baseline.经济.交易.positions[0] = {lots:30,cost:1}
+  const before = structuredClone(baseline)
+  assert.throws(() => sell(30), /确认/)
+  assert.throws(() => sell(29,{clearDust:true}))
+  const clear = sell(30,{clearDust:true})
+  assert.match(clear.prompt,/到账¥0/)
+  const after = tick(baseline,clear).set['/经济']
+  assert.equal(after.余额分,28782)
+  assert.deepEqual(after.交易.positions[0],{lots:0,cost:0})
+  assert.deepEqual(tick(baseline,clear).set['/经济'],after)
+  assert.deepEqual(baseline,before)
 })

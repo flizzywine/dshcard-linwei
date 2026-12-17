@@ -91,13 +91,13 @@ export function prepareEconomy({ payload, state, quotes }) {
       || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
       || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
   if (payload.kind === 'trade') {
-    const fields = ['kind', 'coin', 'side', 'lots', 'price', 'turn', 'textVersion', 'day', 'clock', 'balance']
+    const fields = ['kind', 'coin', 'side', 'lots', 'price', 'clearDust', 'turn', 'textVersion', 'day', 'clock', 'balance']
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
     const receipt = quoteTrade(stat, payload, quotes)
     const { trade, delta, balance, endTime, endDay, minutes } = receipt
     const text = '我打开模拟交易页，以每枚' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '枚' + trade.name + '币。'
     return { text, data: { economy: receipt }, prompt: '【模拟交易已成交，只读】' + text +
-      (delta > 0 ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
+      (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
       '，持有该币' + units(receipt.position.lots) + '枚。耗时' + minutes + '分钟，止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
   }
   const receipt = quoteEconomy(stat, payload)
@@ -133,6 +133,15 @@ export function portfolio(stat, quotes) {
   const start = book.day === stat.时空.累计天数 ? book.start : profit - value + mark(positions, 'open')
   return { positions, value, profit, today: profit - start, start }
 }
+// 旧持仓仍以万分之一枚记账。买入步长为百分之一枚。
+const buyStep = scale / 100
+export function minimumBuy(price) {
+  return Math.ceil(100 * scale / (price * buyStep)) * buyStep
+}
+export function buyPortion(balance, price, quarters) {
+  const steps = BigInt(balance) * BigInt(scale) * BigInt(quarters) / (4n * BigInt(price) * BigInt(buyStep))
+  return Number(steps) * buyStep
+}
 export function quoteTrade(stat, draft, quotes) {
   const { coin, side, lots, price } = draft
   if (!Number.isInteger(coin) || coin < 0 || coin >= quotes.length ||
@@ -143,9 +152,16 @@ export function quoteTrade(stat, draft, quotes) {
   const { positions, start } = portfolio(stat, quotes)
   const held = positions[coin]
   if (!buy && lots > held.lots) throw Error('持仓不足')
-  // 扣款向上取分，入账向下取分。拒绝低于一分钱的成交。
+  if (buy && lots % buyStep) throw Error('买入最多两位小数')
+  if (buy && lots < minimumBuy(price)) throw Error('至少买入 ' + units(minimumBuy(price)) + ' 枚，成交额须满 ¥1')
+  // 扣款向上取分，入账向下取分。只有明确确认的整仓清理允许零到账。
   const amount = valueOfLots(lots, price)
-  if (!amount) throw Error('成交额至少一分')
+  const dust = !buy && lots === held.lots && !amount
+  if (dust && draft.clearDust !== true) throw Error('不足一分，请确认零到账清仓')
+  if (!dust && draft.clearDust !== undefined) throw Error('清仓条件已变化')
+  if (!amount && !dust) throw Error('卖出不足一分，请增加数量或选择全卖')
+  if (!buy && lots < held.lots && !valueOfLots(held.lots - lots, price))
+    throw Error('余仓不足一分，请减少卖出数量或选择全卖')
   const delta = buy ? -Math.ceil(lots * price / scale) : amount
   const balance = safe((stat.经济 || initialWallet).余额分 + delta)
   if (balance < 0) throw Error('余额不足')

@@ -17,13 +17,18 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
   const quotes = payload.quotes
   const trading = kind === 'trade'
   if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
+  const buy = side === 'buy'
   const lots = /^\d+(?:\.\d{0,4})?$/.test(amount) ? Number(amount.split('.')[0] + (amount.split('.')[1] || '').padEnd(4, '0')) : 0
   const draft = trading ? { kind, coin, lots, side, price: quotes[coin].price } : { kind, quantities, ids, hours }
+  const heldLots = wallet.交易?.positions?.[coin]?.lots || 0
+  if (trading && !buy && lots && lots === heldLots && !valueOfLots(lots, draft.price)) draft.clearDust = true
   let quote, warning
   try {
+    if (trading && buy && !/^\d+(?:\.\d{0,2})?$/.test(amount)) throw Error('买入最多两位小数')
     quote = trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
   } catch (err) {
-    warning = lots ? err.message : '请输入正数，最多四位小数'
+    warning = lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
+      heldLots ? '请输入正数，最多四位小数，或选择全卖' : '暂无持仓'
   }
   const locked = turnBusy || !isLatest || !!status || !ui.submitAction
   const button = (label, onClick, options = {}) => h('button', {
@@ -41,7 +46,7 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
     setError('')
   }
   const confirm = async () => {
-    if (pending.current || locked || !quote?.delta || quote.balance < 0) return
+    if (pending.current || locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0) return
     pending.current = true
     setStatus('正在提交…')
     setError('')
@@ -68,7 +73,7 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
     const { positions, value, profit, today } = portfolio(stat, quotes)
     const selected = quotes[coin]
     const held = positions[coin]
-    const buy = side === 'buy'
+    const minimum = units(minimumBuy(selected.price))
     const prices = selected.series[range]
     const low = Math.min(...prices), high = Math.max(...prices)
     const points = prices.map((v,i) => [i * 2, 61 - (v-low) * 56 / (high-low || 1)].join(',')).join(' ')
@@ -77,9 +82,9 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
     const group = (labels, active, change) => h('div', { className: 'lw-shifts' },
       labels.map((label,i) => button(label, () => change(i), { key: i, disabled: !!status, 'aria-pressed': active === i })))
     const portion = i => {
-      const max = buy ? BigInt(wallet.余额分) * BigInt(scale) / BigInt(selected.price) : BigInt(held.lots)
-      setAmount(units(Number(max * BigInt(i+1) / 4n)))
-      setError('')
+      const quantity = buy ? buyPortion(wallet.余额分, selected.price, i+1) : Math.floor(held.lots * (i+1) / 4)
+      setAmount(units(quantity))
+      setError(buy && !quantity ? '所选金额不足，至少买入 ' + minimum + ' 枚' : '')
     }
     return h('div', { className: 'lw-econ lw-market' },
       h('div', { className: 'lw-cash' },
@@ -99,13 +104,15 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
       row(selected.name + ' · ' + units(held.lots) + ' 枚', '成本 ' + yuan(held.cost)),
       row('市值 ' + yuan(valueOfLots(held.lots, selected.price)), '浮盈亏 ' + yuan(valueOfLots(held.lots, selected.price)-held.cost)),
       group(['买入','卖出'], buy ? 0 : 1, i => choose(() => tradeSide(i ? 'sell' : 'buy'))),
+      buy && row('最低买入 ' + minimum + ' 枚', '满 ¥1 · 最多两位小数'),
       h('input', { inputMode: 'decimal', 'aria-label': '交易数量', placeholder: '数量（枚）', value: amount, disabled: locked,
         onChange: e => { setAmount(e.target.value); setError('') } }),
-      group(['25%','50%','75%','全部'], -1, portion),
+      group(['25%','50%','75%',buy ? '全部' : '全卖'], -1, portion),
       quote && row('预计' + (buy?'支付':'到账') + yuan(Math.abs(quote.delta)), '剩余 ' + yuan(quote.balance)),
       quote && row('余 ' + units(quote.position.lots) + ' 枚', quote.minutes + ' 分钟'),
+      draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
       (error || (amount && warning)) && h('div', { role: 'alert' }, error || warning),
-      button(status || (turnBusy ? '等待本轮结算' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
+      button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
         { className: 'lw-confirm', disabled: locked || !quote }),
       h('details', null, h('summary', null, '交易记录 · 最近 50 笔'),
         ...(wallet.交易?.records || []).map((r,i) => h('div', { key:i, className:'lw-fill' },
@@ -146,6 +153,6 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
       h('div', { className: 'lw-shifts' },
         button('清空', clear, { disabled: locked || !quote.delta }),
         button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
-          className: 'lw-confirm', disabled: locked || !quote?.delta || quote.balance < 0,
+          className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0,
         }))))
 }
