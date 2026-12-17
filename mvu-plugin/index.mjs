@@ -37,7 +37,9 @@ export function apply(ctx) {
       const stat = await readTurnStatData(ctx.tavern, gameId, turn - 1)
       if (!stat?.时空?.当前时间) return ''
       const { gameTime } = readGameTimeInfo(stat)
-      return `本轮起点为${gameTime}。以正文结束时刻减去此起点填写本轮经过分钟，跨午夜加 1440 分钟。尚未发生的将来时间不计入。`
+      const cafe = !stat.关系?.当前阶段任务?.咖啡馆偶遇或约会 && Object.hasOwn(stat.时空, '咖啡馆交流')
+        ? '若本轮陈言和林微在咖啡馆内确实当面交流，即使途中相遇又离开，必须 set /时空/咖啡馆交流 为正文中能证明交流的连续原文短句（4字以上，不含引号）。仅经过、单方看见、微信、回忆、计划不填。' : ''
+      return `${cafe}本轮起点为${gameTime}。以正文结束时刻减去此起点填写本轮经过分钟，跨午夜加 1440 分钟。尚未发生的将来时间不计入。`
     },
   })
   registerLinweiPhoneModule(ctx)

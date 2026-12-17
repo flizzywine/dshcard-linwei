@@ -530,11 +530,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (11) + coManaged (4)
+  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (11) + coManaged (5)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
   assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 11)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 4)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 5)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
   const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与好感')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
@@ -1315,6 +1315,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(createLinweiMvuController().hideDirectoryFromForeground, true)
   assert.deepEqual(registeredCtrl.foregroundHidden, [
     '/时空/本轮经过分钟',
+    '/时空/咖啡馆交流',
     '/关系/当前阶段任务',
   ])
   for (const redundant of ['/生理周期', '/系统门控', '/关系/阶段索引', '/关系/阶段好感上限']) {
@@ -2532,7 +2533,7 @@ test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌�
   }
   const { $meta, ...time } = statData.时空
   assert.deepEqual(time, {
-    累计天数: 5, 星期: '周五', 当前时间: '17:50', 本轮经过分钟: 0, 时段: '傍晚',
+    累计天数: 5, 星期: '周五', 当前时间: '17:50', 本轮经过分钟: 0, 咖啡馆交流: '', 时段: '傍晚',
     主角位置: '玄关', 林微位置: '玄关', 林微在场状态: '同处一室',
   })
   assert.deepEqual(statData.关系, initialVariables.关系)

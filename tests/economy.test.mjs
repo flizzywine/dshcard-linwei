@@ -189,3 +189,14 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   assert.deepEqual(tick(baseline,clear).set['/经济'],after)
   assert.deepEqual(baseline,before)
 })
+
+test('途中在咖啡馆进店认出交谈可达成任务，仅经过或微信不计', () => {
+  const stat = makeBaseline({时空:{主角位置:'公司',林微位置:'街角咖啡馆'}})
+  const key = '/关系/当前阶段任务/咖啡馆偶遇或约会'
+  const delivery = prepare(stat,ride(4))
+  for (const story of ['经过咖啡馆，没进去。','林微坐在咖啡馆，给你发微信。','路过咖啡馆，只在门口停了停。'])
+    assert.equal(tick(stat,delivery,story).set[key],undefined)
+  const scene = '踏板车停在街角咖啡馆门口。\n推门进去，林微坐在那儿。她的视线移回你脸上，愣了两秒。“陈言？”'
+  assert.equal(tick(stat,delivery,scene).set[key],true)
+  assert.equal(tick(stat,delivery,'想象'+scene).set[key],undefined)
+})

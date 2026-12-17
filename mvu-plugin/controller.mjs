@@ -71,6 +71,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
   ],
   coManaged: [
+    '/时空/咖啡馆交流',
     '/时空/主角位置',
     '/时空/本轮经过分钟',
     '/关系/好感度',
@@ -87,6 +88,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
   '/时空/本轮经过分钟',
+  '/时空/咖啡馆交流',
   '/关系/当前阶段任务',
 ])
 
@@ -320,7 +322,15 @@ export function modulateAffectionProposal({ state, llmOperations = [], storyText
  * 3) 当当前阶段的全部硬任务（好感达标、同居天数达标、咖啡馆偶遇或约会）与软任务（LLM 语义判定）均达成时，
  *    自动晋升 /关系/阶段索引（1→2→3→4）。
  */
-export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay }) {
+export function witnessedCafeMeeting(text = '') {
+  // 旧档没有交流字段。仅兜底同一场景内进店、双方辨认并当面说话的明确描写。
+  return text.split(/\n-{3,}|\n#{1,4} /).some(scene =>
+    /咖啡[馆店屋].{0,40}[\s\S]{0,45}(?:推门进去|走进店里|进了店)/.test(scene) &&
+    /林微[^。]{0,30}(?:坐在|站在|抬头)[\s\S]{0,180}(?:你脸上|看着你|叫住你)[\s\S]{0,50}[“「]陈言/.test(scene) &&
+    !/回忆|想象|如果|梦见|视频通话/.test(scene))
+}
+
+export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay, cafeMeeting = false }) {
   const set = {}
   const signals = []
   const heroLoc = String(state?.时空?.主角位置 || '')
@@ -329,7 +339,7 @@ export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay
 
   const tasks = state?.关系?.当前阶段任务 || {}
   let cafeDone = Boolean(tasks.咖啡馆偶遇或约会)
-  if (!cafeDone && isTogether && heroLoc === '街角咖啡馆') {
+  if (!cafeDone && (cafeMeeting || (isTogether && heroLoc === '街角咖啡馆'))) {
     cafeDone = true
     set['/关系/当前阶段任务/咖啡馆偶遇或约会'] = true
     signals.push('达成阶段硬任务：街角咖啡馆偶遇/约会')
@@ -884,7 +894,14 @@ export function createLinweiMvuController() {
         })
       }
 
+      // 只接受本轮正文里的现场交流证据。临时字段不会随时间线延续。
+      const evidence = spaceObj?.咖啡馆交流
+      const cafeMeeting = witnessedCafeMeeting(ctx.storyText) || typeof evidence === 'string' && evidence.length >= 4 &&
+        ctx.storyText?.includes(evidence) && /咖啡[馆店屋]/.test(ctx.storyText)
+      if (Object.hasOwn(spaceObj, '咖啡馆交流')) set['/时空/咖啡馆交流'] = ''
+      else operations.push({ op:'add', path:'/时空/咖啡馆交流', value:'' })
       const stageRes = evaluateStagePromotion({
+        cafeMeeting,
         state: ctx.state,
         nextLinweiLoc: dailyRes.nextLinweiLoc,
         nextTime: timeRes.nextTime,
