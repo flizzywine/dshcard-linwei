@@ -1,5 +1,5 @@
 import { parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE, OPENING_PRESET_BOX, BOX_OPENING_STAT } from './controller.mjs'
-import { computeTextDigest, createTimelineStore, findSnapshotInArchive, readGameTimeInfo, resolveActiveTurn } from './timeline-store.mjs'
+import { computeTextDigest, createTimelineStore, findSnapshotInArchive, recordSnapshotInArchive, readGameTimeInfo, resolveActiveTurn } from './timeline-store.mjs'
 
 const plugin = 'linwei-mvu-controller'
 const name = 'appointments'
@@ -318,6 +318,40 @@ export function registerLinweiAppointmentsModule(ctx) {
       stage: Math.min(4, Math.max(1, Math.floor(Number(stat?.关系?.阶段索引) || 1))) }
   }
 
+  // 热更新会改写开场 initvar，令宿主按整段前缀计算的版本键失效。
+  // 备份只认相同开场故事、玩家输入和正文。忽略开场隐藏初始化，保留各轮顺序。
+  async function historyDigests(gameId, turn, previous) {
+    const digests = new Map()
+    let prefix = previous?.sourceDigest || ''
+    for (let from = (previous?.turn || 0) + 1; from <= turn; from += 100) {
+      const page = await tavern.readTranscript({ gameId, from, to: Math.min(turn, from + 99) })
+      if (!page?.rows) return new Map()
+      for (const row of page.rows) {
+        if (row.turn < from || row.turn > turn) continue
+        const raw = row.sourceText ?? row.text ?? ''
+        const text = row.greeting ? raw.replace(/<initvar>[\s\S]*?<\/initvar>/gi, '').trim() : raw
+        prefix = computeTextDigest(JSON.stringify([prefix, row.turn, row.role, text]))
+        if (row.role === 'assistant') digests.set(row.turn, prefix)
+      }
+    }
+    return digests
+  }
+
+  async function remember(gameId, turn, state) {
+    if (!tavern.readTranscript || !tavern.saveGameData || !state.sourceDigest) return
+    const data = await timeline.readGameData(gameId)
+    if (!data.calendarHistory && !state.items.some(i => i.kind === 'appointment')) return
+    // 前一轮版本键覆盖该楼及此前全部内容。正常推进只需读取新增楼层。
+    const prior = data.calendarHistory?.turns?.findLast(t => t.turn === turn - 1)
+    const previous = prior?.textVersion && prior.textVersion === await timeline.readTurnTextVersion(gameId, prior.turn) ? prior : null
+    const digest = (await historyDigests(gameId, turn, previous)).get(turn)
+    if (!digest || await timeline.readTurnTextVersion(gameId, turn) !== state.processed) return
+    data.calendarHistory = recordSnapshotInArchive(data.calendarHistory, {
+      turn, sourceDigest: digest, textVersion: state.processed, state,
+    })
+    await timeline.flushGameData(gameId)
+  }
+
   async function load(gameId, turn) {
     if (turn < 1) return
     const record = await tavern.readOutput({ gameId, turn, plugin, name })
@@ -331,8 +365,19 @@ export function registerLinweiAppointmentsModule(ctx) {
       }
       return load(gameId, record.turn - 1)
     }
-    if (record?.turn === turn || record?.value?.version >= 3) return record.value
+    if (record?.turn === turn) return record.value
     const data = await timeline.readGameData(gameId)
+    const lower = record?.turn || 0
+    if (tavern.readTranscript && data.calendarHistory?.turns?.some(t => t.turn > lower && t.turn <= turn)) {
+      try {
+        const digests = await historyDigests(gameId, turn)
+        const saved = await findSnapshotInArchive(data.calendarHistory, {
+          maxTurn: turn, minTurnExclusive: lower, readSourceDigest: t => digests.get(t),
+        })
+        if (saved && saved.state.sourceDigest === await timeline.readTurnSourceDigest(gameId, saved.turn)) return saved.state
+      } catch (error) { ctx.logger?.warn?.('读取日程备份失败', error) }
+    }
+    if (record?.value?.version >= 3) return record.value
     const legacy = await findSnapshotInArchive(data.appointmentsArchive, {
       maxTurn: turn, minTurnExclusive: record?.turn || 0,
       readSourceDigest: t => timeline.readTurnSourceDigest(gameId, t),
@@ -355,7 +400,9 @@ export function registerLinweiAppointmentsModule(ctx) {
     const signal = await tavern.versionSignal(anchor)
     if (signal.aborted) return
     const raw = await load(gameId, turn)
-    if (raw?.processed === textVersion && raw.processedTurn === turn) return
+    // 编辑开场也会重新通知末轮。已核对前缀和当轮正文的快照无需再请模型安排一次。
+    if (raw?.processedTurn === turn && (raw.processed === textVersion ||
+        (raw.sourceDigest && raw.sourceDigest === await timeline.readTurnSourceDigest(gameId, turn)))) return
     const now = await context(gameId, turn)
     const request = await tavern.getRequestContext({ gameId, turn })
     const previous = turn > 1 ? await tavern.getTurn({ gameId, turn: turn - 1 }) : null
@@ -382,6 +429,8 @@ export function registerLinweiAppointmentsModule(ctx) {
     state.processedTurn = turn
     state.traceSessionId = result?.traceSessionId
     await tavern.publishOutput({ gameId, turn, name, value: state })
+    try { await remember(gameId, turn, state) }
+    catch (error) { ctx.logger?.warn?.('写入日程备份失败', error) }
     await timeline.publishState({ gameId, channel: name, turn })
   }
 

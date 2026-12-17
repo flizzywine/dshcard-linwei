@@ -183,6 +183,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   assert.throws(() => sell(29,{clearDust:true}))
   const clear = sell(30,{clearDust:true})
   assert.match(clear.prompt,/到账¥0/)
+  assert.match(clear.prompt,/该币已全部卖完，持仓为零。本次操作耗时1分钟，不代表持有时间/)
   const after = tick(baseline,clear).set['/经济']
   assert.equal(after.余额分,28782)
   assert.deepEqual(after.交易.positions[0],{lots:0,cost:0})

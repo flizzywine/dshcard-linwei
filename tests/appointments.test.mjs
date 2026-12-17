@@ -452,3 +452,41 @@ test('重生成细化约定只读上一版本，未确认的修改和取消都�
   await run(3)
   assert.deepEqual((await api.view()).appointments.map(i => [i.id, i.time]), [[id, undefined]])
 })
+
+test('热推只改开场 initvar 后宿主读不到原键，日程按完整对话恢复，改输入或改正文不能串用', async () => {
+  const { api, records, run, versions, calls } = host()
+  let saved
+  api.saveGameData = ({data}) => { saved = structuredClone(data) }
+  api.readGameData = () => ({marketSeed:12})
+  const rows = [
+    {role:'assistant',turn:1,greeting:true,sourceText:'玄关<initvar>旧</initvar>'},
+    {role:'user',turn:2,sourceText:'约钟楼'},
+    {role:'assistant',turn:2,sourceText:'前文'},
+    {role:'user',turn:3,sourceText:'取消'},
+    {role:'assistant',turn:3,sourceText:'确认'},
+  ]
+  api.readTranscript = ({from,to}) => ({rows:rows.filter(x=>x.turn>=from && x.turn<=to)})
+  api.getTurn = ({turn}) => ({textVersion:versions[turn],rawText:rows.find(x=>x.turn===turn && x.role==='assistant').sourceText})
+  await run(2)
+  assert.equal(saved.marketSeed,12)
+  api.runTask = async task => task.tools[0].execute({action:'cancel',confirmation:'确认',id:'event_1'})
+  await run(3)
+  records.clear()
+  versions[2]='fork-reloaded'
+  rows[0].sourceText='玄关<initvar>新增隐藏变量</initvar>'
+  assert.equal((await api.view()).appointments.length,0)
+  versions.pop()
+  assert.equal((await api.view()).appointments.length,1)
+  assert.match(await api.section({gameId:'a',turn:3}),/钟楼散步/)
+  await run(2)
+  assert.equal(calls.length,1,'同文换键不应再次请求日程模型')
+  assert.equal(records.size,0,'不补写历史输出')
+  rows[1].sourceText='不约'
+  assert.equal((await api.view()).appointments.length,0)
+  rows[1].sourceText='约钟楼'
+  rows[0].sourceText='其他开场'
+  assert.equal((await api.view()).appointments.length,0)
+  rows[0].sourceText='玄关'
+  rows[2].sourceText='另一版回复'
+  assert.equal((await api.view()).appointments.length,0)
+})
