@@ -82,7 +82,8 @@ export function quoteEconomy(stat, draft) {
   const end = startMinute(stat) + minutes
   const endTime = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':')
   const endDay = stat.时空.累计天数 + Math.floor(end / 1440)
-  return { kind, orders, items, minutes, delta, balance, endTime, endDay, destination: orders.at(-1)?.destination || '' }
+  const shipments = items.map(({name,count}) => ({ name, count, at: stat.时空.累计天数 * 1440 + startMinute(stat) + (['奶茶','草莓蛋糕'].includes(name) ? 30 : 1440) }))
+  return { kind, orders, items, minutes, delta, balance, endTime, endDay, ...(items.length ? {shipments} : {}), destination: orders.at(-1)?.destination || '' }
 }
 
 export function prepareEconomy({ payload, state, quotes }) {
@@ -90,6 +91,13 @@ export function prepareEconomy({ payload, state, quotes }) {
   if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
       || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
       || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+  if (payload.kind === 'gift') {
+    const receipt = giftQuote(stat, payload)
+    const text = '我当面把' + receipt.gift.name + '×' + receipt.gift.count + '递给林微，想送给她。' +
+      (payload.note.trim() ? '我说：' + JSON.stringify(payload.note.trim()) : '')
+    return { text, data:{ economy:receipt }, prompt:'【当面赠送尝试】' + text +
+      '该物品单价' + yuan(products[payload.product][1]) + '，林微不自动知道，不编价格。只写林微当场真实反应，她可以收下、拒绝或犹豫。写清物品、实际收下多少或未收，不代玩家决定。' }
+  }
   if (payload.kind === 'trade') {
     const fields = ['kind', 'coin', 'side', 'lots', 'price', 'clearDust', 'turn', 'textVersion', 'day', 'clock', 'balance']
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
@@ -112,7 +120,9 @@ export function prepareEconomy({ payload, state, quotes }) {
     : '我在网上下单买了' + list + '，确认付款。'
   const detail = orders.length
     ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
-    : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。'
+    : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。按游戏时间自动到货：' +
+      receipt.shipments.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') +
+      '。停在下单时，不写已收货、用途或赠送，林微不知道私人订单。'
   return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
 }
 
@@ -178,4 +188,67 @@ export function quoteTrade(stat, draft, quotes) {
   return { kind: 'trade', delta, balance, minutes, endTime, endDay: day + Math.floor(end/1440),
     orders: [], items: [], trade: { day, clock, name: q.name, side, price, lots, delta },
     position: positions[coin], coin, start }
+}
+
+// 只读取本分支前态。不从旧正文猜测订单，不把待收货计入可用量。
+export function arrivalLabel(at) {
+  const clock = [Math.floor(at / 60) % 24, at % 60].map(n => String(n).padStart(2, '0')).join(':')
+  return '第' + Math.floor(at / 1440) + '天 ' + clock
+}
+export function inventoryText(wallet) {
+  const book = wallet?.物品
+  if (!book) return ''
+  const list = field => products.flatMap(([name]) => book[field][name] ? [name + '×' + book[field][name]] : []).join('、') || '无'
+  return '陈言持有：' + list('owned') + '。林微已收：' + list('given') + '。已消耗：' + list('used') +
+    '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') || '无')
+}
+export function giftQuote(stat, { product, count, note }) {
+  if (!Number.isInteger(product) || product < 0 || product >= products.length ||
+      !Number.isSafeInteger(count) || count < 1 || typeof note !== 'string' || note.length > 100) throw Error('赠送参数无效')
+  const name = products[product][0]
+  if (count > (stat.经济?.物品?.owned?.[name] || 0)) throw Error('可赠数量不足')
+  if (!together(stat)) throw Error('请与林微当面赠送')
+  return { kind:'gift', gift:{ name, count }, orders:[], delta:0, balance:stat.经济.余额分 }
+}
+function together(stat) {
+  const t = stat.时空
+  return !!t.主角位置 && t.主角位置 === t.林微位置 && (!t.林微在场状态 || t.林微在场状态 === '同处一室')
+}
+export function inventoryAfter(stat, receipt, day, clock, facts, story = '') {
+  const old = stat.经济?.物品
+  if (!old && !receipt?.shipments) return
+  const book = { owned:{...old?.owned}, given:{...old?.given}, used:{...old?.used}, pending:[], feedback:[] }
+  const now = day * 1440 + startMinute({ 时空:{当前时间:clock} })
+  const gift = receipt?.gift
+  const seen = new Set()
+  let transferred = false
+  for (const line of String(facts || '').split(/[；;\n]/)) {
+    const [action, name, raw, proof] = line.trim().split('|').map(x => x.trim())
+    const count = Number(raw)
+    const giving = action === '收下'
+    if (!products.some(([n]) => n === name) || seen.has(action + name) || !Number.isSafeInteger(count) ||
+        count < 1 || !(book.owned[name] >= count) || !proof || proof.length < 2 || !story.includes(proof)) continue
+    if (gift && (!giving || name !== gift.name || count > gift.count)) continue
+    if (giving ? !together(stat) : action !== '消耗') continue
+    seen.add(action + name)
+    book.owned[name] -= count
+    const target = giving ? book.given : book.used
+    target[name] = safe((target[name] || 0) + count)
+    if (giving) transferred = true
+    book.feedback.push((giving ? '林微收下 ' : '已消耗 ') + name + ' × ' + count)
+  }
+  if (gift && !transferred) book.feedback.push('未确认收下，仍由你持有')
+  // 本轮结束才到货的物品从下一轮起可送。
+  for (const item of [...(old?.pending || []), ...(receipt?.shipments || [])]) {
+    const { name, count, at } = item
+    if (at > now) {
+      const same = book.pending.find(row => row.name === name && row.at === at)
+      if (same) same.count = safe(same.count + count)
+      else book.pending.push({...item})
+    } else {
+      book.owned[name] = safe((book.owned[name] || 0) + count)
+      book.feedback.push('已到货 ' + name + ' × ' + count)
+    }
+  }
+  return book
 }

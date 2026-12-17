@@ -12,26 +12,30 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const pending = useRef(false)
-  const request = useRef(null)
+  const request = useRef(cache.requests?.[kind] || null)
   const lastName = wallet.交易?.records?.[0]?.name
   const [coin, select] = useDraft('coin', Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
   const [side, tradeSide] = useDraft('side', 'buy')
   const [range, setRange] = useDraft('range', 0)
   const [amount, setAmount] = useDraft('amount', '')
+  const gifting = kind === 'gift'
+  const [product, selectProduct] = useState(-1)
+  const [count, setCount] = useState(1)
+  const [note, setNote] = useState('')
   const quotes = payload.quotes
   const trading = kind === 'trade'
   if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
   const buy = side === 'buy'
   const lots = /^\d+(?:\.\d{0,4})?$/.test(amount) ? Number(amount.split('.')[0] + (amount.split('.')[1] || '').padEnd(4, '0')) : 0
-  const draft = trading ? { kind, coin, lots, side, price: quotes[coin].price } : { kind, quantities, ids, hours }
+  const draft = gifting ? {kind,product,count,note} : trading ? { kind, coin, lots, side, price: quotes[coin].price } : shop ? { kind, quantities } : { kind, ids, hours }
   const heldLots = wallet.交易?.positions?.[coin]?.lots || 0
   if (trading && !buy && lots && lots === heldLots && !valueOfLots(lots, draft.price)) draft.clearDust = true
   let quote, warning
   try {
     if (trading && buy && !/^\d+(?:\.\d{0,2})?$/.test(amount)) throw Error('买入最多两位小数')
-    quote = trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
+    quote = gifting ? giftQuote(stat,draft) : trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
   } catch (err) {
-    warning = lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
+    warning = gifting ? err.message : lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
       heldLots ? '请输入正数，最多四位小数，或选择全卖' : '暂无持仓'
   }
   const locked = turnBusy || !isLatest || !!status || !ui.submitAction
@@ -44,19 +48,21 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   }
   const change = (i, step) => setQuantities(quantities.map((n, j) => j === i ? n + step : n))
   const clear = () => {
-    setQuantities(products.map(() => 0))
+    if (shop) setQuantities(products.map(() => 0))
     setIds([])
     setHours(0)
     setError('')
   }
   const confirm = async () => {
-    if (pending.current || locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0) return
+    if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
     pending.current = true
     setStatus('正在提交…')
     setError('')
     try {
       const key = JSON.stringify(draft)
       if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
+      cache.requests ||= {}
+      cache.requests[kind] = request.current
       const result = await ui.submitAction({
         gameId, name: economyAction, requestId: request.current.id,
         payload: {
@@ -71,6 +77,30 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
       setError(err.message || '提交失败')
       setStatus('')
     }
+  }
+  if (gifting) {
+    const book = wallet.物品
+    const owned = products.map(([name]) => book?.owned[name] || 0)
+    return h('div', {className:'lw-econ lw-items'},
+      turnBusy && h('div',{role:'status'},'本轮结算中，以下为上轮物品'),
+      ...(turnBusy ? [] : book?.feedback || []).map((msg,i) => h('b',{key:i,role:'status'},msg)),
+      h('strong',null,'待收货 · 按游戏时间自动到货'),
+      ...(book?.pending.length ? book.pending.map((i,k) => h('div',{key:'p'+k}, i.name+' × '+i.count+' · '+arrivalLabel(i.at))) : ['暂无订单']),
+      h('strong',null,'我拥有的物品'),
+      !owned.some(Boolean) && '暂无物品，可前往网购',
+      ...products.map(([name],i) => owned[i] ? button(name+' × '+owned[i], () => {
+        selectProduct(i); setCount(1); setError('')
+      },{key:name,'aria-pressed':product===i}) : null),
+      product >= 0 && h('div',{className:'lw-checkout'},
+        h('div',{className:'lw-product'}, h('span',null,'送林微 · '+products[product][0]),h('span',null,'数量'),
+          button('−',()=>setCount(count-1),{disabled:locked || count<=1}),h('b',null,count),
+          button('+',()=>setCount(count+1),{disabled:locked || count>=owned[product]})),
+        h('input',{value:note,disabled:locked,placeholder:'附言（可选）',maxLength:100,onChange:e=>setNote(e.target.value)}),
+        h('span',null,'当面递出，林微收下后才扣除'),
+        (error || warning) && h('div',{role:'alert'},error || warning),
+        button(status || (turnBusy ? '等待本轮结算' : '确认赠送林微'),confirm,{className:'lw-confirm',disabled:locked || !quote})),
+      h('strong',null,'林微已收下'),
+      products.flatMap(([name]) => book?.given[name] ? [name+' × '+book.given[name]] : []).join('、') || '暂无')
   }
   if (trading) {
     const choose = fn => { fn(); setAmount(''); setError('') }
@@ -155,6 +185,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
       h('div', { className: 'lw-totals' },
         shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
         h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
+      shop && (quote.shipments?.map(i => h('div',{key:i.name},i.name+' × '+i.count+' · '+arrivalLabel(i.at)+' 到货')) || '奶茶、草莓蛋糕 30 分钟到货，其他商品 24 小时'),
       !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
       !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
       error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
@@ -162,6 +193,6 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
       h('div', { className: 'lw-shifts' },
         button('清空', clear, { disabled: locked || !quote.delta }),
         button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
-          className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0,
+          className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0,
         }))))
 }

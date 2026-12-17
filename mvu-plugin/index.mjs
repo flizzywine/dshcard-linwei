@@ -1,5 +1,5 @@
 import { market, marketSeed } from './market.mjs'
-import { createTimelineStore } from './timeline-store.mjs'
+import { createTimelineStore, resolveActiveTurn } from './timeline-store.mjs'
 import {
   createLinweiMvuController,
   LINWEI_MVU_FOREGROUND_HIDDEN,
@@ -9,7 +9,7 @@ import { readTurnStatData, readGameTimeInfo } from './timeline-store.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
 import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
-import { economyAction, prepareEconomy } from './economy.mjs'
+import { economyAction, prepareEconomy, inventoryText } from './economy.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
@@ -29,6 +29,17 @@ export function apply(ctx) {
   if (typeof ctx.tavern.registerWorldbookGate === 'function') {
     ctx.tavern.registerWorldbookGate(resolveLinweiWorldbookGate)
   }
+  ctx.tavern.turnSection?.({
+    name:'linwei-items', position:'after',
+    async text({gameId,turn,storyTurn}) {
+      const active = resolveActiveTurn({turn,storyTurn})
+      if (active < 2) return ''
+      const stat = await readTurnStatData(ctx.tavern,gameId,active - 1)
+      const items = inventoryText(stat?.经济)
+      return items ? '【本轮开始物品，只读】' + items +
+        '。按游戏时间自动到货，不得提前送达，到货轮结束后才能使用。玩家明确写出已吃喝或用完时，正文须简短写明陈言消耗的商品和数量。订单和余额是私人信息。未经陈言主动表示，不替他拆用、消耗或送出。只可当面转交已持有物品，如有转交写清名称、实际数量与是否收下；不重复送出或消耗。' : ''
+    },
+  })
   // 当前时间是 codeOnly，结算模型看不到起点，跨夜耗时需单独给出基准。
   ctx.tavern.settlementSection?.({
     name: 'linwei-clock',
@@ -39,7 +50,9 @@ export function apply(ctx) {
       const { gameTime } = readGameTimeInfo(stat)
       const cafe = !stat.关系?.当前阶段任务?.咖啡馆偶遇或约会 && Object.hasOwn(stat.时空, '咖啡馆交流')
         ? '若本轮陈言和林微在咖啡馆内确实当面交流，即使途中相遇又离开，必须 set /时空/咖啡馆交流 为正文中能证明交流的连续原文短句（4字以上，不含引号）。仅经过、单方看见、微信、回忆、计划不填。' : ''
-      return `${cafe}本轮起点为${gameTime}。以正文结束时刻减去此起点填写本轮经过分钟，跨午夜加 1440 分钟。尚未发生的将来时间不计入。`
+      const items = inventoryText(stat.经济)
+      const changes = items ? items + '。逐件核对本轮玩家输入和正文。先看陈言已消耗什么，再看林微当面收下什么，同轮可同时发生。玩家明确吃完、喝完且正文呈现结果（如空杯）也算消耗。必须合并为一次 set /物品去向，格式：消耗|商品全名|数量数字|正文证据；收下|商品全名|数量数字|正文证据。证据逐字摘录正文动作或结果，至少2字。仅填发生的项，勿算库存。拒绝、犹豫、借用、计划、历史、远程或未回应不填。' : ''
+      return `${changes}${cafe}本轮起点为${gameTime}。以正文结束时刻减去此起点填写本轮经过分钟，跨午夜加 1440 分钟。尚未发生的将来时间不计入。`
     },
   })
   registerLinweiPhoneModule(ctx)

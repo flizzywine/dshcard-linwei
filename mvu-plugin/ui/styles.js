@@ -260,7 +260,7 @@ const UNIFIED_CSS = `
   background: var(--bg-sub);
 }
 .lw-tab-btn {
-  grid-column: span 3;
+  grid-column: span 4;
   position: relative;
   appearance: none;
   border: 1px solid transparent;
@@ -289,7 +289,7 @@ const UNIFIED_CSS = `
 .lw-econ b { color: var(--emerald); }
 .lw-market { font-variant-numeric: tabular-nums; }
 .lw-market svg { display:block; width:100%; }
-.lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+.lw-items input, .lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
 .lw-market .lw-confirm { flex:none; padding:10px; }
 .lw-market summary { cursor:pointer; }
 .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }

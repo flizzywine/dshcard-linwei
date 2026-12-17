@@ -1,7 +1,7 @@
 // 《同居女友（林微）》纯文字 MVU 轻量程序控制模块（Single Source of Truth）
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
-import { walletAfter } from './economy.mjs'
+import { walletAfter, inventoryAfter } from './economy.mjs'
 
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
 export const VALID_SCENE_LOCATIONS = Object.freeze([
@@ -72,6 +72,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   ],
   coManaged: [
     '/时空/咖啡馆交流',
+    '/物品去向',
     '/时空/主角位置',
     '/时空/本轮经过分钟',
     '/关系/好感度',
@@ -89,6 +90,7 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
   '/时空/本轮经过分钟',
   '/时空/咖啡馆交流',
+  '/物品去向',
   '/关系/当前阶段任务',
 ])
 
@@ -867,6 +869,15 @@ export function createLinweiMvuController() {
         ctx = { ...ctx, state: { ...ctx.state, 时空: { ...ctx.state.时空, 主角位置: receipt.destination } } }
       }
       const wallet = walletAfter(ctx.baseline, receipt, timeRes.nextDay)
+      // 仅消费本轮操作。非空提议直接清空会被宿主判作 no-effect，保留轮次标记至下一轮。
+      const proposal = path => [...(ctx.toolOperations || []), ...(ctx.llmOperations || [])]
+        .findLast(op => normalizePointer(op.path) === path && typeof op.value === 'string')?.value
+      const handled = '已处理第' + ctx.turn + '轮'
+      const facts = proposal('/物品去向')
+      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText)
+      if (inventory) wallet.物品 = inventory
+      if (Object.hasOwn(ctx.state, '物品去向')) set['/物品去向'] = facts ? handled : ''
+      else if (inventory) operations.push({op:'add',path:'/物品去向',value:''})
       if (ctx.state.经济) set['/经济'] = wallet
       else operations.push({ op: 'add', path: '/经济', value: wallet })
       set['/时空/当前时间'] = timeRes.nextTime
@@ -895,10 +906,10 @@ export function createLinweiMvuController() {
       }
 
       // 只接受本轮正文里的现场交流证据。临时字段不会随时间线延续。
-      const evidence = spaceObj?.咖啡馆交流
+      const evidence = proposal('/时空/咖啡馆交流')
       const cafeMeeting = witnessedCafeMeeting(ctx.storyText) || typeof evidence === 'string' && evidence.length >= 4 &&
         ctx.storyText?.includes(evidence) && /咖啡[馆店屋]/.test(ctx.storyText)
-      if (Object.hasOwn(spaceObj, '咖啡馆交流')) set['/时空/咖啡馆交流'] = ''
+      if (Object.hasOwn(spaceObj, '咖啡馆交流')) set['/时空/咖啡馆交流'] = evidence ? handled : ''
       else operations.push({ op:'add', path:'/时空/咖啡馆交流', value:'' })
       const stageRes = evaluateStagePromotion({
         cafeMeeting,

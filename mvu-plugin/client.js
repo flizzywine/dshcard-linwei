@@ -1,13 +1,13 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, economy.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 8 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 打工 / 网购 / 炒币）
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 9 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 打工 / 网购 / 炒币 / 物品）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'a89e7613ee0d'
+    const CLIENT_REVISION = '7ae83b6d0cd8'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -93,7 +93,8 @@ window.__ModuleLoader__.load({
       const end = startMinute(stat) + minutes
       const endTime = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':')
       const endDay = stat.时空.累计天数 + Math.floor(end / 1440)
-      return { kind, orders, items, minutes, delta, balance, endTime, endDay, destination: orders.at(-1)?.destination || '' }
+      const shipments = items.map(({name,count}) => ({ name, count, at: stat.时空.累计天数 * 1440 + startMinute(stat) + (['奶茶','草莓蛋糕'].includes(name) ? 30 : 1440) }))
+      return { kind, orders, items, minutes, delta, balance, endTime, endDay, ...(items.length ? {shipments} : {}), destination: orders.at(-1)?.destination || '' }
     }
 
     function prepareEconomy({ payload, state, quotes }) {
@@ -101,6 +102,13 @@ window.__ModuleLoader__.load({
       if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
           || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
           || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+      if (payload.kind === 'gift') {
+        const receipt = giftQuote(stat, payload)
+        const text = '我当面把' + receipt.gift.name + '×' + receipt.gift.count + '递给林微，想送给她。' +
+          (payload.note.trim() ? '我说：' + JSON.stringify(payload.note.trim()) : '')
+        return { text, data:{ economy:receipt }, prompt:'【当面赠送尝试】' + text +
+          '该物品单价' + yuan(products[payload.product][1]) + '，林微不自动知道，不编价格。只写林微当场真实反应，她可以收下、拒绝或犹豫。写清物品、实际收下多少或未收，不代玩家决定。' }
+      }
       if (payload.kind === 'trade') {
         const fields = ['kind', 'coin', 'side', 'lots', 'price', 'clearDust', 'turn', 'textVersion', 'day', 'clock', 'balance']
         if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
@@ -123,7 +131,9 @@ window.__ModuleLoader__.load({
         : '我在网上下单买了' + list + '，确认付款。'
       const detail = orders.length
         ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
-        : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。'
+        : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。按游戏时间自动到货：' +
+          receipt.shipments.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') +
+          '。停在下单时，不写已收货、用途或赠送，林微不知道私人订单。'
       return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
     }
 
@@ -189,6 +199,69 @@ window.__ModuleLoader__.load({
       return { kind: 'trade', delta, balance, minutes, endTime, endDay: day + Math.floor(end/1440),
         orders: [], items: [], trade: { day, clock, name: q.name, side, price, lots, delta },
         position: positions[coin], coin, start }
+    }
+
+    // 只读取本分支前态。不从旧正文猜测订单，不把待收货计入可用量。
+    function arrivalLabel(at) {
+      const clock = [Math.floor(at / 60) % 24, at % 60].map(n => String(n).padStart(2, '0')).join(':')
+      return '第' + Math.floor(at / 1440) + '天 ' + clock
+    }
+    function inventoryText(wallet) {
+      const book = wallet?.物品
+      if (!book) return ''
+      const list = field => products.flatMap(([name]) => book[field][name] ? [name + '×' + book[field][name]] : []).join('、') || '无'
+      return '陈言持有：' + list('owned') + '。林微已收：' + list('given') + '。已消耗：' + list('used') +
+        '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') || '无')
+    }
+    function giftQuote(stat, { product, count, note }) {
+      if (!Number.isInteger(product) || product < 0 || product >= products.length ||
+          !Number.isSafeInteger(count) || count < 1 || typeof note !== 'string' || note.length > 100) throw Error('赠送参数无效')
+      const name = products[product][0]
+      if (count > (stat.经济?.物品?.owned?.[name] || 0)) throw Error('可赠数量不足')
+      if (!together(stat)) throw Error('请与林微当面赠送')
+      return { kind:'gift', gift:{ name, count }, orders:[], delta:0, balance:stat.经济.余额分 }
+    }
+    function together(stat) {
+      const t = stat.时空
+      return !!t.主角位置 && t.主角位置 === t.林微位置 && (!t.林微在场状态 || t.林微在场状态 === '同处一室')
+    }
+    function inventoryAfter(stat, receipt, day, clock, facts, story = '') {
+      const old = stat.经济?.物品
+      if (!old && !receipt?.shipments) return
+      const book = { owned:{...old?.owned}, given:{...old?.given}, used:{...old?.used}, pending:[], feedback:[] }
+      const now = day * 1440 + startMinute({ 时空:{当前时间:clock} })
+      const gift = receipt?.gift
+      const seen = new Set()
+      let transferred = false
+      for (const line of String(facts || '').split(/[；;\n]/)) {
+        const [action, name, raw, proof] = line.trim().split('|').map(x => x.trim())
+        const count = Number(raw)
+        const giving = action === '收下'
+        if (!products.some(([n]) => n === name) || seen.has(action + name) || !Number.isSafeInteger(count) ||
+            count < 1 || !(book.owned[name] >= count) || !proof || proof.length < 2 || !story.includes(proof)) continue
+        if (gift && (!giving || name !== gift.name || count > gift.count)) continue
+        if (giving ? !together(stat) : action !== '消耗') continue
+        seen.add(action + name)
+        book.owned[name] -= count
+        const target = giving ? book.given : book.used
+        target[name] = safe((target[name] || 0) + count)
+        if (giving) transferred = true
+        book.feedback.push((giving ? '林微收下 ' : '已消耗 ') + name + ' × ' + count)
+      }
+      if (gift && !transferred) book.feedback.push('未确认收下，仍由你持有')
+      // 本轮结束才到货的物品从下一轮起可送。
+      for (const item of [...(old?.pending || []), ...(receipt?.shipments || [])]) {
+        const { name, count, at } = item
+        if (at > now) {
+          const same = book.pending.find(row => row.name === name && row.at === at)
+          if (same) same.count = safe(same.count + count)
+          else book.pending.push({...item})
+        } else {
+          book.owned[name] = safe((book.owned[name] || 0) + count)
+          book.feedback.push('已到货 ' + name + ' × ' + count)
+        }
+      }
+      return book
     }
 
     // --- module: ui/styles.js ---
@@ -454,7 +527,7 @@ window.__ModuleLoader__.load({
       background: var(--bg-sub);
     }
     .lw-tab-btn {
-      grid-column: span 3;
+      grid-column: span 4;
       position: relative;
       appearance: none;
       border: 1px solid transparent;
@@ -483,7 +556,7 @@ window.__ModuleLoader__.load({
     .lw-econ b { color: var(--emerald); }
     .lw-market { font-variant-numeric: tabular-nums; }
     .lw-market svg { display:block; width:100%; }
-    .lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+    .lw-items input, .lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
     .lw-market .lw-confirm { flex:none; padding:10px; }
     .lw-market summary { cursor:pointer; }
     .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
@@ -2417,26 +2490,30 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = useState('')
       const [error, setError] = useState('')
       const pending = useRef(false)
-      const request = useRef(null)
+      const request = useRef(cache.requests?.[kind] || null)
       const lastName = wallet.交易?.records?.[0]?.name
       const [coin, select] = useDraft('coin', Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
       const [side, tradeSide] = useDraft('side', 'buy')
       const [range, setRange] = useDraft('range', 0)
       const [amount, setAmount] = useDraft('amount', '')
+      const gifting = kind === 'gift'
+      const [product, selectProduct] = useState(-1)
+      const [count, setCount] = useState(1)
+      const [note, setNote] = useState('')
       const quotes = payload.quotes
       const trading = kind === 'trade'
       if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
       const buy = side === 'buy'
       const lots = /^\d+(?:\.\d{0,4})?$/.test(amount) ? Number(amount.split('.')[0] + (amount.split('.')[1] || '').padEnd(4, '0')) : 0
-      const draft = trading ? { kind, coin, lots, side, price: quotes[coin].price } : { kind, quantities, ids, hours }
+      const draft = gifting ? {kind,product,count,note} : trading ? { kind, coin, lots, side, price: quotes[coin].price } : shop ? { kind, quantities } : { kind, ids, hours }
       const heldLots = wallet.交易?.positions?.[coin]?.lots || 0
       if (trading && !buy && lots && lots === heldLots && !valueOfLots(lots, draft.price)) draft.clearDust = true
       let quote, warning
       try {
         if (trading && buy && !/^\d+(?:\.\d{0,2})?$/.test(amount)) throw Error('买入最多两位小数')
-        quote = trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
+        quote = gifting ? giftQuote(stat,draft) : trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
       } catch (err) {
-        warning = lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
+        warning = gifting ? err.message : lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
           heldLots ? '请输入正数，最多四位小数，或选择全卖' : '暂无持仓'
       }
       const locked = turnBusy || !isLatest || !!status || !ui.submitAction
@@ -2449,19 +2526,21 @@ window.__ModuleLoader__.load({
       }
       const change = (i, step) => setQuantities(quantities.map((n, j) => j === i ? n + step : n))
       const clear = () => {
-        setQuantities(products.map(() => 0))
+        if (shop) setQuantities(products.map(() => 0))
         setIds([])
         setHours(0)
         setError('')
       }
       const confirm = async () => {
-        if (pending.current || locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0) return
+        if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
         pending.current = true
         setStatus('正在提交…')
         setError('')
         try {
           const key = JSON.stringify(draft)
           if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
+          cache.requests ||= {}
+          cache.requests[kind] = request.current
           const result = await ui.submitAction({
             gameId, name: economyAction, requestId: request.current.id,
             payload: {
@@ -2476,6 +2555,30 @@ window.__ModuleLoader__.load({
           setError(err.message || '提交失败')
           setStatus('')
         }
+      }
+      if (gifting) {
+        const book = wallet.物品
+        const owned = products.map(([name]) => book?.owned[name] || 0)
+        return h('div', {className:'lw-econ lw-items'},
+          turnBusy && h('div',{role:'status'},'本轮结算中，以下为上轮物品'),
+          ...(turnBusy ? [] : book?.feedback || []).map((msg,i) => h('b',{key:i,role:'status'},msg)),
+          h('strong',null,'待收货 · 按游戏时间自动到货'),
+          ...(book?.pending.length ? book.pending.map((i,k) => h('div',{key:'p'+k}, i.name+' × '+i.count+' · '+arrivalLabel(i.at))) : ['暂无订单']),
+          h('strong',null,'我拥有的物品'),
+          !owned.some(Boolean) && '暂无物品，可前往网购',
+          ...products.map(([name],i) => owned[i] ? button(name+' × '+owned[i], () => {
+            selectProduct(i); setCount(1); setError('')
+          },{key:name,'aria-pressed':product===i}) : null),
+          product >= 0 && h('div',{className:'lw-checkout'},
+            h('div',{className:'lw-product'}, h('span',null,'送林微 · '+products[product][0]),h('span',null,'数量'),
+              button('−',()=>setCount(count-1),{disabled:locked || count<=1}),h('b',null,count),
+              button('+',()=>setCount(count+1),{disabled:locked || count>=owned[product]})),
+            h('input',{value:note,disabled:locked,placeholder:'附言（可选）',maxLength:100,onChange:e=>setNote(e.target.value)}),
+            h('span',null,'当面递出，林微收下后才扣除'),
+            (error || warning) && h('div',{role:'alert'},error || warning),
+            button(status || (turnBusy ? '等待本轮结算' : '确认赠送林微'),confirm,{className:'lw-confirm',disabled:locked || !quote})),
+          h('strong',null,'林微已收下'),
+          products.flatMap(([name]) => book?.given[name] ? [name+' × '+book.given[name]] : []).join('、') || '暂无')
       }
       if (trading) {
         const choose = fn => { fn(); setAmount(''); setError('') }
@@ -2560,6 +2663,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-totals' },
             shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
             h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
+          shop && (quote.shipments?.map(i => h('div',{key:i.name},i.name+' × '+i.count+' · '+arrivalLabel(i.at)+' 到货')) || '奶茶、草莓蛋糕 30 分钟到货，其他商品 24 小时'),
           !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
           !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
           error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
@@ -2567,7 +2671,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-shifts' },
             button('清空', clear, { disabled: locked || !quote.delta }),
             button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
-              className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !draft.clearDust) || quote.balance < 0,
+              className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0,
             }))))
     }
 
@@ -3118,7 +3222,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
                   cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-          // 8 Tabs
+          // 9 Tabs
           h('div', { className: 'lw-tabs', role: 'tablist' },
             [
               ['overview', '概览'],
@@ -3129,6 +3233,7 @@ window.__ModuleLoader__.load({
               ['work', '打工'],
               ['shop', '网购'],
               ['trade', '炒币'],
+              ['gift', '物品'],
             ].map(([id, label]) => h('button', {
               key: id,
               type: 'button',
@@ -3167,7 +3272,7 @@ window.__ModuleLoader__.load({
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
                     ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                    : ['work', 'shop', 'trade'].includes(tab)
+                    : ['work', 'shop', 'trade', 'gift'].includes(tab)
                       ? data.时空?.当前时间
                         ? h(EconomyTab, {
                             key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),

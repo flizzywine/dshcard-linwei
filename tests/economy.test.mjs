@@ -43,7 +43,7 @@ test('伪造正文不结算，宿主分类覆盖经济子路径，旧局首次�
   delete stat.经济
   const action = prepare(stat, shop(4))
   assert.deepEqual(tick(stat, null, action.text + action.prompt).operations[0].value, initialWallet)
-  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...initialWallet, 余额分: 24200 } })
+  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...initialWallet, 余额分: 24200, 物品:{ owned:{}, given:{}, used:{}, feedback:[], pending:[{ name:'专业画笔套装', count:1, at:3600 }] } } })
 })
 
 test('同批三单固定、峰时加价、手选与批量互斥，后台提议的 111 分钟不重复叠加', () => {
@@ -199,4 +199,60 @@ test('途中在咖啡馆进店认出交谈可达成任务，仅经过或微信�
   const scene = '踏板车停在街角咖啡馆门口。\n推门进去，林微坐在那儿。她的视线移回你脸上，愣了两秒。“陈言？”'
   assert.equal(tick(stat,delivery,scene).set[key],true)
   assert.equal(tick(stat,delivery,'想象'+scene).set[key],undefined)
+})
+
+test('混单分时到货，待收货不能送，回退与重生成不多扣，拒收不转移', () => {
+  const stat = makeBaseline({时空:{当前时间:'23:45',主角位置:'客厅画架',林微位置:'客厅画架'}})
+  const cart = shop(0,2)
+  cart.quantities[4] = 1
+  const order = prepare(stat,cart)
+  assert.match(order.prompt,/第2天 00:15.*第2天 23:45/)
+  const advance = (baseline, playerAction, minutes, facts='', storyText='') => {
+    const state = {...structuredClone(baseline),物品去向:facts}
+    const {set} = createLinweiMvuController().tick({baseline,state,playerAction,storyText,
+      llmOperations:[{op:'replace',path:'/时空/本轮经过分钟',value:minutes},{op:'replace',path:'/物品去向',value:facts}],seededRandom:()=>({pick:a=>a[0]})})
+    return {...baseline,经济:set['/经济'],时空:{...baseline.时空,当前时间:set['/时空/当前时间'],累计天数:set['/时空/累计天数'] || baseline.时空.累计天数}}
+  }
+  const paid = advance(stat,order,29)
+  assert.equal(paid.经济.余额分,20600)
+  const gift = {kind:'gift',product:0,count:1,note:'尝尝？'}
+  assert.throws(()=>prepare(paid,gift))
+  const ready = advance(paid,null,1)
+  assert.deepEqual(ready.经济.物品.owned,{奶茶:2})
+  assert.equal(ready.经济.物品.pending.length,1)
+  for (const patch of [{count:0},{count:3},{count:1.5},{product:4},{product:10},{note:'a'.repeat(101)}])
+    assert.throws(()=>prepare(ready,{...gift,...patch}))
+  assert.throws(()=>prepare({...ready,时空:{...ready.时空,林微位置:'公司'}},gift))
+  const action = prepare(ready,gift)
+  const facts = '收下|奶茶|1|接过奶茶'
+  const accept = () => advance(ready,action,1,facts+'；'+facts,'林微接过奶茶。')
+  for (const denied of [advance(ready,action,1,facts,'她摆手拒绝。'),advance(ready,action,1),
+    advance(ready,action,1,'收下|奶茶|2|接过奶茶','接过奶茶')])
+    assert.equal(denied.经济.物品.owned.奶茶,2)
+  const accepted = accept()
+  assert.deepEqual(accepted,accept())
+  assert.equal(accepted.经济.物品.owned.奶茶,1)
+  assert.equal(accepted.经济.物品.given.奶茶,1)
+  assert.equal(ready.经济.物品.owned.奶茶,2)
+  const later = advance(accepted,null,1440,'消耗|奶茶|1|喝掉奶茶','我喝掉奶茶')
+  assert.deepEqual(later.经济.物品.owned,{奶茶:0,专业画笔套装:1})
+  assert.throws(()=>prepare(later,gift))
+  assert.equal(later.经济.余额分,20600)
+})
+
+test('同轮自用与赠送按件核销，不重放上轮语义，也不清空本轮有效提议触发宿主拒绝', () => {
+  const stat = makeBaseline({时空:{主角位置:'客厅画架',林微位置:'客厅画架'}})
+  stat.经济.物品 = {owned:{奶茶:2},given:{},used:{},pending:[]}
+  const facts = '消耗|奶茶|1|喝完一杯；收下|奶茶|1|接过另一杯'
+  const storyText = '我喝完一杯，林微接过另一杯。'
+  const run = llmOperations => createLinweiMvuController().tick({
+    baseline:stat, state:{...structuredClone(stat),物品去向:facts},turn:9,storyText,llmOperations,
+    seededRandom:()=>({pick:a=>a[0]})
+  }).set
+  const result = run([{op:'replace',path:'/stat_data/物品去向',value:facts}])
+  assert.equal(result['/物品去向'],'已处理第9轮')
+  assert.deepEqual(result['/经济'].物品.owned,{奶茶:0})
+  assert.deepEqual(result['/经济'].物品.given,{奶茶:1})
+  assert.deepEqual(result['/经济'].物品.used,{奶茶:1})
+  assert.deepEqual(run([])['/经济'].物品.owned,{奶茶:2})
 })

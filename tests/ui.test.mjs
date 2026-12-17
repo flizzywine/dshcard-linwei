@@ -310,7 +310,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
     crypto: globalThis.crypto,
   })
   const props = {
-    gameId: 'one', kind: 'shop', isLatest: true,
+    gameId: 'one', kind: 'shop', isLatest: true, cache: {},
     payload: { turn: 1, textVersion: 'abc', statData: { 时空: { 当前时间: '12:00', 累计天数: 1 } } },
     ui: { async submitAction(input) {
       calls.push(input)
@@ -331,6 +331,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   const submit = button('确认购买').onClick
   await Promise.all([submit(), submit()])
   assert.equal(calls.length, 1)
+  hooks.length = 0 // 切走再回来，重试仍应复用购物车和原请求号
   await button('确认购买').onClick()
   assert.equal(calls[0].requestId, calls[1].requestId)
   assert.equal(calls[0].payload.quantities[4], 1)
@@ -345,6 +346,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   await button('确认接单').onClick()
   assert.equal(calls[2].payload.kind, 'delivery')
   assert.equal(calls[2].payload.hours, 4)
+  assert.equal(calls[2].payload.quantities, undefined)
   assert.equal(calls[2].payload.ids.length, 0)
   hooks.length = 0
   props.kind = 'trade'

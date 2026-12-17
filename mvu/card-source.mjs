@@ -32,6 +32,7 @@ export const cardName = '同居女友（林微）· MVU'
 
 export const initialVariables = {
   经济: { ...initialWallet },
+  物品去向: '',
   时空: {
     累计天数: 1,
     星期: '周一',
