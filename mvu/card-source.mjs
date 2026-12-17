@@ -624,7 +624,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         regex_scripts: [
           {
             id: 'linwei-mvu-status-strip',
-            scriptName: '清理旧版状态块占位符（由一体化 5 页签插件视图渲染）',
+            scriptName: '清理旧版状态块占位符（由一体化状态栏渲染）',
             findRegex: '/\\n*<mvu-status\\s*\\/>/g',
             replaceString: '',
             placement: [2],

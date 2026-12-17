@@ -337,11 +337,13 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   assert.ok(button('已提交，等待结算').disabled)
   hooks.length = 0
   props.kind = 'delivery'
+  assert.ok(button('确认接单').disabled)
   button('1 小时').onClick()
   buttons.find(b => b.className === 'lw-route').onClick()
   assert.equal(button('1 小时')['aria-pressed'], false)
   button('4 小时').onClick()
-  await button('确认出发').onClick()
+  await button('确认接单').onClick()
+  assert.equal(calls[2].payload.kind, 'delivery')
   assert.equal(calls[2].payload.hours, 4)
   assert.equal(calls[2].payload.ids.length, 0)
 })

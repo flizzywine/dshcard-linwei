@@ -62,7 +62,8 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
         h('span', null, quantities[i]),
         button('+', () => change(i, 1), { 'aria-label': '增加' + name, disabled: locked || quantities[i] >= 99 })))
       : h('div', { className: 'lw-routes' },
-        h('div', null, '自选订单 · 可多选', batch[0].peak && h('b', null, '　高峰每单 +¥3')),
+        h('div', null, h('strong', null, '送外卖'), ' · 骑手接单赚配送费'),
+        h('div', null, '自选配送单（可多选）', batch[0].peak && h('b', null, ' 高峰每单 +¥3')),
         ...batch.map(o => button([
           h('span', { key: 'route' }, o.merchant + ' → ' + o.destination),
           h('b', { key: 'price' }, '+' + yuan(o.cents)),
@@ -76,12 +77,12 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
     h('div', { className: 'lw-checkout' },
       h('div', { className: 'lw-totals' },
         shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
-        h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '收入 ' + yuan(quote.delta))),
+        h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
       error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
         !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
       h('div', { className: 'lw-shifts' },
         button('清空', clear, { disabled: locked || !quote.delta }),
-        button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认出发'), confirm, {
+        button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
           className: 'lw-confirm', disabled: locked || !quote.delta || quote.balance < 0,
         }))))
 }

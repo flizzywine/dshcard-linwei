@@ -1,13 +1,13 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, economy.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 7 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 外卖 / 网购）
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 7 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 打工 / 网购）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '3b1f8bdc8ecc'
+    const CLIENT_REVISION = '7c0fa8a32749'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -2375,7 +2375,8 @@ window.__ModuleLoader__.load({
             h('span', null, quantities[i]),
             button('+', () => change(i, 1), { 'aria-label': '增加' + name, disabled: locked || quantities[i] >= 99 })))
           : h('div', { className: 'lw-routes' },
-            h('div', null, '自选订单 · 可多选', batch[0].peak && h('b', null, '　高峰每单 +¥3')),
+            h('div', null, h('strong', null, '送外卖'), ' · 骑手接单赚配送费'),
+            h('div', null, '自选配送单（可多选）', batch[0].peak && h('b', null, ' 高峰每单 +¥3')),
             ...batch.map(o => button([
               h('span', { key: 'route' }, o.merchant + ' → ' + o.destination),
               h('b', { key: 'price' }, '+' + yuan(o.cents)),
@@ -2389,12 +2390,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-checkout' },
           h('div', { className: 'lw-totals' },
             shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
-            h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '收入 ' + yuan(quote.delta))),
+            h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
           error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
             !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
           h('div', { className: 'lw-shifts' },
             button('清空', clear, { disabled: locked || !quote.delta }),
-            button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认出发'), confirm, {
+            button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
               className: 'lw-confirm', disabled: locked || !quote.delta || quote.balance < 0,
             }))))
     }
@@ -2951,7 +2952,7 @@ window.__ModuleLoader__.load({
               ['relation', '关系周期'],
               ['memory', '日程穿搭'],
               ['phone', '随身手机'],
-              ['delivery', '外卖'],
+              ['work', '打工'],
               ['shop', '网购'],
             ].map(([id, label]) => h('button', {
               key: id,
@@ -2991,11 +2992,11 @@ window.__ModuleLoader__.load({
                   ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
                   : tab === 'memory'
                     ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                    : tab === 'delivery' || tab === 'shop'
+                    : tab === 'work' || tab === 'shop'
                       ? data.时空?.当前时间
                         ? h(EconomyTab, {
                             key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
-                            ui, gameId, payload, kind: tab, isLatest, turnBusy,
+                            ui, gameId, payload, kind: tab === 'work' ? 'delivery' : 'shop', isLatest, turnBusy,
                           })
                         : h('div', { role: 'status' }, '等待本局时空初始化…')
                       : h(SlenderPhone, {

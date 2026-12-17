@@ -549,7 +549,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
           ['relation', '关系周期'],
           ['memory', '日程穿搭'],
           ['phone', '随身手机'],
-          ['delivery', '外卖'],
+          ['work', '打工'],
           ['shop', '网购'],
         ].map(([id, label]) => h('button', {
           key: id,
@@ -589,11 +589,11 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
                 ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                : tab === 'delivery' || tab === 'shop'
+                : tab === 'work' || tab === 'shop'
                   ? data.时空?.当前时间
                     ? h(EconomyTab, {
                         key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
-                        ui, gameId, payload, kind: tab, isLatest, turnBusy,
+                        ui, gameId, payload, kind: tab === 'work' ? 'delivery' : 'shop', isLatest, turnBusy,
                       })
                     : h('div', { role: 'status' }, '等待本局时空初始化…')
                   : h(SlenderPhone, {
