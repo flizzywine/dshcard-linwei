@@ -527,6 +527,29 @@ const boxGreeting = [
   '</initvar>',
 ].join('\n')
 
+// 复用相同时空的两套既有初始化，测试开场只改变情境，不额外发钱。
+const riderGreeting = [
+  '[打工测试] 晚高峰的最后一趟',
+  '',
+  '周五傍晚五点五十，合租第五天。你在玄关扣好骑手头盔，手机上跳出几张晚高峰配送单。门边靠着一幅裹好牛皮纸的画，横过来足有两臂宽。',
+  '',
+  '林微扶着画框，犹豫了一下才叫住你。“陈言，六点半能回来一趟吗？我约了车去送画，一个人抬不下楼。你要是赶不及，我现在就请司机上来帮忙。”',
+  '',
+  '她把压在画框底下的鞋带抽出来，给你让了条路。“别为了这个骑快车啊。”',
+  '', '<initvar>', JSON.stringify(boxVariables, null, 2), '</initvar>',
+].join('\n')
+
+const coinGreeting = [
+  '[炒币测试] 午饭前的五百块',
+  '',
+  '合租第五天，周五上午十一点三十五。你在客厅画架旁打开手机，模拟钱包里还剩五百块。五种虚构币的报价挤在一排，下面的曲线有的平缓，有的像被猫挠过。',
+  '',
+  '林微刚洗完画笔，拿着一支笔尖开叉的细勾线笔回来。“难怪刚才那根线怎么画都是两道。”她把笔尖蘸了点水，捻了捻，还是没拢住。',
+  '',
+  '她探头瞄了眼你手里的屏幕。“你吃饭前还要盯多久？我正准备煮面，你那份要一起下吗？”',
+  '', '<initvar>', JSON.stringify(fridayScheduleInitialVariables, null, 2), '</initvar>',
+].join('\n')
+
 function buildExternalClassification() {
   const map = {}
   for (const path of LINWEI_MVU_CLASSIFICATION.codeOnly) {
@@ -580,7 +603,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting],
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, riderGreeting, coinGreeting],
       mes_example: '',
       system_prompt: '',
       post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',

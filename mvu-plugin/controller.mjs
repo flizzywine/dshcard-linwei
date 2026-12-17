@@ -553,17 +553,21 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
   const normalizedOpeningId = String(openingId || '').trim()
   if (normalizedOpeningId === 'alternate:0') return OPENING_PRESET_AFTERNOON_PHONE
   if (normalizedOpeningId === 'alternate:1') return OPENING_PRESET_FRIDAY_SCHEDULE
-  if (normalizedOpeningId === 'alternate:2') return OPENING_PRESET_BOX
+  if (normalizedOpeningId === 'alternate:4') return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (normalizedOpeningId === 'alternate:2' || normalizedOpeningId === 'alternate:3') return OPENING_PRESET_BOX
   if (normalizedOpeningId === 'primary') return OPENING_PRESET_DEFAULT
 
   const idx = Number.isInteger(greetingIndex) ? greetingIndex : Number.isInteger(swipeId) ? swipeId : null
   if (idx === 1) return OPENING_PRESET_AFTERNOON_PHONE
   if (idx === 2) return OPENING_PRESET_FRIDAY_SCHEDULE
-  if (idx === 3) return OPENING_PRESET_BOX
+  if (idx === 5) return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (idx === 3 || idx === 4) return OPENING_PRESET_BOX
   if (idx === 0) return OPENING_PRESET_DEFAULT
 
   const src = String(rawText || text || '')
   if (src.trim()) {
+    if (src.includes('[打工测试] 晚高峰的最后一趟')) return OPENING_PRESET_BOX
+    if (src.includes('[炒币测试] 午饭前的五百块')) return OPENING_PRESET_FRIDAY_SCHEDULE
     if (src.includes('[日程测试] 周五傍晚·玄关的纸箱')) return OPENING_PRESET_BOX
     const hasDay4Afternoon = /(?:合租(?:已是)?第四天|第四天|第\s*4\s*天|周四下午|14:30)/.test(src)
     const hasOffice = /(?:公司工位|工位|写字楼|公司)/.test(src)

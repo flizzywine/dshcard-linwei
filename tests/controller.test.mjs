@@ -1610,7 +1610,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
 test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结构、无微信引用污染、initvar 与 DAG/作息完全自洽', () => {
   const card = buildMvuCard()
   assert.ok(Array.isArray(card.data.alternate_greetings), 'alternate_greetings 应为数组')
-  assert.equal(card.data.alternate_greetings.length, 3)
+  assert.equal(card.data.alternate_greetings.length, 5)
 
   // 默认第 1 号开场白 100% 保持原样且不含 <initvar>
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -1672,7 +1672,7 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
 
 test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：无微信引用污染、initvar 与 DAG/阶段/生理期完全自洽', () => {
   const card = buildMvuCard()
-  assert.equal(card.data.alternate_greetings.length, 3)
+  assert.equal(card.data.alternate_greetings.length, 5)
 
   // 校验第 1 号与第 2 号 100% 保持原样
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -2538,4 +2538,21 @@ test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌�
   assert.deepEqual(statData.关系, initialVariables.关系)
   assert.equal(statData.关系.阶段索引, 1)
   assert.equal(initialVariables.时空.累计天数, 1)
+})
+
+test('第 5、6 个经济测试开场沿用原有周五时空，旧开场顺序不变且空仓', () => {
+  const greetings = buildMvuCard().data.alternate_greetings
+  const init = i => JSON.parse(greetings[i].match(/<initvar>([\s\S]+?)<\/initvar>/)[1])
+  assert.match(greetings[2], /^\[日程测试\]/)
+  for (const [i, original, title, clock] of [[3,2,'[打工测试]','17:50'],[4,1,'[炒币测试]','11:35']]) {
+    assert.ok(greetings[i].startsWith(title))
+    const stat = init(i)
+    assert.deepEqual(stat, init(original))
+    assert.equal(stat.经济.余额分, 50000)
+    assert.equal(stat.经济.交易, undefined)
+    assert.equal(stat.时空.当前时间, clock)
+    const preset = detectLinweiOpeningPreset({ text:greetings[original] })
+    for (const choice of [{ text:greetings[i] },{ greetingIndex:i+1 },{ openingId:'alternate:'+i }])
+      assert.equal(detectLinweiOpeningPreset(choice), preset)
+  }
 })
