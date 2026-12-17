@@ -98,7 +98,8 @@ export function prepareEconomy({ payload, state, quotes }) {
     const text = '我打开模拟交易页，以每枚' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '枚' + trade.name + '币。'
     return { text, data: { economy: receipt }, prompt: '【模拟交易已成交，只读】' + text +
       (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
-      '，持有该币' + units(receipt.position.lots) + '枚。耗时' + minutes + '分钟，止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
+      (receipt.position.lots ? '，持有该币' + units(receipt.position.lots) + '枚。' : '，该币已全部卖完，持仓为零。') +
+      '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
   }
   const receipt = quoteEconomy(stat, payload)
   const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt

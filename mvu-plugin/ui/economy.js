@@ -1,8 +1,12 @@
-function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
+function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload, kind, isLatest, turnBusy }) {
+  function useDraft(key, initial) {
+    const [value, update] = useState(cache[key] ?? initial)
+    return [value, next => { cache[key] = next; update(next) }]
+  }
   const shop = kind === 'shop'
   const stat = payload.statData
   const wallet = stat.经济 || initialWallet
-  const [quantities, setQuantities] = useState(products.map(() => 0))
+  const [quantities, setQuantities] = useDraft('quantities', products.map(() => 0))
   const [ids, setIds] = useState([])
   const [hours, setHours] = useState(0)
   const [status, setStatus] = useState('')
@@ -10,10 +14,10 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
   const pending = useRef(false)
   const request = useRef(null)
   const lastName = wallet.交易?.records?.[0]?.name
-  const [coin, select] = useState(Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
-  const [side, tradeSide] = useState('buy')
-  const [range, setRange] = useState(0)
-  const [amount, setAmount] = useState('')
+  const [coin, select] = useDraft('coin', Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
+  const [side, tradeSide] = useDraft('side', 'buy')
+  const [range, setRange] = useDraft('range', 0)
+  const [amount, setAmount] = useDraft('amount', '')
   const quotes = payload.quotes
   const trading = kind === 'trade'
   if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
@@ -120,6 +124,9 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
           row(units(r.lots)+' × '+yuan(r.price), yuan(r.delta))))))
   }
   const batch = deliveryBatch(stat)
+  const deadline = stat.时空.累计天数 * 1440 + startMinute(stat) + quote.minutes
+  const risk = pendingAppointments.find(item => item.status !== 'completed' && item.timing !== 'overdue' &&
+    item.time && item.day * 1440 + scheduleMinute(item) <= deadline)
   return h('div', { className: 'lw-econ' },
     h('div', { className: 'lw-cash' },
       h('div', null, '可用余额', h('strong', null, yuan(wallet.余额分))),
@@ -148,6 +155,8 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
       h('div', { className: 'lw-totals' },
         shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
         h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
+      !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
+      !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
       error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
         !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
       h('div', { className: 'lw-shifts' },

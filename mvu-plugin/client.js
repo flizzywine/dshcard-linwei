@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'e05bd77605ea'
+    const CLIENT_REVISION = 'a89e7613ee0d'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -109,7 +109,8 @@ window.__ModuleLoader__.load({
         const text = '我打开模拟交易页，以每枚' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '枚' + trade.name + '币。'
         return { text, data: { economy: receipt }, prompt: '【模拟交易已成交，只读】' + text +
           (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
-          '，持有该币' + units(receipt.position.lots) + '枚。耗时' + minutes + '分钟，止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
+          (receipt.position.lots ? '，持有该币' + units(receipt.position.lots) + '枚。' : '，该币已全部卖完，持仓为零。') +
+          '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
       }
       const receipt = quoteEconomy(stat, payload)
       const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt
@@ -2402,11 +2403,15 @@ window.__ModuleLoader__.load({
     }
 
     // --- module: ui/economy.js ---
-    function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
+    function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload, kind, isLatest, turnBusy }) {
+      function useDraft(key, initial) {
+        const [value, update] = useState(cache[key] ?? initial)
+        return [value, next => { cache[key] = next; update(next) }]
+      }
       const shop = kind === 'shop'
       const stat = payload.statData
       const wallet = stat.经济 || initialWallet
-      const [quantities, setQuantities] = useState(products.map(() => 0))
+      const [quantities, setQuantities] = useDraft('quantities', products.map(() => 0))
       const [ids, setIds] = useState([])
       const [hours, setHours] = useState(0)
       const [status, setStatus] = useState('')
@@ -2414,10 +2419,10 @@ window.__ModuleLoader__.load({
       const pending = useRef(false)
       const request = useRef(null)
       const lastName = wallet.交易?.records?.[0]?.name
-      const [coin, select] = useState(Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
-      const [side, tradeSide] = useState('buy')
-      const [range, setRange] = useState(0)
-      const [amount, setAmount] = useState('')
+      const [coin, select] = useDraft('coin', Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
+      const [side, tradeSide] = useDraft('side', 'buy')
+      const [range, setRange] = useDraft('range', 0)
+      const [amount, setAmount] = useDraft('amount', '')
       const quotes = payload.quotes
       const trading = kind === 'trade'
       if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
@@ -2524,6 +2529,9 @@ window.__ModuleLoader__.load({
               row(units(r.lots)+' × '+yuan(r.price), yuan(r.delta))))))
       }
       const batch = deliveryBatch(stat)
+      const deadline = stat.时空.累计天数 * 1440 + startMinute(stat) + quote.minutes
+      const risk = pendingAppointments.find(item => item.status !== 'completed' && item.timing !== 'overdue' &&
+        item.time && item.day * 1440 + scheduleMinute(item) <= deadline)
       return h('div', { className: 'lw-econ' },
         h('div', { className: 'lw-cash' },
           h('div', null, '可用余额', h('strong', null, yuan(wallet.余额分))),
@@ -2552,6 +2560,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lw-totals' },
             shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
             h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
+          !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
+          !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
           error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
             !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
           h('div', { className: 'lw-shifts' },
@@ -2959,6 +2969,7 @@ window.__ModuleLoader__.load({
     }
 
     function UnifiedStatusBar({ ui, gameId, turn, settled }) {
+      const economyDrafts = useRef({})
       const [tab, setTab] = useState('overview')
       const [payload, setPayload] = useState(null)
       const [apptPayload, setApptPayload] = useState(null)
@@ -3024,6 +3035,8 @@ window.__ModuleLoader__.load({
         }
       }, [ui, gameId, turn, settled])
 
+      const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
+      if (economyDrafts.current.key !== draftKey) economyDrafts.current = { key: draftKey }
       if (!gameId) return null
 
       if (!payload || payload.unavailable) {
@@ -3158,6 +3171,7 @@ window.__ModuleLoader__.load({
                       ? data.时空?.当前时间
                         ? h(EconomyTab, {
                             key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+                            cache: economyDrafts.current, pendingAppointments,
                             ui, gameId, payload, kind: tab === 'work' ? 'delivery' : tab, isLatest, turnBusy,
                           })
                         : h('div', { role: 'status' }, '等待本局时空初始化…')

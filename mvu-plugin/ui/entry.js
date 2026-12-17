@@ -395,6 +395,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
 }
 
 function UnifiedStatusBar({ ui, gameId, turn, settled }) {
+  const economyDrafts = useRef({})
   const [tab, setTab] = useState('overview')
   const [payload, setPayload] = useState(null)
   const [apptPayload, setApptPayload] = useState(null)
@@ -460,6 +461,8 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
     }
   }, [ui, gameId, turn, settled])
 
+  const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
+  if (economyDrafts.current.key !== draftKey) economyDrafts.current = { key: draftKey }
   if (!gameId) return null
 
   if (!payload || payload.unavailable) {
@@ -594,6 +597,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
                   ? data.时空?.当前时间
                     ? h(EconomyTab, {
                         key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+                        cache: economyDrafts.current, pendingAppointments,
                         ui, gameId, payload, kind: tab === 'work' ? 'delivery' : tab, isLatest, turnBusy,
                       })
                     : h('div', { role: 'status' }, '等待本局时空初始化…')
