@@ -293,7 +293,7 @@ const UNIFIED_CSS = `
 .lw-market .lw-confirm { flex:none; padding:10px; }
 .lw-market summary { cursor:pointer; }
 .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
-.lw-tickers { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
+.lw-tickers { display:grid; grid-template-columns:repeat(auto-fit,minmax(64px,1fr)); gap:2px; }
 .lw-tickers button { padding:6px 0; font-size:10px; letter-spacing:-.3px; }
 .lw-tickers strong { display:block; margin:4px 0; font-weight:600; }
 .lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }

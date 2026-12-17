@@ -541,10 +541,10 @@ const riderGreeting = [
   '', '<initvar>', JSON.stringify(boxVariables, null, 2), '</initvar>',
 ].join('\n')
 
-const coinGreeting = [
-  '[炒币测试] 午饭前的五百块',
+const stockGreeting = [
+  '[炒股测试] 午饭前的五百块',
   '',
-  '合租第五天，周五上午十一点三十五。你在客厅画架旁打开手机，模拟钱包里还剩五百块。五种虚构币的报价挤在一排，下面的曲线有的平缓，有的像被猫挠过。',
+  '合租第五天，周五上午十一点三十五。你在客厅画架旁打开手机，模拟钱包里还剩五百块。游戏里的虚构股市全年24小时都能交易。安泰银行、鲜味食品、星海科技、云端智能和金鼎传媒的股价挤在一排，下面的曲线有的平缓，有的像被猫挠过。',
   '',
   '林微刚洗完画笔，拿着一支笔尖开叉的细勾线笔回来。“难怪刚才那根线怎么画都是两道。”她把笔尖蘸了点水，捻了捻，还是没拢住。',
   '',
@@ -605,7 +605,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, riderGreeting, coinGreeting],
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, riderGreeting, stockGreeting],
       mes_example: '',
       system_prompt: '',
       post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',

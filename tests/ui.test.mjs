@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { market } from '../mvu-plugin/market.mjs'
 import { buildMvuCard } from '../mvu/card-source.mjs'
 
 test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.json exports 配置', () => {
@@ -350,17 +351,31 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   assert.equal(calls[2].payload.ids.length, 0)
   hooks.length = 0
   props.kind = 'trade'
-  props.payload.quotes = [{ name:'浅湾', price:12000, open:11900, series:[[11900,12000],[11800,12000],[11700,12000]] }]
+  props.payload.quotes = [{ name:'安泰银行', price:12000, open:11900, series:[[11900,12000],[11800,12000],[11700,12000]] }]
   button('30日').onClick()
   button('卖出').onClick()
   button('全卖').onClick()
-  assert.ok(button('确认卖出浅湾').disabled)
+  assert.ok(button('确认卖出安泰银行').disabled)
   button('买入').onClick()
   button('全部').onClick()
   assert.equal(calls.length, 3)
-  const buy = button('确认买入浅湾').onClick
+  const buy = button('确认买入安泰银行').onClick
   await Promise.all([buy(), buy()])
   assert.equal(calls.length, 4)
   assert.equal(calls[3].payload.lots, 41600)
   assert.equal(calls[3].payload.price, 12000)
+
+  // 旧记录只有名称，打开面板应定位到原来的编号，保留万分位。
+  hooks.length = 0
+  props.cache = {}
+  props.payload.quotes = market(props.payload.statData, 42, true)
+  const book = { records: [{ name:'跳糖', side:'buy', lots:367085, price:289, delta:-10609 }],
+    positions: { 4:{ lots:367085, cost:10609 } } }
+  props.payload.statData.经济 = { 余额分:33220, 交易:book }
+  button('卖出').onClick()
+  button('全卖').onClick()
+  await button('确认卖出金鼎传媒').onClick()
+  assert.equal(calls[4].payload.coin, 4)
+  assert.equal(calls[4].payload.lots, 367085)
+  assert.equal(book.records[0].name, '跳糖')
 })

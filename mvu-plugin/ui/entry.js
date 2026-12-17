@@ -554,7 +554,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
           ['phone', '随身手机'],
           ['work', '打工'],
           ['shop', '网购'],
-          ['trade', '炒币'],
+          ['trade', '炒股'],
           ['gift', '物品'],
         ].map(([id, label]) => h('button', {
           key: id,

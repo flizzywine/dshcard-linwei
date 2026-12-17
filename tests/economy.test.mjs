@@ -78,14 +78,16 @@ test('按每单送达日归账，普通跨日也清零今日值，累计收入�
 })
 
 
-test('五币行情只依赖存档种子与时刻，跨年直达，历史止于报价，分叉沿用源种子', async () => {
+test('五股行情只依赖存档种子与时刻，跨年直达，历史止于报价，分叉沿用源种子', async () => {
   const data = {}
   const store = { readGameData: async () => data, flushGameData: async () => {} }
   const seed = await marketSeed(store, 'source')
   assert.equal(await marketSeed(store, 'fork'), seed)
   const stat = makeBaseline()
   const quotes = market(stat, seed, true)
-  assert.equal(quotes.length, 5)
+  assert.deepEqual(quotes.map(q => q.name), ['安泰银行', '鲜味食品', '星海科技', '云端智能', '金鼎传媒'])
+  assert.deepEqual(quotes.map(q => q.legacyName), ['浅湾', '青轨', '灯屿', '暮潮', '跳糖'])
+  assert.ok(quotes.every(q => q.profile))
   assert.notDeepEqual(quotes, market(stat, seed+1, true))
   for (const q of quotes) {
     assert.equal(q.series.length, 3)
@@ -99,7 +101,7 @@ test('五币行情只依赖存档种子与时刻，跨年直达，历史止于�
 test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分订单，重生成从前态重放', () => {
   const stat = makeBaseline({ 时空: { 当前时间:'23:59' } })
   delete stat.经济
-  const quotes = [{ name:'跳糖', price:289, open:300 }]
+  const quotes = [{ name:'金鼎传媒', price:289, open:300 }]
   const payload = { turn:3, textVersion:'v', day:1, clock:'23:59', balance:50000,
     kind:'trade', side:'buy', coin:0, price:289, lots:734100 }
   const prepare = patch => prepareEconomy({ payload:{ ...payload,...patch }, quotes,
@@ -108,6 +110,9 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
     { lots:0 },{ lots:-1 },{ lots:2.2 },{ lots:1e10 },{ lots:'123' },{ textVersion:'x' }])
     assert.throws(() => prepare(patch))
   const action = prepare({})
+  assert.match(action.text, /虚构股市里，以每股¥2.89买入73.41股金鼎传媒/)
+  assert.doesNotMatch(action.prompt, /币|枚/)
+  assert.equal(action.data.economy.trade.coin, 0)
   const result = tick(stat, action)
   assert.deepEqual(tick(stat, action), result)
   assert.equal(result.set['/时空/当前时间'], '00:04')
@@ -116,7 +121,7 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
   assert.equal(wallet.余额分, 28784)
   const next = makeBaseline({ 时空:{ 当前时间:'00:04', 累计天数:2 } })
   next.经济 = wallet
-  const current = [{ name:'跳糖', price:327, open:310 }]
+  const current = [{ name:'金鼎传媒', price:327, open:310 }]
   const sale = quoteTrade(next, { ...payload, price:327, side:'sell', lots:367084 }, current)
   const after = walletAfter(next, sale, 2)
   assert.equal(after.余额分, 40787)
@@ -166,7 +171,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   const replay = () => tick(stat,{data:{economy:receipt}}).set['/经济']
   const wallet = replay()
   assert.deepEqual(wallet.交易.positions[0],position)
-  const quotes = [{ name:'跳糖', price:330, open:330 }]
+  const quotes = [{ name:'金鼎传媒', price:330, open:330 }]
   const baseline = makeBaseline()
   baseline.经济 = wallet
   const sell = (lots, extra={}) => prepareEconomy({ quotes, state:{ turn:2, variables:{stat_data:baseline} },
@@ -183,7 +188,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   assert.throws(() => sell(29,{clearDust:true}))
   const clear = sell(30,{clearDust:true})
   assert.match(clear.prompt,/到账¥0/)
-  assert.match(clear.prompt,/该币已全部卖完，持仓为零。本次操作耗时1分钟，不代表持有时间/)
+  assert.match(clear.prompt,/该股已全部卖完，持仓为零。本次操作耗时1分钟，不代表持有时间/)
   const after = tick(baseline,clear).set['/经济']
   assert.equal(after.余额分,28782)
   assert.deepEqual(after.交易.positions[0],{lots:0,cost:0})

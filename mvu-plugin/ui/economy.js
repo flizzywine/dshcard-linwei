@@ -13,8 +13,9 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   const [error, setError] = useState('')
   const pending = useRef(false)
   const request = useRef(cache.requests?.[kind] || null)
-  const lastName = wallet.交易?.records?.[0]?.name
-  const [coin, select] = useDraft('coin', Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
+  const recordIndex = record => record?.coin ?? payload.quotes?.findIndex(q =>
+    q.name === record?.name || (q.legacyName && q.legacyName === record?.name))
+  const [coin, select] = useDraft('coin', Math.max(0, recordIndex(wallet.交易?.records?.[0]) ?? 0))
   const [side, tradeSide] = useDraft('side', 'buy')
   const [range, setRange] = useDraft('range', 0)
   const [amount, setAmount] = useDraft('amount', '')
@@ -118,40 +119,43 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
     const portion = i => {
       const quantity = buy ? buyPortion(wallet.余额分, selected.price, i+1) : Math.floor(held.lots * (i+1) / 4)
       setAmount(units(quantity))
-      setError(buy && !quantity ? '所选金额不足，至少买入 ' + minimum + ' 枚' : '')
+      setError(buy && !quantity ? '所选金额不足，至少买入 ' + minimum + ' 股' : '')
     }
     return h('div', { className: 'lw-econ lw-market' },
       h('div', { className: 'lw-cash' },
         h('div', null, '总资产', h('strong', null, yuan(value + wallet.余额分)), '可用 ' + yuan(wallet.余额分)),
         h('div', null, '持仓 ' + yuan(value), h('div', { style: tone(today) }, '今日 ' + yuan(today)),
           h('div', { style: tone(profit) }, '累计 ' + yuan(profit)))),
-      row('模拟现货 · 全天', '较零点 · ' + stat.时空.当前时间),
+      h('strong', null, '游戏虚构股市 · 全年24小时交易'),
+      row('小数股 · 次轮可卖', '较零点 · ' + stat.时空.当前时间),
       h('div', { className: 'lw-tickers' }, quotes.map(({ name, price, open }, i) =>
         button([name + (positions[i].lots ? ' •' : ''), h('strong', { key: 'p' }, yuan(price)), h('span', { key: 'd', style: tone(price-open) },
           (price>open?'+':'') + ((price/open-1)*100).toFixed(2)+'%')], () => choose(() => select(i)),
           { key: i, disabled: !!status, 'aria-pressed': i === coin }))),
+      row(selected.name, selected.profile),
       group(['分时','近7日','30日'], range, setRange),
-      h('svg', { viewBox: '0 0 240 66', role: 'img', 'aria-label': selected.name + '历史走势', style: tone(prices.at(-1)-prices[0]) },
+      h('svg', { viewBox: '0 0 240 66', role: 'img', 'aria-label': selected.name + '股价走势', style: tone(prices.at(-1)-prices[0]) },
         h('polygon', { points: '0,66 '+points+' 240,66', fill: 'currentColor', opacity: .1 }),
         h('polyline', { points, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 })),
       row('低 ' + yuan(low), ['过去24小时','过去7天','过去30天'][range], '高 ' + yuan(high)),
-      row(selected.name + ' · ' + units(held.lots) + ' 枚', '成本 ' + yuan(held.cost)),
+      row(selected.name + ' · ' + units(held.lots) + ' 股', '成本 ' + yuan(held.cost)),
       row('市值 ' + yuan(valueOfLots(held.lots, selected.price)), '浮盈亏 ' + yuan(valueOfLots(held.lots, selected.price)-held.cost)),
       group(['买入','卖出'], buy ? 0 : 1, i => choose(() => tradeSide(i ? 'sell' : 'buy'))),
-      buy && row('最低买入 ' + minimum + ' 枚', '满 ¥1 · 最多两位小数'),
-      h('input', { inputMode: 'decimal', 'aria-label': '交易数量', placeholder: '数量（枚）', value: amount, disabled: locked,
+      buy && row('最低买入 ' + minimum + ' 股', '满 ¥1 · 最多两位小数'),
+      h('input', { inputMode: 'decimal', 'aria-label': '交易股数', placeholder: '股数', value: amount, disabled: locked,
         onChange: e => { setAmount(e.target.value); setError('') } }),
       group(['25%','50%','75%',buy ? '全部' : '全卖'], -1, portion),
+      quote && row('锁定股价 ' + yuan(selected.price), '确认时成交'),
       quote && row('预计' + (buy?'支付':'到账') + yuan(Math.abs(quote.delta)), '剩余 ' + yuan(quote.balance)),
-      quote && row('余 ' + units(quote.position.lots) + ' 枚', quote.minutes + ' 分钟'),
+      quote && row('余 ' + units(quote.position.lots) + ' 股', quote.minutes + ' 分钟'),
       draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
       (error || (amount && warning)) && h('div', { role: 'alert' }, error || warning),
       button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
         { className: 'lw-confirm', disabled: locked || !quote }),
-      h('details', null, h('summary', null, '交易记录 · 最近 50 笔'),
+      h('details', null, h('summary', null, '成交记录 · 最近 50 笔'),
         ...(wallet.交易?.records || []).map((r,i) => h('div', { key:i, className:'lw-fill' },
-          row('第'+r.day+'天 '+r.clock, (r.side==='buy'?'买入':'卖出')+r.name),
-          row(units(r.lots)+' × '+yuan(r.price), yuan(r.delta))))))
+          row('第'+r.day+'天 '+r.clock, (r.side==='buy'?'买入':'卖出')+(quotes[recordIndex(r)]?.name || r.name)),
+          row(units(r.lots)+' 股 × '+yuan(r.price), yuan(r.delta))))))
   }
   const batch = deliveryBatch(stat)
   const deadline = stat.时空.累计天数 * 1440 + startMinute(stat) + quote.minutes

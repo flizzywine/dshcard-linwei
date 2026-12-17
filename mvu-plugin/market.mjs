@@ -1,11 +1,12 @@
 // 每层在相邻时间节点间插值。独立哈希直接寻址，不依赖上一次报价。
-const coins = [
-  // 名称、基准分、长周期、日内、短线、噪声
-  ['浅湾', 12000, .08, .02, .004, .001],
-  ['青轨', 4820, .43, .06, .015, .003],
-  ['灯屿', 2130, .18, .24, .04, .008],
-  ['暮潮', 928, .32, .12, .19, .015],
-  ['跳糖', 380, .50, .36, .26, .08],
+// 数组下标是存档中的固定持仓编号，旧成交仅有名称。
+const stocks = [
+  // 名称、基准分、长周期、日内、短线、噪声、旧名、业务与波动
+  ['安泰银行', 12000, .08, .02, .004, .001, '浅湾', '存款与贷款 · 波动较小'],
+  ['鲜味食品', 4820, .43, .06, .015, .003, '青轨', '零食与饮料 · 长线起伏较大'],
+  ['星海科技', 2130, .18, .24, .04, .008, '灯屿', '芯片设计 · 日内波动较大'],
+  ['云端智能', 928, .32, .12, .19, .015, '暮潮', 'AI 云服务 · 短线变化快'],
+  ['金鼎传媒', 380, .50, .36, .26, .08, '跳糖', '短剧制作与发行 · 波动剧烈'],
 ]
 function noise(key, n) {
   let x = key ^ Math.imul(n, 0x9e3779b1)
@@ -14,7 +15,7 @@ function noise(key, n) {
   return (x ^ x >>> 16) / 2147483648
 }
 function priceAt(seed, id, minute) {
-  const coin = coins[id]
+  const coin = stocks[id]
   let log = 0
   for (const [i, period] of [5760, 480, 35, 2].entries()) {
     const key = noise(seed, id * 4 + i) * 2147483648
@@ -28,11 +29,11 @@ export function market(stat, seed, history = false) {
   const [h,m] = stat.时空.当前时间.split(':').map(Number)
   const midnight = stat.时空.累计天数 * 1440
   const now = midnight + h * 60 + m
-  return coins.map(([name], id) => {
+  return stocks.map(([name, , , , , , legacyName, profile], id) => {
     const price = time => priceAt(seed, id, time)
     const series = history ? [1440, 10080, 43200].map(span =>
       Array.from({ length: 121 }, (_, i) => price(now - (120 - i) * span / 120))) : []
-    return { name, price: price(now), open: price(midnight), series }
+    return { name, legacyName, profile, price: price(now), open: price(midnight), series }
   })
 }
 

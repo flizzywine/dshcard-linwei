@@ -103,10 +103,11 @@ export function prepareEconomy({ payload, state, quotes }) {
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
     const receipt = quoteTrade(stat, payload, quotes)
     const { trade, delta, balance, endTime, endDay, minutes } = receipt
-    const text = '我打开模拟交易页，以每枚' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '枚' + trade.name + '币。'
-    return { text, data: { economy: receipt }, prompt: '【模拟交易已成交，只读】' + text +
+    const text = '我在游戏的虚构股市里，以每股' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '股' + trade.name + '。'
+    return { text, data: { economy: receipt }, prompt: '【虚构股票交易已成交，只读】' + text +
+      (quotes[receipt.coin].profile || '') + '。全年24小时交易，支持小数股，下一轮可卖。' +
       (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
-      (receipt.position.lots ? '，持有该币' + units(receipt.position.lots) + '枚。' : '，该币已全部卖完，持仓为零。') +
+      (receipt.position.lots ? '，持有该股' + units(receipt.position.lots) + '股。' : '，该股已全部卖完，持仓为零。') +
       '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
   }
   const receipt = quoteEconomy(stat, payload)
@@ -144,7 +145,7 @@ export function portfolio(stat, quotes) {
   const start = book.day === stat.时空.累计天数 ? book.start : profit - value + mark(positions, 'open')
   return { positions, value, profit, today: profit - start, start }
 }
-// 旧持仓仍以万分之一枚记账。买入步长为百分之一枚。
+// 旧持仓仍以万分之一股记账。买入步长为百分之一股。
 const buyStep = scale / 100
 export function minimumBuy(price) {
   return Math.ceil(100 * scale / (price * buyStep)) * buyStep
@@ -164,7 +165,7 @@ export function quoteTrade(stat, draft, quotes) {
   const held = positions[coin]
   if (!buy && lots > held.lots) throw Error('持仓不足')
   if (buy && lots % buyStep) throw Error('买入最多两位小数')
-  if (buy && lots < minimumBuy(price)) throw Error('至少买入 ' + units(minimumBuy(price)) + ' 枚，成交额须满 ¥1')
+  if (buy && lots < minimumBuy(price)) throw Error('至少买入 ' + units(minimumBuy(price)) + ' 股，成交额须满 ¥1')
   // 扣款向上取分，入账向下取分。只有明确确认的整仓清理允许零到账。
   const amount = valueOfLots(lots, price)
   const dust = !buy && lots === held.lots && !amount
@@ -186,7 +187,7 @@ export function quoteTrade(stat, draft, quotes) {
   const end = startMinute(stat) + minutes
   const endTime = [Math.floor(end/60)%24,end%60].map(n=>String(n).padStart(2,'0')).join(':')
   return { kind: 'trade', delta, balance, minutes, endTime, endDay: day + Math.floor(end/1440),
-    orders: [], items: [], trade: { day, clock, name: q.name, side, price, lots, delta },
+    orders: [], items: [], trade: { day, clock, coin, name: q.name, side, price, lots, delta },
     position: positions[coin], coin, start }
 }
 
