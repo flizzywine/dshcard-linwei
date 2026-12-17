@@ -259,7 +259,6 @@ const UNIFIED_CSS = `
   border-bottom: 1px solid var(--border);
   background: var(--bg-sub);
 }
-.lw-tab-btn:nth-child(n+5) { grid-column: span 4; }
 .lw-tab-btn {
   grid-column: span 3;
   position: relative;
@@ -288,6 +287,15 @@ const UNIFIED_CSS = `
 .lw-econ button[aria-pressed=true] { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
 .lw-econ button:disabled { opacity: .48; cursor: default; }
 .lw-econ b { color: var(--emerald); }
+.lw-market { font-variant-numeric: tabular-nums; }
+.lw-market svg { display:block; width:100%; }
+.lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+.lw-market .lw-confirm { flex:none; padding:10px; }
+.lw-market summary { cursor:pointer; }
+.lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
+.lw-tickers { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
+.lw-tickers button { padding:6px 0; font-size:10px; letter-spacing:-.3px; }
+.lw-tickers strong { display:block; margin:4px 0; font-weight:600; }
 .lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-cash { background: var(--bg-hero); border-radius: 10px; padding: 9px 11px; line-height: 1.6; }
 .lw-cash strong { display: block; font-size: 18px; color: var(--ink); }

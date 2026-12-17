@@ -1,3 +1,5 @@
+import { market, marketSeed } from './market.mjs'
+import { createTimelineStore } from './timeline-store.mjs'
 import {
   createLinweiMvuController,
   LINWEI_MVU_FOREGROUND_HIDDEN,
@@ -13,7 +15,11 @@ export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
 
 export function apply(ctx) {
-  ctx.tavern.registerPlayerAction?.({ name: economyAction, prepare: prepareEconomy })
+  ctx.tavern.registerPlayerAction?.({ name: economyAction, async prepare(input) {
+    if (input.payload.kind !== 'trade') return prepareEconomy(input)
+    const seed = await marketSeed(createTimelineStore(ctx.tavern), input.gameId)
+    return prepareEconomy({ ...input, quotes: market(input.state.variables.stat_data, seed) })
+  } })
   ctx.tavern.registerMvuController({
     ...createLinweiMvuController(),
     foregroundHidden: [...LINWEI_MVU_FOREGROUND_HIDDEN],

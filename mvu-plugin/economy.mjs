@@ -39,6 +39,15 @@ export function walletAfter(stat, receipt, nextDay) {
   }
   if (receipt) {
     wallet.余额分 += receipt.delta
+    if (receipt.trade) {
+      const { trade, position, coin, start, delta } = receipt
+      const book = wallet.交易 || {}
+      wallet.交易 = {
+        day: trade.day, start, flow: safe((book.flow || 0) + delta),
+        positions: { ...book.positions, [coin]: position },
+        records: [trade, ...(book.records || [])].slice(0, 50),
+      }
+    }
     let minute = startMinute(stat)
     for (const order of receipt.orders) {
       minute += order.minutes
@@ -76,11 +85,21 @@ export function quoteEconomy(stat, draft) {
   return { kind, orders, items, minutes, delta, balance, endTime, endDay, destination: orders.at(-1)?.destination || '' }
 }
 
-export function prepareEconomy({ payload, state }) {
+export function prepareEconomy({ payload, state, quotes }) {
   const stat = state.variables?.stat_data
   if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
       || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
       || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+  if (payload.kind === 'trade') {
+    const fields = ['kind', 'coin', 'side', 'lots', 'price', 'turn', 'textVersion', 'day', 'clock', 'balance']
+    if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
+    const receipt = quoteTrade(stat, payload, quotes)
+    const { trade, delta, balance, endTime, endDay, minutes } = receipt
+    const text = '我打开模拟交易页，以每枚' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '枚' + trade.name + '币。'
+    return { text, data: { economy: receipt }, prompt: '【模拟交易已成交，只读】' + text +
+      (delta > 0 ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
+      '，持有该币' + units(receipt.position.lots) + '枚。耗时' + minutes + '分钟，止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
+  }
   const receipt = quoteEconomy(stat, payload)
   const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt
   if (!delta || !Number.isSafeInteger(balance)) throw Error('请先选择订单或商品')
@@ -94,4 +113,52 @@ export function prepareEconomy({ payload, state }) {
     ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
     : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。'
   return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
+}
+
+export const scale = 10000
+export const units = n => String(n / scale)
+const safe = n => {
+  if (!Number.isSafeInteger(n)) throw Error('超出交易范围')
+  return n
+}
+export function valueOfLots(lots, price) {
+  return Math.floor(safe(lots * price) / scale)
+}
+export function portfolio(stat, quotes) {
+  const book = stat.经济?.交易 || {}
+  const positions = quotes.map((q,i) => book.positions?.[i] || { lots: 0, cost: 0 })
+  const mark = (list, field) => list.reduce((sum,p,i) => sum + valueOfLots(p.lots, quotes[i][field]), 0)
+  const value = mark(positions, 'price')
+  const profit = value + (book.flow || 0)
+  const start = book.day === stat.时空.累计天数 ? book.start : profit - value + mark(positions, 'open')
+  return { positions, value, profit, today: profit - start, start }
+}
+export function quoteTrade(stat, draft, quotes) {
+  const { coin, side, lots, price } = draft
+  if (!Number.isInteger(coin) || coin < 0 || coin >= quotes.length ||
+      !['buy','sell'].includes(side) || !Number.isSafeInteger(lots) || lots <= 0) throw Error('交易参数无效')
+  const q = quotes[coin]
+  if (price !== q.price) throw Error('报价已变化，请刷新')
+  const buy = side === 'buy'
+  const { positions, start } = portfolio(stat, quotes)
+  const held = positions[coin]
+  if (!buy && lots > held.lots) throw Error('持仓不足')
+  // 扣款向上取分，入账向下取分。拒绝低于一分钱的成交。
+  const amount = valueOfLots(lots, price)
+  if (!amount) throw Error('成交额至少一分')
+  const delta = buy ? -Math.ceil(lots * price / scale) : amount
+  const balance = safe((stat.经济 || initialWallet).余额分 + delta)
+  if (balance < 0) throw Error('余额不足')
+  const remaining = safe(held.lots + (buy ? lots : -lots))
+  safe(remaining * 20000)
+  const cost = buy ? safe(held.cost - delta) : Number(BigInt(held.cost) * BigInt(remaining) / BigInt(held.lots))
+  positions[coin] = { lots: remaining, cost }
+  const day = stat.时空.累计天数
+  const clock = stat.时空.当前时间
+  const minutes = 1 + price % 5
+  const end = startMinute(stat) + minutes
+  const endTime = [Math.floor(end/60)%24,end%60].map(n=>String(n).padStart(2,'0')).join(':')
+  return { kind: 'trade', delta, balance, minutes, endTime, endDay: day + Math.floor(end/1440),
+    orders: [], items: [], trade: { day, clock, name: q.name, side, price, lots, delta },
+    position: positions[coin], coin, start }
 }

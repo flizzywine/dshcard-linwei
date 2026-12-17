@@ -541,7 +541,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
               cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-      // 7 Tabs
+      // 8 Tabs
       h('div', { className: 'lw-tabs', role: 'tablist' },
         [
           ['overview', '概览'],
@@ -551,6 +551,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
           ['phone', '随身手机'],
           ['work', '打工'],
           ['shop', '网购'],
+          ['trade', '炒币'],
         ].map(([id, label]) => h('button', {
           key: id,
           type: 'button',
@@ -589,11 +590,11 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
               : tab === 'memory'
                 ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                : tab === 'work' || tab === 'shop'
+                : ['work', 'shop', 'trade'].includes(tab)
                   ? data.时空?.当前时间
                     ? h(EconomyTab, {
                         key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
-                        ui, gameId, payload, kind: tab === 'work' ? 'delivery' : 'shop', isLatest, turnBusy,
+                        ui, gameId, payload, kind: tab === 'work' ? 'delivery' : tab, isLatest, turnBusy,
                       })
                     : h('div', { role: 'status' }, '等待本局时空初始化…')
                   : h(SlenderPhone, {

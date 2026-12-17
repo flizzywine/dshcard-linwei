@@ -843,7 +843,7 @@ export function createLinweiMvuController() {
       // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
       const receipt = ctx.playerAction?.data?.economy
       const delivery = receipt?.kind === 'delivery'
-      const timeRes = delivery ? {
+      const timeRes = delivery || receipt?.kind === 'trade' ? {
         nextTime: receipt.endTime,
         nextDay: receipt.endDay,
         daysAdded: receipt.endDay - ctx.baseline.时空.累计天数,

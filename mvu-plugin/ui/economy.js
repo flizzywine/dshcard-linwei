@@ -9,8 +9,22 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
   const [error, setError] = useState('')
   const pending = useRef(false)
   const request = useRef(null)
-  const draft = { kind, quantities, ids, hours }
-  const quote = quoteEconomy(stat, draft)
+  const lastName = wallet.交易?.records?.[0]?.name
+  const [coin, select] = useState(Math.max(0, payload.quotes?.findIndex(q => q.name === lastName) ?? 0))
+  const [side, tradeSide] = useState('buy')
+  const [range, setRange] = useState(0)
+  const [amount, setAmount] = useState('')
+  const quotes = payload.quotes
+  const trading = kind === 'trade'
+  if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
+  const lots = /^\d+(?:\.\d{0,4})?$/.test(amount) ? Number(amount.split('.')[0] + (amount.split('.')[1] || '').padEnd(4, '0')) : 0
+  const draft = trading ? { kind, coin, lots, side, price: quotes[coin].price } : { kind, quantities, ids, hours }
+  let quote, warning
+  try {
+    quote = trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
+  } catch (err) {
+    warning = lots ? err.message : '请输入正数，最多四位小数'
+  }
   const locked = turnBusy || !isLatest || !!status || !ui.submitAction
   const button = (label, onClick, options = {}) => h('button', {
     type: 'button', onClick, disabled: locked, ...options,
@@ -27,7 +41,7 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
     setError('')
   }
   const confirm = async () => {
-    if (pending.current || locked || !quote.delta || quote.balance < 0) return
+    if (pending.current || locked || !quote?.delta || quote.balance < 0) return
     pending.current = true
     setStatus('正在提交…')
     setError('')
@@ -48,6 +62,55 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
       setError(err.message || '提交失败')
       setStatus('')
     }
+  }
+  if (trading) {
+    const choose = fn => { fn(); setAmount(''); setError('') }
+    const { positions, value, profit, today } = portfolio(stat, quotes)
+    const selected = quotes[coin]
+    const held = positions[coin]
+    const buy = side === 'buy'
+    const prices = selected.series[range]
+    const low = Math.min(...prices), high = Math.max(...prices)
+    const points = prices.map((v,i) => [i * 2, 61 - (v-low) * 56 / (high-low || 1)].join(',')).join(' ')
+    const tone = n => ({ color: n < 0 ? 'var(--rose)' : 'var(--emerald)' })
+    const row = (...children) => h('div', { className: 'lw-totals' }, children.map((text,i) => h('span', { key:i }, text)))
+    const group = (labels, active, change) => h('div', { className: 'lw-shifts' },
+      labels.map((label,i) => button(label, () => change(i), { key: i, disabled: !!status, 'aria-pressed': active === i })))
+    const portion = i => {
+      const max = buy ? BigInt(wallet.余额分) * BigInt(scale) / BigInt(selected.price) : BigInt(held.lots)
+      setAmount(units(Number(max * BigInt(i+1) / 4n)))
+      setError('')
+    }
+    return h('div', { className: 'lw-econ lw-market' },
+      h('div', { className: 'lw-cash' },
+        h('div', null, '总资产', h('strong', null, yuan(value + wallet.余额分)), '可用 ' + yuan(wallet.余额分)),
+        h('div', null, '持仓 ' + yuan(value), h('div', { style: tone(today) }, '今日 ' + yuan(today)),
+          h('div', { style: tone(profit) }, '累计 ' + yuan(profit)))),
+      row('模拟现货 · 全天', '较零点 · ' + stat.时空.当前时间),
+      h('div', { className: 'lw-tickers' }, quotes.map(({ name, price, open }, i) =>
+        button([name + (positions[i].lots ? ' •' : ''), h('strong', { key: 'p' }, yuan(price)), h('span', { key: 'd', style: tone(price-open) },
+          (price>open?'+':'') + ((price/open-1)*100).toFixed(2)+'%')], () => choose(() => select(i)),
+          { key: i, disabled: !!status, 'aria-pressed': i === coin }))),
+      group(['分时','近7日','30日'], range, setRange),
+      h('svg', { viewBox: '0 0 240 66', role: 'img', 'aria-label': selected.name + '历史走势', style: tone(prices.at(-1)-prices[0]) },
+        h('polygon', { points: '0,66 '+points+' 240,66', fill: 'currentColor', opacity: .1 }),
+        h('polyline', { points, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 })),
+      row('低 ' + yuan(low), ['过去24小时','过去7天','过去30天'][range], '高 ' + yuan(high)),
+      row(selected.name + ' · ' + units(held.lots) + ' 枚', '成本 ' + yuan(held.cost)),
+      row('市值 ' + yuan(valueOfLots(held.lots, selected.price)), '浮盈亏 ' + yuan(valueOfLots(held.lots, selected.price)-held.cost)),
+      group(['买入','卖出'], buy ? 0 : 1, i => choose(() => tradeSide(i ? 'sell' : 'buy'))),
+      h('input', { inputMode: 'decimal', 'aria-label': '交易数量', placeholder: '数量（枚）', value: amount, disabled: locked,
+        onChange: e => { setAmount(e.target.value); setError('') } }),
+      group(['25%','50%','75%','全部'], -1, portion),
+      quote && row('预计' + (buy?'支付':'到账') + yuan(Math.abs(quote.delta)), '剩余 ' + yuan(quote.balance)),
+      quote && row('余 ' + units(quote.position.lots) + ' 枚', quote.minutes + ' 分钟'),
+      (error || (amount && warning)) && h('div', { role: 'alert' }, error || warning),
+      button(status || (turnBusy ? '等待本轮结算' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
+        { className: 'lw-confirm', disabled: locked || !quote }),
+      h('details', null, h('summary', null, '交易记录 · 最近 50 笔'),
+        ...(wallet.交易?.records || []).map((r,i) => h('div', { key:i, className:'lw-fill' },
+          row('第'+r.day+'天 '+r.clock, (r.side==='buy'?'买入':'卖出')+r.name),
+          row(units(r.lots)+' × '+yuan(r.price), yuan(r.delta))))))
   }
   const batch = deliveryBatch(stat)
   return h('div', { className: 'lw-econ' },
@@ -83,6 +146,6 @@ function EconomyTab({ ui, gameId, payload, kind, isLatest, turnBusy }) {
       h('div', { className: 'lw-shifts' },
         button('清空', clear, { disabled: locked || !quote.delta }),
         button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
-          className: 'lw-confirm', disabled: locked || !quote.delta || quote.balance < 0,
+          className: 'lw-confirm', disabled: locked || !quote?.delta || quote.balance < 0,
         }))))
 }

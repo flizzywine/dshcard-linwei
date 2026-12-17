@@ -1,3 +1,4 @@
+import { market, marketSeed } from './market.mjs'
 // 《同居女友（林微）》随身手机模块（纯正文投影架构 · Single Source of Truth）
 // - 正文（当前对话分支的 transcript + 附着于各楼层的 inline media）是微信与朋友圈的唯一数据源；
 // - 右侧随身手机 UI 是当前分支的实时只读投影视图：重生成、回退、切版本、分叉、热推均天然 100% 一致；
@@ -2112,6 +2113,7 @@ export function registerLinweiPhoneModule(ctx) {
     if (!gameId) return
     return withGameLock(gameId, async () => {
       const head = await readTurnHead(gameId)
+      await marketSeed({ readGameData, flushGameData }, gameId)
       const settledTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : head.turn
       const resolvedTextVersion =
         normalizeTextVersion(textVersion) || (head.turn === settledTurn ? head.textVersion : null)
@@ -2199,6 +2201,7 @@ export function registerLinweiPhoneModule(ctx) {
           phone: state,
           context,
           ...(head.turn === 1 && resolvedTurn === 1 && !variables ? { openingPending: true } : {}),
+          quotes: statData?.时空?.当前时间 ? market(statData, await marketSeed({ readGameData, flushGameData }, gameId), true) : [],
           statData,
           turn: resolvedTurn || head.turn,
           latestTurn: head.turn,

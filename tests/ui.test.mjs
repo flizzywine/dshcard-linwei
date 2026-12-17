@@ -77,7 +77,7 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.equal(statusSections[0].title, '林微状态与手机')
   assert.equal(typeof statusSections[0].render, 'function')
 
-  // 校验一体化 7 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
+  // 校验一体化 8 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
   assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(12, minmax(0, 1fr))'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('width: min(320px, 100%);'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('height: 576px;'))
@@ -346,4 +346,19 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   assert.equal(calls[2].payload.kind, 'delivery')
   assert.equal(calls[2].payload.hours, 4)
   assert.equal(calls[2].payload.ids.length, 0)
+  hooks.length = 0
+  props.kind = 'trade'
+  props.payload.quotes = [{ name:'浅湾', price:12000, open:11900, series:[[11900,12000],[11800,12000],[11700,12000]] }]
+  button('30日').onClick()
+  button('卖出').onClick()
+  button('全部').onClick()
+  assert.ok(button('确认卖出浅湾').disabled)
+  button('买入').onClick()
+  button('全部').onClick()
+  assert.equal(calls.length, 3)
+  const buy = button('确认买入浅湾').onClick
+  await Promise.all([buy(), buy()])
+  assert.equal(calls.length, 4)
+  assert.equal(calls[3].payload.lots, 41666)
+  assert.equal(calls[3].payload.price, 12000)
 })
