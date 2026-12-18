@@ -140,7 +140,8 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   } catch (err) {
     warning = err.message
   }
-  const canAct = trading ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
+  const staged = shop || trading
+  const canAct = staged ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
   const locked = turnBusy || !isLatest || !!status || !canAct
   const button = (label, onClick, options = {}) => h('button', {
     type: 'button', onClick, disabled: locked, ...options,
@@ -159,10 +160,10 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   const confirm = async () => {
     if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
     pending.current = true
-    setStatus(trading ? '正在加入…' : '正在提交…')
+    setStatus(staged ? '正在加入…' : '正在提交…')
     setError('')
     try {
-      const key = JSON.stringify(trading ? [draft, payload.turn, payload.textVersion || null] : draft)
+      const key = JSON.stringify(staged ? [draft, payload.turn, payload.textVersion || null] : draft)
       if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
       cache.requests ||= {}
       cache.requests[kind] = request.current
@@ -173,11 +174,17 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
           day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
         },
       }
-      if (trading) {
-        const label = (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
-          ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
-          (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
-        if (!ui.stageAction({ ...action, label })) throw Error('交易单未加入输入框')
+      if (staged) {
+        const label = shop
+          ? '网购 · ' + quote.items.map(({ name, count }) => name + '×' + count).join('、') + ' · 实付 ' + yuan(-quote.delta)
+          : (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
+            ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
+            (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
+        if (shop) {
+          action.details = quote.items.map(({ name, cents, count }) =>
+            name + ' ' + yuan(cents) + ' × ' + count + ' = ' + yuan(cents * count)).join('、')
+        }
+        if (!ui.stageAction({ ...action, label })) throw Error(shop ? '购物单未加入输入框' : '交易单未加入输入框')
         pending.current = false
         setStatus('')
         return
@@ -378,11 +385,11 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
       shop && (quote.shipments?.map(i => h('div',{key:i.name},i.name+' × '+i.count+' · '+arrivalLabel(i.at)+' 到货')) || '奶茶、草莓蛋糕 30 分钟到货，其他商品 24 小时'),
       !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
       !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
-      error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
-        !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
+      error || quote.balance < 0 || !canAct ? h('div', { role: 'alert' },
+        !canAct ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
       h('div', { className: 'lw-shifts' },
         button('清空', clear, { disabled: locked || !quote.delta }),
-        button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
+        button(status || (turnBusy ? '等待本轮结算' : shop ? '将购物单加入输入框' : '确认接单'), confirm, {
           className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0,
         }))))
 }

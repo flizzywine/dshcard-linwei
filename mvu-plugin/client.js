@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'bc73daac48b9'
+    const CLIENT_REVISION = '9b3320a34a39'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -204,7 +204,9 @@ window.__ModuleLoader__.load({
         ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
         : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。按游戏时间自动到货：' +
           receipt.shipments.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') +
-          '。停在下单时，不写已收货、用途或赠送，林微不知道私人订单。'
+          '。本订单商品在到货轮结束后才可使用或转交。只提交购物单时，简短写完下单即可。' +
+          '同轮另有玩家的对白或动作时，照常承接当前场景和玩家回应，不必写等待配送。' +
+          '订单、价格和余额是私人信息，林微只知道她亲眼所见或陈言告诉她的内容。'
       return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
     }
 
@@ -2737,7 +2739,8 @@ window.__ModuleLoader__.load({
       } catch (err) {
         warning = err.message
       }
-      const canAct = trading ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
+      const staged = shop || trading
+      const canAct = staged ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
       const locked = turnBusy || !isLatest || !!status || !canAct
       const button = (label, onClick, options = {}) => h('button', {
         type: 'button', onClick, disabled: locked, ...options,
@@ -2756,10 +2759,10 @@ window.__ModuleLoader__.load({
       const confirm = async () => {
         if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
         pending.current = true
-        setStatus(trading ? '正在加入…' : '正在提交…')
+        setStatus(staged ? '正在加入…' : '正在提交…')
         setError('')
         try {
-          const key = JSON.stringify(trading ? [draft, payload.turn, payload.textVersion || null] : draft)
+          const key = JSON.stringify(staged ? [draft, payload.turn, payload.textVersion || null] : draft)
           if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
           cache.requests ||= {}
           cache.requests[kind] = request.current
@@ -2770,11 +2773,17 @@ window.__ModuleLoader__.load({
               day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
             },
           }
-          if (trading) {
-            const label = (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
-              ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
-              (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
-            if (!ui.stageAction({ ...action, label })) throw Error('交易单未加入输入框')
+          if (staged) {
+            const label = shop
+              ? '网购 · ' + quote.items.map(({ name, count }) => name + '×' + count).join('、') + ' · 实付 ' + yuan(-quote.delta)
+              : (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
+                ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
+                (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
+            if (shop) {
+              action.details = quote.items.map(({ name, cents, count }) =>
+                name + ' ' + yuan(cents) + ' × ' + count + ' = ' + yuan(cents * count)).join('、')
+            }
+            if (!ui.stageAction({ ...action, label })) throw Error(shop ? '购物单未加入输入框' : '交易单未加入输入框')
             pending.current = false
             setStatus('')
             return
@@ -2975,11 +2984,11 @@ window.__ModuleLoader__.load({
           shop && (quote.shipments?.map(i => h('div',{key:i.name},i.name+' × '+i.count+' · '+arrivalLabel(i.at)+' 到货')) || '奶茶、草莓蛋糕 30 分钟到货，其他商品 24 小时'),
           !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
           !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
-          error || quote.balance < 0 || !ui.submitAction ? h('div', { role: 'alert' },
-            !ui.submitAction ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
+          error || quote.balance < 0 || !canAct ? h('div', { role: 'alert' },
+            !canAct ? '请更新酒馆后刷新页面' : quote.balance < 0 ? '余额不足' : error) : null,
           h('div', { className: 'lw-shifts' },
             button('清空', clear, { disabled: locked || !quote.delta }),
-            button(status || (turnBusy ? '等待本轮结算' : shop ? '确认购买' : '确认接单'), confirm, {
+            button(status || (turnBusy ? '等待本轮结算' : shop ? '将购物单加入输入框' : '确认接单'), confirm, {
               className: 'lw-confirm', disabled: locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0,
             }))))
     }

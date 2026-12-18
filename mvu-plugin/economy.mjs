@@ -193,7 +193,9 @@ export function prepareEconomy({ payload, state, quotes }) {
     ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
     : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。按游戏时间自动到货：' +
       receipt.shipments.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') +
-      '。停在下单时，不写已收货、用途或赠送，林微不知道私人订单。'
+      '。本订单商品在到货轮结束后才可使用或转交。只提交购物单时，简短写完下单即可。' +
+      '同轮另有玩家的对白或动作时，照常承接当前场景和玩家回应，不必写等待配送。' +
+      '订单、价格和余额是私人信息，林微只知道她亲眼所见或陈言告诉她的内容。'
   return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
 }
 

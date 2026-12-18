@@ -289,7 +289,7 @@ test('随手拍回车只预览，重拍保留配文，取消不发送，确认�
   assert.deepEqual([state.plusView, state.snapDraft, state.snapCaption, sent.length], ['', '', '', 1])
 })
 
-test('经济页签本地取消不发送，余额不足拦截，提交防双击且失败重试复用请求号', async () => {
+test('网购与股票加入输入框，骑手接单仍直接提交且失败重试复用请求号', async () => {
   let mod, cursor = 0
   const hooks = [], buttons = [], fields = [], calls = [], staged = []
   const react = {
@@ -339,19 +339,28 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
     return fields.find(f => f['aria-label'] === name)
   }
   const fill = (name, value) => field(name).onChange({ target: { value } })
+  const stage = props.ui.stageAction
+  const shopConfirm = '将购物单加入输入框'
   button('增加连衣裙').onClick()
-  assert.ok(button('确认购买').disabled)
+  assert.ok(button(shopConfirm).disabled)
   button('清空').onClick()
   button('增加专业画笔套装').onClick()
+  button('增加奶茶').onClick()
+  button('增加奶茶').onClick()
+  delete props.ui.stageAction
+  assert.ok(button(shopConfirm).disabled)
+  props.ui.stageAction = stage
+  assert.equal(staged.length, 0)
+  await button(shopConfirm).onClick()
+  hooks.length = 0
+  await button(shopConfirm).onClick()
   assert.equal(calls.length, 0)
-  const submit = button('确认购买').onClick
-  await Promise.all([submit(), submit()])
-  assert.equal(calls.length, 1)
-  hooks.length = 0 // 切走再回来，重试仍应复用购物车和原请求号
-  await button('确认购买').onClick()
-  assert.equal(calls[0].requestId, calls[1].requestId)
-  assert.equal(calls[0].payload.quantities[4], 1)
-  assert.ok(button('已提交，等待结算').disabled)
+  assert.equal(staged[0].requestId, staged[1].requestId)
+  assert.equal(staged[0].payload.quantities[0], 2)
+  assert.equal(staged[0].payload.quantities[4], 1)
+  assert.equal(staged[0].label, '网购 · 奶茶×2、专业画笔套装×1 · 实付 ¥294')
+  assert.match(staged[0].details, /奶茶 ¥18 × 2 = ¥36/)
+  staged.length = 0
   hooks.length = 0
   props.kind = 'delivery'
   assert.ok(button('确认接单').disabled)
@@ -359,14 +368,25 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   buttons.find(b => b.className === 'lw-route').onClick()
   assert.equal(button('1 小时')['aria-pressed'], false)
   button('4 小时').onClick()
+  const submit = button('确认接单').onClick
+  await Promise.all([submit(), submit()])
+  assert.equal(calls.length, 1)
   await button('确认接单').onClick()
-  assert.equal(calls[2].payload.kind, 'delivery')
-  assert.equal(calls[2].payload.hours, 4)
-  assert.equal(calls[2].payload.quantities, undefined)
-  assert.equal(calls[2].payload.ids.length, 0)
+  assert.equal(calls[0].requestId, calls[1].requestId)
+  assert.equal(calls[1].payload.kind, 'delivery')
+  assert.equal(calls[1].payload.hours, 4)
+  assert.equal(calls[1].payload.quantities, undefined)
+  assert.equal(calls[1].payload.ids.length, 0)
+  assert.ok(button('已提交，等待结算').disabled)
   hooks.length = 0
   props.kind = 'trade'
   props.payload.quotes = [{ name:'安泰银行', price:12000, open:11900, series:[[11900,12000],[11800,12000],[11700,12000]] }]
+  const openStock = index => {
+    render()
+    buttons.find(b => b.className === 'lw-quote-row' && b.key === index)
+      .onClick({ currentTarget: { closest: () => null } })
+  }
+  openStock(0)
   button('30日').onClick()
   button('卖出').onClick()
   button('全卖').onClick()
@@ -389,15 +409,14 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   assert.equal(button('全部')['aria-pressed'], true)
   hooks.length = 0 // 切页后同一版本保留股数与金额
   assert.equal(field('交易股数').value, '4.16')
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 2)
   assert.equal(staged.length, 0)
-  const stage = props.ui.stageAction
   delete props.ui.stageAction
   assert.equal(button('将买入单加入输入框').disabled, true)
   props.ui.stageAction = stage
   await button('将买入单加入输入框').onClick()
   await button('将买入单加入输入框').onClick()
-  assert.equal(calls.length, 3) // 股票从输入框发送，持仓面板不调用 submitAction
+  assert.equal(calls.length, 2) // 股票从输入框发送，持仓面板不调用 submitAction
   assert.equal(staged[0].requestId, staged[1].requestId)
   assert.equal(staged[0].payload.lots, 41600)
   assert.equal(staged[0].payload.price, 12000)
@@ -410,6 +429,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   const book = { records: [{ name:'跳糖', side:'buy', lots:367085, price:289, delta:-10609 }],
     positions: { 4:{ lots:367085, cost:10609 } } }
   props.payload.statData.经济 = { 余额分:33220, 交易:book }
+  openStock(4)
   button('卖出').onClick()
   fill('目标到账', '1')
   assert.equal(Number(field('交易股数').value) > 0, true)
@@ -419,7 +439,7 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   button('全卖').onClick()
   assert.equal(field('交易股数').value, '36.7085')
   await button('将卖出单加入输入框').onClick()
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 2)
   assert.equal(staged[2].payload.coin, 4)
   assert.equal(staged[2].payload.lots, 367085)
   assert.equal(book.records[0].name, '跳糖')
