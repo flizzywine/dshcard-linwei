@@ -158,6 +158,7 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
   assert.match(action.prompt, /成交股数 73\.41 股，每股成交价 ¥2\.89/)
   assert.match(action.prompt, /实付 ¥212\.16，账户现金 ¥500 → ¥287\.84/)
   assert.match(action.prompt, /成交在第1天 23:59，本次操作 5 分钟，结束在第2天 00:04。持有时长未提供/)
+  assert.match(action.prompt, /市场全天交易，本单手续费为零/)
   assert.doesNotMatch(action.prompt, /模拟|虚构|游戏|钱包|币|枚/)
   assert.equal(action.data.economy.trade.coin, 0)
   const result = tick(stat, action)

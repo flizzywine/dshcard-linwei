@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '30a6a338b235'
+    const CLIENT_REVISION = 'd151ac3295f2'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -185,8 +185,9 @@ window.__ModuleLoader__.load({
           '成交后持有 ' + remaining + ' 股' + (receipt.position.lots ? '。' : '，已清仓。'),
           profit !== null && '本次卖出已实现' + (profit < 0 ? '亏损 ' : '收益 ') + yuan(Math.abs(profit)) + '。',
           '成交在第' + trade.day + '天 ' + trade.clock + '，本次操作 ' + minutes + ' 分钟，结束在第' + endDay + '天 ' + endTime + '。持有时长未提供。',
+          '市场全天交易，本单手续费为零。',
           profile && '公司业务 ' + profile.split(' · ')[0] + '。',
-          '承接玩家随这笔交易说的话或做的事，再延续眼前场景。角色可以略过数字，只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额和盈亏，部分资金买入不要写成全仓。操作分钟只描述本次操作。以结束时刻收笔，行情和账目由程序处理。',
+          '承接玩家随这笔交易说的话或做的事，再延续眼前场景。角色可以略过数字，只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额、盈亏和起止时间，部分资金买入不要写成全仓。操作分钟只描述本次操作，勿另估时长。以结束时刻收笔，行情和账目由程序处理。',
         ].filter(Boolean).join('\n')
         return { text, data: { economy: receipt }, prompt }
       }
