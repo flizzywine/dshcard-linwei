@@ -77,7 +77,7 @@ test('伪造正文不结算，宿主分类覆盖经济子路径，旧局首次�
   const action = prepare(stat, shop(4))
   const payroll = { throughDay: 1, lastCredit: null }
   assert.deepEqual(tick(stat, null, action.text + action.prompt).operations[0].value, { ...legacyWallet, 工资: payroll })
-  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...legacyWallet, 余额分: 24200, 工资: payroll, 物品:{ owned:{}, given:{}, used:{}, feedback:['网购已下单 专业画笔套装 × 1 · 实付 ¥258 · 余额 ¥242 · 5月9日 · 第2天自动收入背包'], pending:[{ name:'专业画笔套装', count:1, dueDay:2 }] } } })
+  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...legacyWallet, 余额分: 24200, 工资: payroll, 物品:{ owned:{}, given:{}, used:{}, feedback:['网购已下单 专业画笔套装 × 1 · 实付 ¥258 · 付款后余额 ¥242 · 5月9日 · 第2天自动收入背包'], pending:[{ name:'专业画笔套装', count:1, dueDay:2 }] } } })
 })
 
 test('热更新旧档保留未结算的原始资金和真实持仓历史', async () => {

@@ -139,8 +139,8 @@ test('跨日只将起始时钟交给结算，独立任务同时接收起止日�
   })
   await run(2)
   const payload = JSON.parse(calls[0].prompt)
-  assert.equal(payload.本轮开始, '第1天 19:34')
-  assert.equal(payload.本轮结束, '第2天 07:40')
+  assert.equal(payload.本轮开始, '5月8日 · 第1天 周一 19:34')
+  assert.equal(payload.本轮结束, '5月9日 · 第2天 07:40')
   const sections = []
   const { apply } = await import('../mvu-plugin/index.mjs')
   apply({ tavern: {
@@ -149,7 +149,7 @@ test('跨日只将起始时钟交给结算，独立任务同时接收起止日�
     settlementTool() { assert.fail('不应注册结算工具') },
   } })
   assert.deepEqual(sections.map(s => s.name), ['linwei-clock'])
-  assert.match(await sections[0].text({ gameId: 'a', turn: 2 }), /第1天 19:34/)
+  assert.match(await sections[0].text({ gameId: 'a', turn: 2 }), /第1天 周一 19:34/)
 })
 
 test('开局直接预览底稿，逐轮复用独立成员，仅加载当前任务，旧局不要求已有成员绑定', async () => {
@@ -230,7 +230,7 @@ test('各阶段五条生活安排均有四要素，正文仅见前三条，不�
     const state = draft(undefined, context)
     const prompt = reminder(state, context)
     assert.equal(state.items.length, 5)
-    assert.match(prompt, /周六｜/)
+    assert.match(prompt, /周六 上午｜/)
     state.items.forEach((item, index) => {
       assert.deepEqual(item.participants, ['林微'])
       assert.ok(item.location && item.title && item.period && !item.time && item.day)
@@ -280,7 +280,7 @@ test('日程工具增查改，个人计划和共同约定保留地点和参与�
   const view = await api.view()
   assert.deepEqual(view.appointments[0], { ...joint, timing: 'upcoming', draft: false, time: '16:20', weekday: '周二' })
   assert.equal(records.get('v2').value.items.find(i => i.id === joint.id).time, '17:00')
-  assert.match(await api.section({ gameId: 'a', turn: 4 }), /16:20 周二｜南门｜林微、陈言｜钟楼散步/)
+  assert.match(await api.section({ gameId: 'a', turn: 4 }), /周二 下午 16:20｜南门｜林微、陈言｜钟楼散步/)
 })
 
 test('新增临时活动必须有地点和人物，个人计划转为约定不可沿用未经确认的信息', () => {

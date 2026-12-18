@@ -78,7 +78,7 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
   assert.equal(typeof statusSections[0].render, 'function')
 
   // 校验面板和细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
-  assert.ok(mod.__test.UNIFIED_CSS.includes('repeat(12, minmax(0, 1fr))'))
+  assert.match(mod.__test.UNIFIED_CSS, /\.lw-tabs-primary\s*\{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\) minmax\(0, 1\.4fr\)/)
   assert.ok(mod.__test.UNIFIED_CSS.includes('width: min(320px, 100%);'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('height: 576px;'))
   assert.ok(mod.__test.UNIFIED_CSS.includes('.lw-iphone'))

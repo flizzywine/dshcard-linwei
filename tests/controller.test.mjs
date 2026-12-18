@@ -1932,7 +1932,7 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   // 5) 提示词规范校验：01_[mvu_update] 时空与移动 明确说明仅本轮、自动归零、用 set、严禁累加、快进时间差
   const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
   assert.ok(timeRuleEntry)
-  assert.match(timeRuleEntry.content, /仅表示本轮消耗的分钟数/)
+  assert.match(timeRuleEntry.content, /本轮实际消耗的整数分钟数/)
   assert.match(timeRuleEntry.content, /自动归零/)
   assert.match(timeRuleEntry.content, /set/)
   assert.match(timeRuleEntry.content, /严禁累加历史值/)
@@ -2228,7 +2228,9 @@ test('角色描述与全局场景回归：固定男主「陈言」、保留玩�
   assert.match(desc, /陈言的发言与行动由玩家决定/)
   assert.doesNotMatch(desc, /\{\{user\}\}\s*扮演/, '禁止出现 {{user}} 扮演，避免替换为默认「你」后与前文冲突')
   assert.doesNotMatch(desc, /代替\s*\{\{user\}\}/, '禁止出现代替{{user}}，避免替换为默认「你」后语义冲突')
-  assert.doesNotMatch(JSON.stringify(card), /\{\{user\}\}/, '卡片产物中不应残留易与「你」冲突的 {{user}} 模板')
+  const { mes_example, ...cardFields } = card.data
+  assert.doesNotMatch(JSON.stringify(cardFields), /\{\{user\}\}/, '玩家占位符仅用于示例对话的发言者标签')
+  assert.match(mes_example, /^<START>\n\{\{user\}\}: /)
   assert.equal(card.data.scenario, '', '卡片级 scenario 应清空，避免覆盖开场 2/3 的多日时空设定')
 })
 
@@ -2374,10 +2376,8 @@ test('真实引擎旧存档无缝迁移回归：旧 stat_data 缺少 /时空/林
 
 test('系统后指令 post_history_instructions 保留选择空间', () => {
   const card = buildMvuCard()
-  assert.equal(
-    card.data.post_history_instructions,
-    '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
-  )
+  assert.match(card.data.post_history_instructions, /陈言说什么、去哪里和做什么由玩家决定/)
+  assert.match(card.data.post_history_instructions, /按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。/)
 })
 
 test('位置同义词归一化（normalizeSceneLocation / normalizeLocationOperations）：口语简称安全映射，常用地标与列表外真实新地名原样保留', () => {
