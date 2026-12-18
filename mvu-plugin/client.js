@@ -7,17 +7,20 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'dec29b5d8f58'
+    const CLIENT_REVISION = '704b7b1e29ae'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
-    const initialWallet = { 余额分: 50000, 今日收入分: 0, 今日完成单数: 0, 累计收入分: 0 }
+    // 没有经济字段的旧档继续沿用原来的起始资金。
+    const legacyWallet = { 余额分: 50000, 今日收入分: 0, 今日完成单数: 0, 累计收入分: 0 }
+    const initialWallet = { ...legacyWallet, 余额分: 50_000_000 }
     const products = [
       ['奶茶', 1800], ['草莓蛋糕', 6800], ['玫瑰花束', 9900], ['巧克力礼盒', 12800],
       ['专业画笔套装', 25800], ['香水', 39900], ['连衣裙', 59900], ['银质项链', 89900],
       ['数位板', 249900], ['新款手机', 599900],
     ]
-    const yuan = cents => (cents < 0 ? '−¥' : '¥') + (Math.abs(cents) / 100).toFixed(2).replace(/\.00$/, '')
+    const yuan = cents => (cents < 0 ? '−¥' : '¥') + (Math.abs(cents) / 100).toFixed(2)
+      .replace(/\B(?=(\d{3})+\.)/g, ',').replace(/\.00$/, '')
     const merchants = ['阿福面馆', '茶里巷', '稻香便当', '街角咖啡馆', '禾木烧腊', '麦香烘焙', '青柚果坊']
     const destinations = ['梧桐里北门', '云庭公寓', '市立美术馆', '创意园东门', '青禾大厦', '江畔花园', '滨河书店', '星光广场']
     function startMinute(stat) {
@@ -43,7 +46,7 @@ window.__ModuleLoader__.load({
     }
 
     function walletAfter(stat, receipt, nextDay) {
-      const wallet = { ...(stat.经济 || initialWallet) }
+      const wallet = { ...(stat.经济 || legacyWallet) }
       if (nextDay !== stat.时空.累计天数) {
         wallet.今日收入分 = 0
         wallet.今日完成单数 = 0
@@ -89,7 +92,7 @@ window.__ModuleLoader__.load({
         for (const order of orders) delta += order.cents
       } else throw Error('未知操作')
       const minutes = orders.reduce((sum, order) => sum + order.minutes, 0)
-      const balance = (stat.经济 || initialWallet).余额分 + delta
+      const balance = (stat.经济 || legacyWallet).余额分 + delta
       const end = startMinute(stat) + minutes
       const endTime = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':')
       const endDay = stat.时空.累计天数 + Math.floor(end / 1440)
@@ -101,7 +104,7 @@ window.__ModuleLoader__.load({
       const stat = state.variables?.stat_data
       if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
           || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
-          || payload.balance !== (stat.经济 || initialWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+          || payload.balance !== (stat.经济 || legacyWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
       if (payload.kind === 'gift') {
         const receipt = giftQuote(stat, payload)
         const text = '我当面把' + receipt.gift.name + '×' + receipt.gift.count + '递给林微，想送给她。' +
@@ -203,7 +206,7 @@ window.__ModuleLoader__.load({
       if (!buy && lots < held.lots && !valueOfLots(held.lots - lots, price))
         throw Error('余仓不足一分，请减少卖出数量或选择全卖')
       const delta = buy ? -tradeAmount(lots, price, true) : amount
-      const balance = safe((stat.经济 || initialWallet).余额分 + delta)
+      const balance = safe((stat.经济 || legacyWallet).余额分 + delta)
       if (balance < 0) throw Error('余额不足')
       const remaining = safe(held.lots + (buy ? lots : -lots))
       safe(remaining * 20000)
@@ -2523,7 +2526,7 @@ window.__ModuleLoader__.load({
       }
       const shop = kind === 'shop'
       const stat = payload.statData
-      const wallet = stat.经济 || initialWallet
+      const wallet = stat.经济 || legacyWallet
       const [quantities, setQuantities] = useDraft('quantities', products.map(() => 0))
       const [ids, setIds] = useState([])
       const [hours, setHours] = useState(0)

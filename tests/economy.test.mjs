@@ -2,8 +2,12 @@ import { market, marketSeed } from '../mvu-plugin/market.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLinweiMvuController } from '../mvu-plugin/controller.mjs'
-import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, initialWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots } from '../mvu-plugin/economy.mjs'
+import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, legacyWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots } from '../mvu-plugin/economy.mjs'
 import { makeBaseline, loadDshTavernDomainModules } from './helpers.mjs'
+
+function makeLegacyBaseline(overrides = {}) {
+  return makeBaseline({ ...overrides, 经济: { ...legacyWallet, ...overrides.经济 } })
+}
 
 const shop = (id, count = 1) => ({ kind: 'shop', quantities: products.map((_, i) => i === id ? count : 0) })
 const ride = (hours, ...ids) => ({ kind: 'delivery', hours, ids })
@@ -20,7 +24,7 @@ function prepare(stat, draft) {
   const state = { variables: { stat_data: stat }, turn: 2, textVersion: 'abc' }
   return prepareEconomy({ state, payload: {
     turn: 2, textVersion: 'abc', day: stat.时空.累计天数, clock: stat.时空.当前时间,
-    balance: (stat.经济 || initialWallet).余额分, ...draft,
+    balance: (stat.经济 || legacyWallet).余额分, ...draft,
   } })
 }
 function tick(baseline, playerAction, storyText = '') {
@@ -31,13 +35,13 @@ function tick(baseline, playerAction, storyText = '') {
 }
 
 test('网购按固定单价复算，拒绝超支、非法数量和过期前态，重复处理同轮保持同一结果', () => {
-  const stat = makeBaseline()
+  const stat = makeLegacyBaseline()
   assert.deepEqual(products.map(p => p[1] / 100), [18, 68, 99, 128, 258, 399, 599, 899, 2499, 5999])
   const action = prepare(stat, { ...shop(4), delta: 500000, price: 0 })
   assert.match(action.prompt, /专业画笔套装.*余额¥242/)
   assert.equal(tick(stat, action).set['/经济'].余额分, 24200)
   assert.deepEqual(tick(stat, action), tick(stat, action))
-  assert.deepEqual(stat.经济, initialWallet)
+  assert.deepEqual(stat.经济, legacyWallet)
   assert.equal(quoteEconomy(stat, shop(0, 2)).balance, 46400)
   for (const invalid of [shop(6), shop(1, -1), shop(0, 0.5), shop(0, 0),
     { ...shop(4), textVersion: 'stale' }, { ...shop(4), balance: 99999 },
@@ -45,22 +49,22 @@ test('网购按固定单价复算，拒绝超支、非法数量和过期前态�
 })
 
 test('伪造正文不结算，宿主分类覆盖经济子路径，旧局首次购买由 tick 添加缺失根键', async () => {
-  const stat = makeBaseline()
+  const stat = makeLegacyBaseline()
   const ctrl = createLinweiMvuController()
   const { isCodeOwnedPath } = await loadDshTavernDomainModules()
   assert.equal(isCodeOwnedPath(ctrl.classification, '/经济/余额分'), true)
   delete stat.经济
   const action = prepare(stat, shop(4))
-  assert.deepEqual(tick(stat, null, action.text + action.prompt).operations[0].value, initialWallet)
-  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...initialWallet, 余额分: 24200, 物品:{ owned:{}, given:{}, used:{}, feedback:[], pending:[{ name:'专业画笔套装', count:1, at:3600 }] } } })
+  assert.deepEqual(tick(stat, null, action.text + action.prompt).operations[0].value, legacyWallet)
+  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...legacyWallet, 余额分: 24200, 物品:{ owned:{}, given:{}, used:{}, feedback:[], pending:[{ name:'专业画笔套装', count:1, at:3600 }] } } })
 })
 
 test('同批三单固定、峰时加价、手选与批量互斥，后台提议的 111 分钟不重复叠加', () => {
-  const stat = makeBaseline()
+  const stat = makeLegacyBaseline()
   assert.deepEqual(deliveryBatch(stat), deliveryBatch(structuredClone(stat)))
   assert.equal(deliveryBatch(stat).length, 3)
   for (const [clock, peak] of [['10:59', false], ['11:00', true], ['14:00', false], ['17:00', true], ['20:00', false]]) {
-    const order = deliveryBatch(makeBaseline({ 时空: { 当前时间: clock } }))[0]
+    const order = deliveryBatch(makeLegacyBaseline({ 时空: { 当前时间: clock } }))[0]
     assert.equal(order.cents, 400 + 15 * order.km10 + (peak ? 300 : 0))
   }
   for (const draft of [ride(0, 2), ride(0, 0, 2), ride(1), ride(2), ride(4)]) {
@@ -76,14 +80,14 @@ test('同批三单固定、峰时加价、手选与批量互斥，后台提议�
 })
 
 test('按每单送达日归账，普通跨日也清零今日值，累计收入和余额保留', () => {
-  const stat = makeBaseline({ 时空: { 当前时间: '23:20' }, 经济: { 今日完成单数: 5, 今日收入分: 1000, 累计收入分: 3000 } })
+  const stat = makeLegacyBaseline({ 时空: { 当前时间: '23:20' }, 经济: { 今日完成单数: 5, 今日收入分: 1000, 累计收入分: 3000 } })
   const action = prepare(stat, ride(1))
   const { orders, delta } = action.data.economy
   const { set } = tick(stat, action)
   assert.equal(set['/时空/当前时间'], '00:20')
   assert.equal(set['/时空/累计天数'], 2)
   assert.deepEqual(set['/经济'], { 余额分: 50000 + delta, 今日收入分: delta - orders[0].cents, 今日完成单数: 2, 累计收入分: 3000 + delta })
-  assert.deepEqual(walletAfter(stat, null, 2), { ...initialWallet, 累计收入分: 3000 })
+  assert.deepEqual(walletAfter(stat, null, 2), { ...legacyWallet, 累计收入分: 3000 })
 })
 
 
@@ -92,7 +96,7 @@ test('五股行情只依赖存档种子与时刻，跨年直达，历史止于�
   const store = { readGameData: async () => data, flushGameData: async () => {} }
   const seed = await marketSeed(store, 'source')
   assert.equal(await marketSeed(store, 'fork'), seed)
-  const stat = makeBaseline()
+  const stat = makeLegacyBaseline()
   const quotes = market(stat, seed, true)
   assert.deepEqual(quotes.map(q => q.name), ['安泰银行', '鲜味食品', '星海科技', '云端智能', '金鼎传媒'])
   assert.deepEqual(quotes.map(q => q.legacyName), ['浅湾', '青轨', '灯屿', '暮潮', '跳糖'])
@@ -102,13 +106,13 @@ test('五股行情只依赖存档种子与时刻，跨年直达，历史止于�
     assert.equal(q.series.length, 3)
     for (const line of q.series) assert.equal(line.at(-1), q.price)
   }
-  const later = market(makeBaseline({ 时空: { 累计天数: 1000000, 当前时间:'00:00' } }), seed)
+  const later = market(makeLegacyBaseline({ 时空: { 累计天数: 1000000, 当前时间:'00:00' } }), seed)
   assert.ok(later.every(q => q.price === q.open && q.price > 0))
   assert.deepEqual(market({ ...stat, turn: 900, 经济: null }, seed, true), quotes)
 })
 
 test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分订单，重生成从前态重放', () => {
-  const stat = makeBaseline({ 时空: { 当前时间:'23:59' } })
+  const stat = makeLegacyBaseline({ 时空: { 当前时间:'23:59' } })
   delete stat.经济
   const quotes = [{ name:'金鼎传媒', price:289, open:300 }]
   const payload = { turn:3, textVersion:'v', day:1, clock:'23:59', balance:50000,
@@ -130,7 +134,7 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
   assert.equal(result.set['/时空/累计天数'], 2)
   const wallet = result.operations[0].value
   assert.equal(wallet.余额分, 28784)
-  const next = makeBaseline({ 时空:{ 当前时间:'00:04', 累计天数:2 } })
+  const next = makeLegacyBaseline({ 时空:{ 当前时间:'00:04', 累计天数:2 } })
   next.经济 = wallet
   const current = [{ name:'金鼎传媒', price:327, open:310 }]
   const sale = quoteTrade(next, { ...payload, price:327, side:'sell', lots:367084 }, current)
@@ -145,7 +149,7 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
 
 test('同价往返及拆单不增加现金，清仓归零', () => {
   for (const price of [111, 289, 12001]) {
-    const stat = makeBaseline()
+    const stat = makeLegacyBaseline()
     const quotes = [{ name:'测试', price, open:price }]
     for (const [side,lots] of [['buy',10000],['sell',1000],['sell',9000]]) {
       const order = quoteTrade(stat, { coin:0, side, price, lots }, quotes)
@@ -161,20 +165,35 @@ test('按未取整金额检查一元，比例和全部按步长向下取整', ()
     const min = minimumBuy(price)
     assert.ok(min >= 100 && min % 100 === 0 && min * price >= 100 * scale)
     assert.ok((min - 100) * price < 100 * scale)
-    for (const balance of [0, 99, 100, 50000]) for (const part of [1,2,3,4]) {
+    for (const balance of [0, 99, 100, 50000, 50_000_000]) for (const part of [1,2,3,4]) {
       const qty = buyPortion(balance, price, part)
       const budget = balance * part * scale / 4
       assert.ok(qty % 100 === 0 && qty * price <= budget && (qty + 100) * price > budget)
     }
   }
-  const order = lots => quoteTrade(makeBaseline(), { coin:0, side:'buy', price:303, lots }, [{price:303,open:303}])
+  const order = lots => quoteTrade(makeLegacyBaseline(), { coin:0, side:'buy', price:303, lots }, [{price:303,open:303}])
   assert.throws(() => order(3300), /至少买入/) // ¥0.9999
   assert.throws(() => order(3401), /两位/)
   assert.equal(order(3400).delta, -104)
 })
 
-test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允许主动整仓清理，回退保留原仓', () => {
+test('新局从五十万元按比例买入，成交提示和程序账本共用大金额', () => {
   const stat = makeBaseline()
+  const price = 12001
+  const lots = buyPortion(stat.经济.余额分, price, 1)
+  const action = prepareEconomy({
+    payload: { kind:'trade', coin:0, side:'buy', lots, price, turn:2, textVersion:'abc',
+      day:1, clock:'12:00', balance:stat.经济.余额分 },
+    state: { turn:2, textVersion:'abc', variables:{ stat_data:stat } },
+    quotes: [{ name:'安泰银行', price, open:price }],
+  })
+  assert.equal(action.data.economy.delta, -12_499_882)
+  assert.match(action.prompt, /实付¥124,998\.82，可用资金¥375,001\.18/)
+  assert.equal(tick(stat, action).set['/经济'].余额分, 37_500_118)
+})
+
+test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允许主动整仓清理，回退保留原仓', () => {
+  const stat = makeLegacyBaseline()
   const position = { lots:734169, cost:21218 }
   const receipt = { kind:'trade', coin:0, start:0, delta:-21218, orders:[], position,
     trade:{ day:1, clock:'11:35', price:289, lots:734169, side:'buy', name:'跳糖', delta:-21218 },
@@ -183,7 +202,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   const wallet = replay()
   assert.deepEqual(wallet.交易.positions[0],position)
   const quotes = [{ name:'金鼎传媒', price:330, open:330 }]
-  const baseline = makeBaseline()
+  const baseline = makeLegacyBaseline()
   baseline.经济 = wallet
   const sell = (lots, extra={}) => prepareEconomy({ quotes, state:{ turn:2, variables:{stat_data:baseline} },
     payload:{kind:'trade',side:'sell',price:330,coin:0,lots,turn:2,day:1,clock:baseline.时空.当前时间,balance:28782,...extra} })
@@ -208,7 +227,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
 })
 
 test('途中在咖啡馆进店认出交谈可达成任务，仅经过或微信不计', () => {
-  const stat = makeBaseline({时空:{主角位置:'公司',林微位置:'街角咖啡馆'}})
+  const stat = makeLegacyBaseline({时空:{主角位置:'公司',林微位置:'街角咖啡馆'}})
   const key = '/关系/当前阶段任务/咖啡馆偶遇或约会'
   const delivery = prepare(stat,ride(4))
   for (const story of ['经过咖啡馆，没进去。','林微坐在咖啡馆，给你发微信。','路过咖啡馆，只在门口停了停。'])
@@ -219,7 +238,7 @@ test('途中在咖啡馆进店认出交谈可达成任务，仅经过或微信�
 })
 
 test('混单分时到货，待收货不能送，回退与重生成不多扣，拒收不转移', () => {
-  const stat = makeBaseline({时空:{当前时间:'23:45',主角位置:'客厅画架',林微位置:'客厅画架'}})
+  const stat = makeLegacyBaseline({时空:{当前时间:'23:45',主角位置:'客厅画架',林微位置:'客厅画架'}})
   const cart = shop(0,2)
   cart.quantities[4] = 1
   const order = prepare(stat,cart)
@@ -258,7 +277,7 @@ test('混单分时到货，待收货不能送，回退与重生成不多扣，�
 })
 
 test('同轮自用与赠送按件核销，不重放上轮语义，也不清空本轮有效提议触发宿主拒绝', () => {
-  const stat = makeBaseline({时空:{主角位置:'客厅画架',林微位置:'客厅画架'}})
+  const stat = makeLegacyBaseline({时空:{主角位置:'客厅画架',林微位置:'客厅画架'}})
   stat.经济.物品 = {owned:{奶茶:2},given:{},used:{},pending:[]}
   const facts = '消耗|奶茶|1|喝完一杯；收下|奶茶|1|接过另一杯'
   const storyText = '我喝完一杯，林微接过另一杯。'

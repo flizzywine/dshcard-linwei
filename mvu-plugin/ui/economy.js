@@ -13,7 +13,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   }
   const shop = kind === 'shop'
   const stat = payload.statData
-  const wallet = stat.经济 || initialWallet
+  const wallet = stat.经济 || legacyWallet
   const [quantities, setQuantities] = useDraft('quantities', products.map(() => 0))
   const [ids, setIds] = useState([])
   const [hours, setHours] = useState(0)

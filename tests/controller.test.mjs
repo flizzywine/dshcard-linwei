@@ -2544,17 +2544,22 @@ test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌�
 })
 
 test('第 5、6 个经济测试开场沿用原有周五时空，旧开场顺序不变且空仓', () => {
-  const greetings = buildMvuCard().data.alternate_greetings
+  const card = buildMvuCard().data
+  const greetings = card.alternate_greetings
   const init = i => JSON.parse(greetings[i].match(/<initvar>([\s\S]+?)<\/initvar>/)[1])
   assert.match(greetings[2], /^\[日程测试\]/)
-  assert.match(greetings[4], /点进股市。可用资金还剩五百块.*全年开放，全天可交易/)
+  assert.match(greetings[4], /点进股市。账户显示可用资金 ¥500,000.*全年开放，全天可交易/)
   assert.doesNotMatch(greetings[4], /模拟钱包|虚构股市|炒股游戏/)
+  const primary = JSON.parse(card.character_book.entries[0].content)
+  for (const stat of [primary, ...greetings.map((_, i) => init(i))]) {
+    assert.equal(stat.经济.余额分, 50_000_000)
+    assert.equal(stat.经济.交易, undefined)
+  }
+  assert.equal(detectLinweiOpeningPreset({ text: '[炒币测试] 午饭前的五百块' }), 'friday-schedule')
   for (const [i, original, title, clock] of [[3,2,'[打工测试]','17:50'],[4,1,'[炒股测试]','11:35']]) {
     assert.ok(greetings[i].startsWith(title))
     const stat = init(i)
     assert.deepEqual(stat, init(original))
-    assert.equal(stat.经济.余额分, 50000)
-    assert.equal(stat.经济.交易, undefined)
     assert.equal(stat.时空.当前时间, clock)
     const preset = detectLinweiOpeningPreset({ text:greetings[original] })
     for (const choice of [{ text:greetings[i] },{ greetingIndex:i+1 },{ openingId:'alternate:'+i }])
