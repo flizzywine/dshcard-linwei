@@ -1,12 +1,327 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
-// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）
+// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, economy.js, entry.js）。
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」（林微 / 陈言 / 关系 / 日程 / 微信）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
+    const CLIENT_REVISION = '7a07a78d3082'
+
+    // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
+    const economyAction = 'linwei-economy'
+    // 没有经济字段的旧档继续沿用原来的起始资金。
+    const legacyWallet = { 余额分: 50000 }
+    const initialWallet = { 余额分: 50_000_000 }
+    const dayMilliseconds = 86_400_000
+    const calendarStartYear = 2023
+    const calendarStartMonth = 4 // UTC 月份从 0 开始。
+    const calendarStart = Date.UTC(calendarStartYear, calendarStartMonth, 8)
+    const paydayOfMonth = 10
+    const monthlySalary = 1_500_000
+    const gameCalendarStoryRule = '游戏第1天对应公历2023年5月8日周一，按公历月长和闰年计算，跨年继续累计天数。'
+    const payrollStoryRules = gameCalendarStoryRule + '大公司每月10日自动给陈言发工资，周末照发，整笔1.5万元入可用余额，无税费和打卡条件。工资是私人信息，林微只知道陈言主动告知或当面展示的内容。'
+    const tradeBalancePath = '/stat_data/经济/余额分'
+    const tradeBookPath = '/stat_data/经济/交易'
+    const latestTradePath = tradeBookPath + '/records/0'
+    const tradeFields = ['name', 'side', 'price', 'lots', 'delta', 'coin']
+
+    function parseTradeValue(value) {
+      try { return JSON.parse(value) } catch { return null }
+    }
+
+    function realizedSaleProfit(delta, costBefore, costAfter) {
+      if (![delta, costBefore, costAfter].every(Number.isSafeInteger) || costAfter < 0 || costBefore < costAfter) return null
+      const profit = delta - (costBefore - costAfter)
+      return Number.isSafeInteger(profit) ? profit : null
+    }
+
+    function summarizeTradeReceipt({ changes, playerAction }) {
+      const byPath = new Map(changes.filter(change => !change.hidden).map(change => [change.path, change]))
+      const coveredPaths = [...byPath.keys()].filter(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/'))
+      if (!coveredPaths.some(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/records'))) return null
+      const values = playerAction?.name === economyAction ? playerAction.values : null
+      const addedBook = parseTradeValue(byPath.get(tradeBookPath)?.after)
+      const addedRecord = parseTradeValue(byPath.get(latestTradePath)?.after)
+      const trade = values ? Object.fromEntries(tradeFields.map(field => [field, values[latestTradePath + '/' + field]]))
+        : addedBook?.records?.[0] || addedRecord
+      if (!trade || typeof trade.name !== 'string' || !trade.name || !['buy','sell'].includes(trade.side) ||
+        ![trade.price, trade.lots, trade.delta].every(Number.isSafeInteger)) return null
+
+      const selling = trade.side === 'sell'
+      const money = cents => yuan(cents).replace('¥', '') + ' 元'
+      const lines = [(selling ? '卖出' : '买入') + trade.name + ' ' + units(trade.lots) + ' 股',
+        '每股 ' + money(trade.price), (selling ? '到账 ' : '实付 ') + money(Math.abs(trade.delta))]
+      const balance = byPath.get(tradeBalancePath)
+      const balanceAfter = values?.[tradeBalancePath] ?? parseTradeValue(balance?.after)
+      if (Number.isSafeInteger(balanceAfter) && balance) {
+        lines.push('余额 ' + money(balanceAfter))
+        coveredPaths.push(tradeBalancePath)
+      }
+
+      const positionPath = Number.isInteger(trade.coin) ? tradeBookPath + '/positions/' + trade.coin
+        : Object.keys(values || {}).find(path => path.startsWith(tradeBookPath + '/positions/') && path.endsWith('/lots'))?.slice(0, -5)
+      const remaining = values?.[positionPath + '/lots'] ?? parseTradeValue(byPath.get(positionPath + '/lots')?.after)
+        ?? addedBook?.positions?.[trade.coin]?.lots
+      if (Number.isSafeInteger(remaining)) lines.push(remaining ? '持仓 ' + units(remaining) + ' 股' : '已清仓')
+      const cost = byPath.get(positionPath + '/cost')
+      const profit = selling ? realizedSaleProfit(trade.delta, parseTradeValue(cost?.before), parseTradeValue(cost?.after)) : null
+      if (profit !== null) lines.push('本次盈亏 ' + money(profit))
+      return { text: lines.join(' · '), coveredPaths }
+    }
+    function summarizeInventoryReceipt({ changes }) {
+      const path = '/stat_data/经济/物品'
+      const feedbackPath = path + '/feedback'
+      const entries = changes.filter(change => !change.hidden && change.after &&
+        (change.path === feedbackPath || change.path.startsWith(feedbackPath + '/')))
+      if (entries.length) {
+        const lines = entries.flatMap(change => change.path === feedbackPath ? parseTradeValue(change.after) || [] : [change.after])
+        return lines.length ? { text: lines.join(' · '), coveredPaths: entries.map(change => change.path) } : null
+      }
+      const root = changes.find(change => !change.hidden && (change.path === path || change.path === '/stat_data/经济'))
+      if (!root) return null
+      const value = parseTradeValue(root.after)
+      const feedback = (root.path === path ? value : value?.物品)?.feedback
+      return feedback?.length ? { text: feedback.join(' · '), coveredPaths: [root.path] } : null
+    }
+    const products = [
+      ['奶茶', 1800], ['草莓蛋糕', 6800], ['玫瑰花束', 9900], ['巧克力礼盒', 12800],
+      ['专业画笔套装', 25800], ['香水', 39900], ['连衣裙', 59900], ['银质项链', 89900],
+      ['数位板', 249900], ['新款手机', 599900],
+    ]
+    const yuan = cents => (cents < 0 ? '−¥' : '¥') + (Math.abs(cents) / 100).toFixed(2)
+      .replace(/\B(?=(\d{3})+\.)/g, ',').replace(/\.00$/, '')
+
+    function gameDate(day) {
+      return new Date(calendarStart + (day - 1) * dayMilliseconds)
+    }
+
+    function gameDateLabel(day) {
+      const date = gameDate(day)
+      return `${date.getUTCMonth() + 1}月${date.getUTCDate()}日 · 第${day}天`
+    }
+
+    function payrollMonth(date) {
+      return (date.getUTCFullYear() - calendarStartYear) * 12 + date.getUTCMonth() - calendarStartMonth + 1
+    }
+
+    function paydaysThrough(day) {
+      const date = gameDate(day)
+      return payrollMonth(date) - (date.getUTCDate() < paydayOfMonth ? 1 : 0)
+    }
+
+    const payday = month => (Date.UTC(calendarStartYear, calendarStartMonth + month - 1, paydayOfMonth) - calendarStart) / dayMilliseconds + 1
+
+    function creditedPayday(credit, index) {
+      const month = credit.firstMonth + index
+      return credit.calendar === 'gregorian' ? payday(month) : (month - 1) * 30 + paydayOfMonth
+    }
+
+    function settledPayrollMonths(day, payroll) {
+      const passed = paydaysThrough(Math.max(day, payroll?.throughDay ?? day))
+      const credit = payroll?.lastCredit
+      if (!credit || credit.calendar === 'gregorian') return passed
+      // 旧到账仍对应原来的累计天数。如果该月已有一笔旧工资，跳过同月新的发薪日。
+      const lastPaidDay = creditedPayday(credit, credit.count - 1)
+      return Math.max(passed, payrollMonth(gameDate(lastPaidDay)))
+    }
+
+    function settlePayroll(wallet, baselineDay, nextDay, turn) {
+      // 游标随轮次存档回滚。首次结算从前态当天之后起算，跳过旧档中过去的发薪日。
+      const previous = wallet.工资
+      const throughDay = previous?.throughDay ?? baselineDay
+      if (previous && nextDay <= throughDay) return
+      const settled = settledPayrollMonths(baselineDay, previous)
+      const due = paydaysThrough(nextDay)
+      const count = due - settled
+      wallet.工资 = { throughDay: nextDay, lastCredit: previous?.lastCredit ?? null }
+      if (count <= 0) return
+      wallet.余额分 = safe(wallet.余额分 + count * monthlySalary)
+      wallet.工资.lastCredit = { turn, firstMonth: settled + 1, count, calendar: 'gregorian' }
+    }
+
+    function projectPayroll(wallet, day) {
+      const payroll = wallet?.工资
+      return {
+        nextDay: payday(settledPayrollMonths(day, payroll) + 1),
+        credit: payroll?.lastCredit,
+      }
+    }
+
+    function creditedPaydays(credit) {
+      return Array.from({ length: credit?.count ?? 0 }, (_, index) => creditedPayday(credit, index))
+    }
+
+    function payrollCreditLabel(credit) {
+      const first = gameDateLabel(creditedPayday(credit, 0))
+      const span = credit.count === 1 ? first : first + ' 至 ' + gameDateLabel(creditedPayday(credit, credit.count - 1))
+      return span + '工资已到账 ' + yuan(credit.count * monthlySalary)
+    }
+
+    function payrollTurnContext(stat, previousTurn) {
+      const { nextDay, credit } = projectPayroll(stat.经济, Number(stat.时空.累计天数) || 1)
+      const latest = credit?.turn === previousTurn ? payrollCreditLabel(credit) + '。如眼下情节合适，可用一笔入账通知轻带过去的结果。' : ''
+      return '【工资，只读】' + latest + '下次发薪为' + gameDateLabel(nextDay) + '。' +
+        '到账由程序在推进日期时结算。写到发薪日可先略过，等账已结算再按实际入账承接。无须为了工资切场，不替陈言查看手机、查账或花钱。'
+    }
+
+    function startMinute(stat) {
+      const [hour, minute] = stat.时空.当前时间.split(':').map(Number)
+      return hour * 60 + minute
+    }
+    function walletAfter(stat, receipt) {
+      // 旧档的经济字段原样保留，已计入的余额继续使用。
+      const wallet = { ...(stat.经济 || legacyWallet) }
+      if (receipt?.kind === 'shop' || receipt?.kind === 'trade') {
+        wallet.余额分 += receipt.delta
+        if (receipt.trade) {
+          const { trade, position, coin, start, delta } = receipt
+          const book = wallet.交易 || {}
+          wallet.交易 = {
+            day: trade.day, start, flow: safe((book.flow || 0) + delta),
+            positions: { ...book.positions, [coin]: position },
+            records: [trade, ...(book.records || [])].slice(0, 50),
+          }
+        }
+      }
+      return wallet
+    }
+
+    function quoteEconomy(stat, draft) {
+      const { kind, quantities } = draft
+      if (kind !== 'shop') throw Error('此操作已不可用，请刷新页面')
+      if (!Array.isArray(quantities) || quantities.length !== products.length ||
+          !products.every((_, i) => Number.isInteger(quantities[i]) && quantities[i] >= 0 && quantities[i] <= 99))
+        throw Error('商品数量无效')
+      const items = products.map(([name, cents], i) => ({ name, cents, count: quantities[i] })).filter(item => item.count)
+      const delta = items.reduce((sum, item) => sum - item.cents * item.count, 0)
+      const balance = (stat.经济 || legacyWallet).余额分 + delta
+      const shipments = items.map(({ name, count }) => ({ name, count, dueDay: stat.时空.累计天数 + 1 }))
+      return { kind, items, delta, balance, shipments }
+    }
+
+    function prepareEconomy({ payload, state }) {
+      if (!['shop', 'gift'].includes(payload?.kind)) throw Error('此操作已不可用，请刷新页面')
+      const stat = state.variables?.stat_data
+      if (!stat?.时空 || payload.turn !== state.turn || (payload.textVersion || null) !== (state.textVersion || null)
+          || payload.clock !== stat.时空.当前时间 || payload.day !== stat.时空.累计天数
+          || payload.balance !== (stat.经济 || legacyWallet).余额分) throw Error('状态已变化，请刷新后重新选择')
+      if (payload.kind === 'gift') {
+        const receipt = giftQuote(stat, payload)
+        const text = '我当面把' + receipt.gift.name + '×' + receipt.gift.count + '递给林微，想送给她。' +
+          (payload.note.trim() ? '我说：' + JSON.stringify(payload.note.trim()) : '')
+        return { text, data:{ economy:receipt }, prompt:'【当面赠送尝试】' + text +
+          '该物品单价' + yuan(products[payload.product][1]) + '，林微不自动知道，不编价格。只写林微当场真实反应，她可以收下、拒绝或犹豫。写清物品、实际收下多少或未收，不代玩家决定。' }
+      }
+      const receipt = quoteEconomy(stat, payload)
+      const { items, delta, balance } = receipt
+      if (!delta || !Number.isSafeInteger(balance)) throw Error('请先选择商品')
+      if (balance < 0) throw Error('余额不足')
+      const list = items.map(i => i.name + '×' + i.count).join('、')
+      const text = '我在网上下单买了' + list + '，确认付款。'
+      const detail = items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) +
+          '，订单待收货，' + arrivalLabel(receipt.shipments[0]) + '。只提交购物单时，简短写完下单即可。' +
+          '同轮还有对白或动作时，照常承接当前场景。订单、商品、价格和余额都是陈言的私人信息，除非他主动告知或出示，林微不知情。'
+          + inventoryStoryRules + expectedArrivalStory + arrivalStory
+      return { text, data: { economy: receipt }, prompt: '【陈言本轮网购，只读】' + detail + '付款后余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
+    }
+
+    const units = n => String(n / 10000)
+    const safe = n => {
+      if (!Number.isSafeInteger(n)) throw Error('数值超出范围')
+      return n
+    }
+    const inventoryStoryRules = '网购到期自动入库，当轮可交代到货，程序结算后下一轮起可使用或送出。未到期的订单仍在等待。'
+    const expectedArrivalStory = '只有正文因当前情节自然明确推进到相应到货日或时刻，且有合适的镜头，才在到期之后顺笔写到货。勿为了到货推进时间或中断场景。'
+    const arrivalStory = '用一两句旁白交代具体商品、数量和怎么到手，例如早晨门边已放着送到的包裹，也可简短回顾。合并同场到货。勿为交代来路替陈言取件、开门、拆用或送人，也别写他睡着时主动收货。略过派送流程，林微只知道她在情节中实际看到或听到的事。'
+
+    function arrivalLabel({ dueDay, at }) {
+      if (dueDay !== undefined) return gameDateLabel(dueDay) + '自动收入背包'
+      // 已付款的旧订单继续按原先承诺的时间兑现。
+      const clock = [Math.floor(at / 60) % 24, at % 60].map(n => String(n).padStart(2, '0')).join(':')
+      return gameDateLabel(Math.floor(at / 1440)) + ' ' + clock + '自动收入背包'
+    }
+    function inventoryText(wallet) {
+      const book = wallet?.物品
+      if (!book) return ''
+      const list = field => products.flatMap(([name]) => book[field][name] ? [name + '×' + book[field][name]] : []).join('、') || '无'
+      return '陈言持有：' + list('owned') + '。林微已收：' + list('given') + '。已消耗：' + list('used') +
+        '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i)).join('、') || '无')
+    }
+
+    function inventoryArrivalContext(stat, previousTurn, gameTime) {
+      const book = stat.经济?.物品
+      const arrival = book?.arrival
+      const text = []
+      if (arrival?.turn === previousTurn) {
+        const items = arrival.items.map(item => item.name + '×' + item.count + '（' + arrivalLabel(item) + '）').join('、')
+        text.push(`【上轮已到货】截至${gameDateLabel(arrival.day)} ${arrival.clock}，陈言已收到${items}。以上一轮正文为准。已经交代怎么收到的直接接续，其余在本轮就近用旁白补一句，先交代来路再写玩家所要求的使用或赠送。`)
+      }
+      if (book?.pending.length) {
+        text.push(`【待收货叙事条件】本轮从${gameTime}开始。上面的待收货清单是未来安排。${expectedArrivalStory}`)
+      }
+      return text.length ? '\n' + text.join('\n') + '\n' + arrivalStory : ''
+    }
+
+    function giftQuote(stat, { product, count, note }) {
+      if (!Number.isInteger(product) || product < 0 || product >= products.length ||
+          !Number.isSafeInteger(count) || count < 1 || typeof note !== 'string' || note.length > 100) throw Error('赠送参数无效')
+      const name = products[product][0]
+      if (count > (stat.经济?.物品?.owned?.[name] || 0)) throw Error('可赠数量不足')
+      if (!together(stat)) throw Error('请与林微当面赠送')
+      return { kind:'gift', gift:{ name, count }, delta:0, balance:stat.经济.余额分 }
+    }
+    function together(stat) {
+      const t = stat.时空
+      return !!t.主角位置 && t.主角位置 === t.林微位置 && (!t.林微在场状态 || t.林微在场状态 === '同处一室')
+    }
+    function inventoryAfter(stat, receipt, day, clock, facts, story = '', togetherAtEnd = false, turn) {
+      const old = stat.经济?.物品
+      if (!old && !receipt?.shipments) return
+      const book = { owned:{...old?.owned}, given:{...old?.given}, used:{...old?.used}, pending:[], feedback:[] }
+      const arrived = []
+      const now = day * 1440 + startMinute({ 时空:{当前时间:clock} })
+      const gift = receipt?.gift
+      const seen = new Set()
+      let transferred = false
+      for (const line of String(facts || '').split(/[；;\n]/)) {
+        const [action, name, raw, proof] = line.trim().split('|').map(x => x.trim())
+        const count = Number(raw)
+        const giving = action === '收下'
+        if (!products.some(([n]) => n === name) || seen.has(action + name) || !Number.isSafeInteger(count) ||
+            count < 1 || !(book.owned[name] >= count) || !proof || proof.length < 2 || !story.includes(proof)) continue
+        if (gift && (!giving || name !== gift.name || count > gift.count)) continue
+        if (giving ? !together(stat) && !togetherAtEnd : action !== '消耗') continue
+        seen.add(action + name)
+        book.owned[name] -= count
+        const target = giving ? book.given : book.used
+        target[name] = safe((target[name] || 0) + count)
+        if (giving) transferred = true
+        book.feedback.push((giving ? '林微收下 ' : '已消耗 ') + name + ' × ' + count)
+      }
+      if (gift && !transferred) book.feedback.push('未确认收下，仍由你持有')
+      if (receipt?.kind === 'shop') {
+        const items = receipt.items.map(({ name, count }) => name + ' × ' + count).join('、')
+        book.feedback.push('网购已下单 ' + items + ' · 实付 ' + yuan(-receipt.delta) + ' · 付款后余额 ' + yuan(receipt.balance) + ' · ' + arrivalLabel(receipt.shipments[0]))
+      }
+      // 本轮结束才到货的物品从下一轮起可送。
+      for (const item of [...(old?.pending || []), ...(receipt?.shipments || [])]) {
+        const { name, count, dueDay, at } = item
+        const pending = dueDay === undefined ? at > now : dueDay > day
+        const batch = pending ? book.pending : arrived
+        const same = batch.find(row => row.name === name && row.dueDay === dueDay && row.at === at)
+        if (same) same.count = safe(same.count + count)
+        else batch.push({ ...item })
+        if (!pending) {
+          book.owned[name] = safe((book.owned[name] || 0) + count)
+          book.feedback.push('已自动收入背包 ' + name + ' × ' + count)
+        }
+      }
+      // 只保存本轮实际入库的批次，重生成按前态重算，不从库存推断到货。
+      if (arrived.length && Number.isSafeInteger(turn)) book.arrival = { turn, day, clock, items: arrived }
+      return book
+    }
 
     // --- module: ui/styles.js ---
     // 《同居女友（林微）· MVU》统一状态栏与随身手机样式定义及注入
@@ -204,9 +519,8 @@ window.__ModuleLoader__.load({
 
     .lw-hist-bar {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      flex-direction: column;
+      gap: 4px;
       padding: 7px 11px;
       border-radius: 11px;
       border: 1px solid var(--border);
@@ -219,6 +533,7 @@ window.__ModuleLoader__.load({
       font-family: inherit;
     }
     .lw-hist-bar:hover { background: var(--bg-hover); }
+    .lw-hist-expand { align-self: flex-end; }
 
     .lw-panel {
       border: 1px solid var(--border);
@@ -230,19 +545,19 @@ window.__ModuleLoader__.load({
     }
 
     /* Header */
-    .lw-hero {
-      padding: 10px 11px;
-      background: var(--bg-hero);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
+    .lw-hero { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .lw-panel > .lw-hero { padding: 10px 11px; background: var(--bg-hero); border-bottom: 1px solid var(--border); }
     .lw-clock-col { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-    .lw-clock-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-    .lw-clock { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
-    .lw-date-meta { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
-    .lw-pill-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .lw-clock-row { display: flex; align-items: baseline; gap: 5px 8px; flex-wrap: wrap; }
+    .lw-clock { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
+    @supports (background-clip: text) {
+      .lw-clock {
+        background: linear-gradient(120deg, var(--rose), var(--violet));
+        background-clip: text;
+        color: transparent;
+      }
+    }
+    .lw-date-meta { font-size: 11.5px; font-weight: 600; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
     .lw-pill {
       display: inline-flex; align-items: center; gap: 4px;
       padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
@@ -251,27 +566,39 @@ window.__ModuleLoader__.load({
     .lw-pill-rose { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
     .lw-pill-violet { background: var(--violet-soft); border-color: var(--violet-border); color: var(--violet); }
     .lw-pill-emerald { background: var(--emerald-soft); border-color: var(--emerald-border); color: var(--emerald); }
-    .lw-pill-amber { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber); }
+    .lw-hero-places { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr)); gap: 5px; }
+    .lw-hero-places .lw-pill { justify-self: start; align-items: baseline; min-width: 0; max-width: 100%; }
+    .lw-place-label { flex: none; }
+    .lw-place-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; color: var(--ink); }
 
-    .lw-rel-col { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-    .lw-rel-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+    /* Affection */
     .lw-aff-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); }
     .lw-aff-val { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--rose); }
-    .lw-bar-track { position: relative; height: 7px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 4px; }
-    .lw-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f472b6, #a855f7); transition: width 240ms ease; }
+    .lw-bar-track { display: block; position: relative; height: 7px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 4px; }
+    .lw-bar-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f472b6, #a855f7); transition: width 240ms ease; }
     .lw-bar-cap-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #f59e0b; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }
 
-    /* 5 Tabs */
     .lw-tabs {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 3px;
-      padding: 5px 6px;
+      padding: 6px 8px 3px;
       border-bottom: 1px solid var(--border);
       background: var(--bg-sub);
     }
+    .lw-tabs-primary, .lw-tabs-secondary {
+      display: grid;
+      grid-template-columns: repeat(var(--lw-tab-count, 3), minmax(0, 1fr));
+      gap: 3px;
+    }
+    .lw-tabs-primary {
+      grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr);
+      padding: 2px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-card);
+    }
+    .lw-tabs-secondary { margin-top: 3px; }
     .lw-tab-btn {
-      position: relative;
+      min-width: 0;
+      min-height: 28px;
       appearance: none;
       border: 1px solid transparent;
       background: transparent;
@@ -291,8 +618,28 @@ window.__ModuleLoader__.load({
       justify-content: center;
       gap: 3px;
     }
+    .lw-econ, .lw-checkout { display: grid; gap: 7px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .lw-econ button { appearance: none; cursor: pointer; font: inherit; color: var(--ink); background: var(--bg-sub); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+    .lw-econ button:hover:not(:disabled) { border-color: var(--violet); }
+    .lw-econ button[aria-pressed=true] { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
+    .lw-econ button:disabled { opacity: .48; cursor: default; }
+    .lw-econ b { color: var(--emerald); }
+    .lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+    .lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+    .lw-cash { margin-top: 6px; background: var(--bg-hero); border-radius: 10px; padding: 9px 11px; line-height: 1.6; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .lw-cash strong { display: block; font-size: 18px; color: var(--ink); }
+    .lw-product { display: grid; grid-template-columns: 1fr auto 26px 18px 26px; align-items: center; gap: 4px; text-align: center; }
+    .lw-product > :first-child { text-align: left; }
+    .lw-product button { padding: 3px; font-size: 14px; }
+    .lw-product b { color: var(--ink); margin-right: 4px; }
+    .lw-shifts button { flex: 1; }
+    .lw-econ .lw-confirm { background: #6351cf; color: white; flex: 2; font-weight: 600; }
+    .lw-checkout { position: sticky; bottom: 0; padding: 9px 0 3px; background: var(--bg-card); border-top: 1px solid var(--border); }
+    .lw-econ [role=alert] { color: var(--rose); }
     .lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
-    .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+    .lw-tabs-primary .lw-tab-btn { font-size: 12px; flex-wrap: wrap; gap: 2px 3px; }
+    .lw-tabs-primary .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+    .lw-tabs-secondary .lw-tab-btn.active { color: var(--rose); box-shadow: inset 0 -2px var(--rose-border); }
     .lw-tab-dot {
       display: inline-grid;
       place-items: center;
@@ -312,14 +659,9 @@ window.__ModuleLoader__.load({
     .lw-card { border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-sub); padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
     .lw-card-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--ink-2); }
     .lw-card-sub { font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
-
-    /* Overview */
-    .lw-ov-loc { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-    .lw-loc-box { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--bg-card); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .lw-loc-who { font-size: 10.5px; color: var(--ink-3); font-weight: 600; }
-    .lw-loc-name { font-size: 12.5px; font-weight: 700; color: var(--ink); }
-    .lw-loc-act { font-size: 11.5px; color: var(--ink-2); line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: var(--bg-card); border: 1px dashed var(--border); }
-    .lw-delay-banner { font-size: 11px; padding: 5px 8px; border-radius: 7px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-weight: 600; }
+    .lw-status-details > summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); }
+    .lw-status-details[open] > summary { margin-bottom: 7px; }
+    .lw-status-details .lw-zone-label { margin-top: 6px; }
 
     /* Room map */
     .lw-zone-label { font-size: 10.5px; font-weight: 700; color: var(--ink-3); margin-top: 2px; }
@@ -334,13 +676,6 @@ window.__ModuleLoader__.load({
     .lw-rtag-me { background: var(--violet); color: #fff; }
     .lw-rtag-her { background: var(--rose); color: #fff; }
     .lw-rtag-idle { color: var(--ink-3); font-weight: 500; }
-
-    /* Schedule */
-    .lw-sched-list { display: flex; flex-direction: column; gap: 4px; }
-    .lw-sched-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 7px; font-size: 11.5px; color: var(--ink-2); border: 1px solid transparent; }
-    .lw-sched-row.now { background: var(--rose-soft); border-color: var(--rose-border); color: var(--ink); font-weight: 600; }
-    .lw-sched-time { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
-    .lw-sched-row.now .lw-sched-time { color: var(--rose); font-weight: 700; }
 
     /* Stages & tasks */
     .lw-stage-track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
@@ -367,7 +702,7 @@ window.__ModuleLoader__.load({
     .lw-kind-llm { background: var(--bg-pill); color: var(--ink-3); border: 1px solid var(--border); }
 
     /* 5-phase Cycle cards (no ruler) */
-    .lw-cycle-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .lw-cycle-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
     .lw-cycle-item {
       position: relative; overflow: hidden; padding: 8px 4px 6px; border-radius: 8px;
       text-align: center; font-size: 10.5px; border: 1px solid var(--border-soft);
@@ -386,42 +721,64 @@ window.__ModuleLoader__.load({
     .lw-cycle-note { font-size: 11.5px; padding: 6px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border-soft); color: var(--ink-2); }
     .lw-cycle-note.quiet { color: var(--ink-3); font-size: 11px; }
 
-    /* Memory, Appointments & Outfit */
+    /* Agenda & Outfit */
     .lw-appt-empty { font-size: 11.5px; color: var(--ink-3); padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--bg-card); }
-    .lw-appt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-    .lw-appt-item { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); }
-    .lw-appt-item.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); }
-    .lw-appt-item.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); }
-    .lw-appt-item.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); }
-    .lw-appt-item.is-completed { opacity: 0.72; background: var(--bg-soft); }
-    .lw-appt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-    .lw-appt-time { font-size: 11px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-    .lw-appt-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .lw-agenda-day { container: lw-agenda / inline-size; }
+    .lw-agenda-day + .lw-agenda-day { margin-top: 9px; }
+    .lw-agenda-date { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 11px; font-weight: 700; overflow-wrap: anywhere; }
+    .lw-agenda-date::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+    .lw-appt-table {
+      --lw-appt-time-width: 2.75em;
+      --lw-appt-people-width: 3.4em;
+      --lw-appt-column-gap: 6px;
+      margin-top: 4px;
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .lw-appt-col-time { width: var(--lw-appt-time-width); }
+    .lw-appt-col-people { width: var(--lw-appt-people-width); }
+    .lw-appt-col-place { width: calc((100% - var(--lw-appt-time-width) - var(--lw-appt-people-width)) / 2.6); }
+    .lw-appt-head > th, .lw-appt-item > * {
+      padding-inline-end: var(--lw-appt-column-gap);
+      text-align: start;
+      vertical-align: top;
+      color: var(--ink-2);
+      overflow-wrap: anywhere;
+    }
+    .lw-appt-head > th { padding-block: 4px; font-weight: 700; }
+    .lw-appt-item > * { padding-block: 6px; border-top: 1px solid var(--border-soft); }
+    .lw-appt-item:first-child > * { border-top-color: var(--border); }
+    .lw-appt-head > :last-child, .lw-appt-item > :last-child { padding-inline-end: 0; }
+    .lw-appt-time { font-size: 11px; font-weight: 600; white-space: nowrap; }
+    .lw-appt-people { display: flex; flex-wrap: wrap; gap: 3px; }
+    .lw-appt-name { max-width: 100%; padding: 1px 4px; border-radius: 5px; background: var(--bg-pill); color: var(--ink); font-weight: 800; }
+    .lw-appt-name.is-linwei { background: #fce4ef; color: #7b174e; }
+    .lw-appt-name.is-chenyan { background: #e8e5fb; color: #3a2882; }
+    .lw-appt-badges { display: flex; align-items: center; gap: 3px 4px; flex-wrap: wrap; margin-top: 3px; }
     .lw-appt-src { font-size: 9.5px; line-height: 1.25; padding: 1.5px 5.5px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-3); }
-    .lw-appt-src.is-routine { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
     .lw-appt-src.is-appointment { border-color: var(--violet-border, var(--rose-border)); background: var(--violet-soft, var(--rose-soft)); color: var(--violet, var(--rose)); }
     .lw-appt-badge { font-size: 10px; line-height: 1.25; padding: 2px 6px; border-radius: 999px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-soft); color: var(--ink-2); }
     .lw-appt-badge.is-upcoming { border-color: var(--border); background: var(--bg-soft); color: var(--ink-2); }
-    .lw-appt-badge.is-approaching { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
     .lw-appt-badge.is-due { border-color: var(--emerald-border); background: var(--emerald-soft); color: var(--emerald); }
     .lw-appt-badge.is-overdue { border-color: var(--rose-border); background: var(--rose-soft); color: var(--rose); }
     .lw-appt-badge.is-completed { border-color: var(--emerald-border); background: var(--bg-soft); color: var(--ink-3); }
     .lw-appt-title { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
-    .lw-appt-loc { font-size: 11px; color: var(--ink-3); }
     .lw-appt-done-details { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; }
     .lw-appt-done-summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--ink-2); list-style: none; user-select: none; }
     .lw-appt-done-summary::-webkit-details-marker { display: none; }
-    .lw-appt-done-list { margin-top: 6px; }
+    .lw-appt-done-summary + .lw-agenda-day { margin-top: 8px; }
+    @container lw-agenda (max-width: 220px) {
+      .lw-appt-table {
+        --lw-appt-time-width: 2.35em;
+        --lw-appt-people-width: 2.75em;
+        --lw-appt-column-gap: 4px;
+      }
+      .lw-appt-name { padding-inline: 2px; }
+    }
     .lw-outfit-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .lw-otag { font-size: 11px; padding: 3px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border); color: var(--ink-2); font-weight: 500; }
-    .lw-appt-box { font-size: 11.5px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--ink-2); }
-    .lw-appt-box.has-appt { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
-    .lw-mem-details { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-card); padding: 6px 9px; }
-    .lw-mem-details summary { cursor: pointer; font-size: 11.5px; font-weight: 700; color: var(--ink-2); list-style: none; display: flex; justify-content: space-between; align-items: center; }
-    .lw-mem-details summary::-webkit-details-marker { display: none; }
-    .lw-mem-list { margin: 8px 0 2px; padding: 0 0 0 12px; border-left: 2px solid var(--rose-border); display: flex; flex-direction: column; gap: 6px; list-style: none; }
-    .lw-mem-item { position: relative; font-size: 11.5px; line-height: 1.5; color: var(--ink-2); }
-    .lw-mem-item::before { content: ""; position: absolute; left: -16px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--rose); }
 
     /* ========== Tab 5: 细长竖屏拟真 iPhone（居中显示，不撑宽） ========== */
     .lw-phone-stage {
@@ -556,91 +913,44 @@ window.__ModuleLoader__.load({
     .lw-msg-foot { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--lp-screen-subtle); padding: 0 2px; }
     .lw-unread-tag { color: var(--lp-warn); font-weight: 700; }
 
-    /* 纯文字拍立得照片卡 */
+    /* 极简纯文字照片框 */
     .lw-polaroid {
       width: 100%;
-      padding: 6px 6px 8px;
-      border-radius: 10px;
-      background: var(--lp-photo-frame-bg);
-      border: 1px solid var(--lp-photo-frame-border);
-      box-shadow: var(--lp-photo-frame-shadow);
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .lw-polaroid-frame {
-      position: relative;
-      padding: 9px 10px 11px;
-      border-radius: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
       background: var(--lp-photo-canvas-bg);
-      border: 1px solid var(--lp-photo-canvas-border);
-      overflow: hidden;
+      border: 1px solid var(--lp-photo-frame-border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
     }
-    .lw-vf-c {
-      position: absolute;
-      width: 7px;
-      height: 7px;
-      pointer-events: none;
-      border-color: var(--lp-photo-corner);
-      border-style: solid;
-      border-width: 0;
-    }
-    .lw-vf-c.tl { top: 4px; left: 4px; border-top-width: 1.2px; border-left-width: 1.2px; border-top-left-radius: 2px; }
-    .lw-vf-c.tr { top: 4px; right: 4px; border-top-width: 1.2px; border-right-width: 1.2px; border-top-right-radius: 2px; }
-    .lw-vf-c.bl { bottom: 4px; left: 4px; border-bottom-width: 1.2px; border-left-width: 1.2px; border-bottom-left-radius: 2px; }
-    .lw-vf-c.br { bottom: 4px; right: 4px; border-bottom-width: 1.2px; border-right-width: 1.2px; border-bottom-right-radius: 2px; }
-    .lw-polaroid-top {
+    .lw-polaroid-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      font-size: 9.5px;
+      gap: 8px;
+      font-size: 10px;
+      line-height: 1.3;
       color: var(--lp-photo-meta);
     }
-    .lw-polaroid-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--lp-photo-tag-bg);
-      border: 1px solid var(--lp-photo-canvas-border);
-      font-weight: 700;
-      letter-spacing: 0.2px;
+    .lw-polaroid-label {
+      font-weight: 600;
+      opacity: 0.78;
     }
-    .lw-polaroid-film {
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      opacity: 0.72;
-      font-variant-numeric: tabular-nums;
-    }
-    .lw-polaroid-desc {
-      font-size: 11.5px;
-      line-height: 1.62;
-      color: var(--lp-photo-ink);
-      white-space: pre-wrap;
-      word-break: break-word;
-      padding: 2px 1px;
-    }
-    .lw-polaroid-chin {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 1px 3px 0;
-      font-size: 9.5px;
-      color: var(--lp-photo-meta);
-      font-variant-numeric: tabular-nums;
-    }
-    .lw-polaroid-loc {
+    .lw-polaroid-meta {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+    .lw-polaroid-desc {
+      font-size: 12px;
+      line-height: 1.58;
+      color: var(--lp-photo-ink);
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
     .lw-photo-chip {
@@ -774,7 +1084,12 @@ window.__ModuleLoader__.load({
       cursor: pointer;
       padding: 0;
     }
+    .lw-camera { max-height: 85%; overflow-y: auto; }
+    .lw-camera > * { flex: none; }
+    .lw-camera .lw-chat-textarea { flex: none; width: 100%; overflow-y: auto; border-radius: 10px; }
+    .lw-camera .lw-polaroid { max-height: 110px; overflow-y: auto; }
     .lw-snap-actions {
+      flex-wrap: wrap;
       display: flex;
       align-items: center;
       justify-content: flex-end;
@@ -1062,7 +1377,7 @@ window.__ModuleLoader__.load({
     .lw-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--lp-screen-muted); cursor: pointer; }
     .lw-moment-card { margin: 0 10px; padding: 9px 10px; border-radius: 13px; border: 1px solid var(--lp-card-border); background: var(--lp-card-bg); display: flex; gap: 8px; }
     .lw-moment-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-    .lw-moment-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .lw-moment-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 6px; }
     .lw-moment-author { font-size: 12px; font-weight: 700; color: var(--rose); }
     .lw-moment-author.is-chenyan { color: var(--lp-ok); }
     .lw-moment-time { font-size: 10px; color: var(--lp-screen-subtle); }
@@ -1097,23 +1412,13 @@ window.__ModuleLoader__.load({
     .lw-home-bar { appearance: none; border: 0; background: var(--lp-tabbar-bg); height: 16px; width: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
     .lw-home-bar i { display: block; width: 92px; height: 4px; border-radius: 999px; background: var(--lp-home-bar); }
 
-    .lw-foot {
-      padding: 6px 12px;
-      border-top: 1px solid var(--border-soft);
-      background: var(--bg-sub);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      font-size: 10.5px;
-      color: var(--ink-3);
-      flex-wrap: wrap;
-    }
-
     @container (max-width: 340px) {
       .lw-cycle-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .lw-ov-loc { grid-template-columns: 1fr; }
-      .lw-tab-btn { font-size: 10.5px; }
+      .lw-tab-btn, .lw-tabs-primary .lw-tab-btn { font-size: 11px; }
+    }
+
+    @container (max-width: 235px) {
+      .lw-tabs-primary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
 
     /* 正文就地内嵌手机消息卡（微信 / 朋友圈 + 纯文字拍立得） */
@@ -1278,7 +1583,12 @@ window.__ModuleLoader__.load({
 
     function ensureStyles() {
       if (typeof document === 'undefined') return
-      if (document.getElementById(STYLE_ID)) return
+      const current = document.getElementById(STYLE_ID)
+      if (current) {
+        // 热替换会复用页面，旧组件插入的样式节点仍在。
+        if (current.textContent !== UNIFIED_CSS) current.textContent = UNIFIED_CSS
+        return
+      }
       const el = document.createElement('style')
       el.id = STYLE_ID
       el.textContent = UNIFIED_CSS
@@ -1334,10 +1644,10 @@ window.__ModuleLoader__.load({
 
     const str = (v, fallback) => (v === undefined || v === null || v === '' ? (fallback || '—') : String(v))
 
-    function parseMinutes(clockText) {
-      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-      if (!m) return 12 * 60
-      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
+    function displayGameTime(value) {
+      const text = String(value || '').trim()
+      const legacy = /^第\s*(\d+)\s*天(?:\s+(.+))?$/.exec(text)
+      return legacy ? [gameDateLabel(Number(legacy[1])), legacy[2]].filter(Boolean).join(' · ') : text
     }
 
     function getStageTasks(stageIndex, tasks, currentDay) {
@@ -1369,31 +1679,6 @@ window.__ModuleLoader__.load({
       return [{ label: '已进入正式恋爱自由日常', done: true, kind: 'code' }]
     }
 
-    function parseScheduleRows(summaryText, clockText) {
-      const nowMin = parseMinutes(clockText)
-      const parts = String(summaryText || '').split(/[；;]/).map(s => s.trim()).filter(Boolean)
-      let activeLabel = '当前时段'
-      const rows = parts.map((part, idx) => {
-        const rangeMatch = /^(\d{1,2}:\d{2})\s*[-–—~]\s*(\d{1,2}:\d{2})\s+(.+)$/.exec(part)
-        const afterMatch = /^(\d{1,2}:\d{2})后\s+(.+)$/.exec(part)
-        let timeText = '全天'
-        let desc = part
-        let isNow = false
-        if (rangeMatch) {
-          timeText = `${rangeMatch[1]}-${rangeMatch[2]}`
-          desc = rangeMatch[3]
-          isNow = nowMin >= parseMinutes(rangeMatch[1]) && nowMin < parseMinutes(rangeMatch[2])
-        } else if (afterMatch) {
-          timeText = `${afterMatch[1]}后`
-          desc = afterMatch[2]
-          isNow = nowMin >= parseMinutes(afterMatch[1]) || nowMin < 7 * 60
-        }
-        if (isNow) activeLabel = timeText
-        return { key: `s${idx}`, timeText, desc, isNow }
-      })
-      return { rows, activeLabel }
-    }
-
     function getCycleSensationText(cyclePhase, legacySensation) {
       if (legacySensation && legacySensation !== '—') return String(legacySensation)
       if (cyclePhase === '生理期') return '小腹微凉有点怕冷，偏爱热饮与安静陪伴'
@@ -1402,9 +1687,9 @@ window.__ModuleLoader__.load({
     }
 
     function presenceMeta(context) {
-      const reason = context?.unavailableReason || ''
-      if (reason === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
-      if (reason === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
+      const presence = context?.presence || ''
+      if (presence === '洗浴中') return { label: '洗浴中', cls: 'is-bath' }
+      if (presence === '已入睡') return { label: '已入睡', cls: 'is-sleep' }
       return { label: '在线', cls: 'is-online' }
     }
 
@@ -1423,34 +1708,15 @@ window.__ModuleLoader__.load({
         h('rect', { x: 16, y: 3.2, width: 1.4, height: 3.6, rx: 0.6, fill: 'currentColor', opacity: 0.7 }))
     }
 
-    function CameraGlyph() {
-      return h('svg', { width: 11, height: 10, viewBox: '0 0 14 12', fill: 'none', 'aria-hidden': true },
-        h('path', {
-          d: 'M1.5 3.4C1.5 2.74 2.04 2.2 2.7 2.2H4.1L4.9 1.2H9.1L9.9 2.2H11.3C11.96 2.2 12.5 2.74 12.5 3.4V9.6C12.5 10.26 11.96 10.8 11.3 10.8H2.7C2.04 10.8 1.5 10.26 1.5 9.6V3.4Z',
-          stroke: 'currentColor',
-          strokeWidth: 1.15,
-          strokeLinejoin: 'round',
-        }),
-        h('circle', { cx: 7, cy: 6.5, r: 2.1, stroke: 'currentColor', strokeWidth: 1.15 }))
-    }
-
-    function PolaroidPhotoCard({ photo, gameTime, location, variant }) {
+    function PolaroidPhotoCard({ photo, gameTime, location }) {
       const desc = String(photo || '').trim()
       if (!desc) return null
-      const tagLabel = variant === 'moment' ? '📷 随手拍' : '📷 实拍'
+      const metaParts = [location ? String(location).trim() : '', displayGameTime(gameTime)].filter(Boolean)
       return h('div', { className: 'lw-polaroid', role: 'figure', 'aria-label': `文字照片：${desc}` },
-        h('div', { className: 'lw-polaroid-frame' },
-          h('span', { className: 'lw-vf-c tl', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c tr', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c bl', 'aria-hidden': true }),
-          h('span', { className: 'lw-vf-c br', 'aria-hidden': true }),
-          h('div', { className: 'lw-polaroid-top' },
-            h('span', { className: 'lw-polaroid-tag' }, h(CameraGlyph), h('span', null, tagLabel)),
-            h('span', { className: 'lw-polaroid-film' }, '35mm')),
-          h('div', { className: 'lw-polaroid-desc' }, desc)),
-        h('div', { className: 'lw-polaroid-chin' },
-          h('span', { className: 'lw-polaroid-loc' }, location ? `📍 ${location}` : 'INSTANT · FILM'),
-          h('span', null, gameTime || '')))
+        h('div', { className: 'lw-polaroid-head' },
+          h('span', { className: 'lw-polaroid-label' }, '照片'),
+          metaParts.length ? h('span', { className: 'lw-polaroid-meta' }, metaParts.join(' · ')) : null),
+        h('div', { className: 'lw-polaroid-desc' }, desc))
     }
 
     function TaskList({ list }) {
@@ -1466,8 +1732,8 @@ window.__ModuleLoader__.load({
     function RoomGrid({ rooms, heroLoc, linweiLoc }) {
       const list = rooms.slice()
       if (rooms === OUT_ROOMS) {
-        if (heroLoc && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
-        if (linweiLoc && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
+        if (heroLoc && heroLoc !== '—' && !HOME_ROOMS.includes(heroLoc) && !list.includes(heroLoc)) list.push(heroLoc)
+        if (linweiLoc && linweiLoc !== '—' && !HOME_ROOMS.includes(linweiLoc) && !list.includes(linweiLoc)) list.push(linweiLoc)
       }
       return h('div', { className: 'lw-room-grid' },
         list.map(room => {
@@ -1490,60 +1756,129 @@ window.__ModuleLoader__.load({
         list.map((piece, i) => h('span', { key: `o${i}`, className: 'lw-otag' }, piece)))
     }
 
-    function parseApptClockMins(clockText) {
-      const m = /^(\d{1,2}):(\d{2})$/.exec(String(clockText || '').trim())
-      if (!m) return 12 * 60
-      return Math.max(0, Math.min(23, Number(m[1]))) * 60 + Math.max(0, Math.min(59, Number(m[2])))
-    }
-
-    function computeAppointmentTiming(item, nowDay, nowClock) {
+    function computeAppointmentTiming(item) {
       if (item?.status === 'completed') {
-        return { status: 'completed', diffMinutes: 0, label: '已完成' }
+        return { status: 'completed', label: '已完成' }
       }
-      const targetDay = Math.max(1, Math.floor(Number(item?.day) || 1))
-      const curDay = Math.max(1, Math.floor(Number(nowDay) || 1))
-      const diff = (targetDay - 1) * 1440 + parseApptClockMins(item?.time) - ((curDay - 1) * 1440 + parseApptClockMins(nowClock))
-      if (diff > 30) return { status: 'upcoming', diffMinutes: diff, label: '待办' }
-      if (diff > 0) return { status: 'approaching', diffMinutes: diff, label: '即将到点' }
-      if (diff >= -60) return { status: 'due', diffMinutes: diff, label: '已到点' }
-      return { status: 'overdue', diffMinutes: diff, label: '已超时' }
+      const status = item.timing || 'upcoming'
+      return { status, label: { upcoming: '待办', due: item.time ? '已到点' : '当前时段', overdue: '已超时' }[status] }
     }
 
-    function renderScheduleItemRow(item, idx, nowDay, nowClock) {
-      const timing = computeAppointmentTiming(item, nowDay, nowClock)
-      const st = timing.status || 'upcoming'
-      const isRoutine = item?.source === 'routine' || String(item?.id || '').startsWith('rt_')
-      const srcLabel = isRoutine ? '日常' : '约定'
-      const srcCls = isRoutine ? 'is-routine' : 'is-appointment'
-      return h('li', { key: item.id || `sch_${idx}`, className: `lw-appt-item is-${st}` },
-        h('div', { className: 'lw-appt-row' },
-          h('span', { className: 'lw-appt-time' }, `第 ${item.day} 天 ${item.time}`),
-          h('span', { className: 'lw-appt-badges' },
-            h('span', { className: `lw-appt-src ${srcCls}` }, srcLabel),
-            h('span', { className: `lw-appt-badge is-${st}` }, timing.label))),
-        h('div', { className: 'lw-appt-title' }, String(item.title || '')),
-        item.location ? h('div', { className: 'lw-appt-loc' }, `📍 ${item.location}`) : null)
+    // 与 appointments.mjs 的自然时段一致。明确凌晨时刻使用实际日历日，模糊深夜从当日 22 点起。
+    const periodHour = { 全天: 0, 清晨: 5, 上午: 8, 中午: 12, 下午: 14, 晚上: 18, 深夜: 22 }
+    function scheduleMinute(item) {
+      const clock = /^(\d{1,2}):(\d{2})$/.exec(item.time || '')
+      return clock ? Number(clock[1]) * 60 + Number(clock[2]) : (periodHour[item.period] ?? 24) * 60
     }
 
-    function AppointmentList({ list, completedList, nowDay, nowClock }) {
-      const items = Array.isArray(list) ? list.filter(Boolean) : []
-      const completed = Array.isArray(completedList) ? completedList.filter(Boolean) : []
-      if (items.length === 0 && completed.length === 0) {
-        return h('div', { className: 'lw-appt-empty' }, '暂无日程与约定')
+    function schedulePeriodLabel(item) {
+      let { period } = item
+      if (!period && item.time) {
+        const minute = scheduleMinute(item)
+        period = Object.keys(periodHour).findLast(key => minute >= periodHour[key] * 60)
       }
+      if (period === '清晨') return '上午'
+      // 工资按日期在跨日时结算，时间列统一用时段标签。
+      if (period === '全天') return '深夜'
+      return period || '—'
+    }
+
+    function scheduleItemKey(item) {
+      const names = Array.isArray(item.participants) ? [...item.participants].sort() : []
+      return JSON.stringify([Number(item.day), scheduleMinute(item), item.title, item.location, names])
+    }
+
+    function scheduleDays(scenes, appointments, heroRoutine = [], paydays = []) {
+      const days = new Map()
+      const seen = new Set()
+      // 同一条记录同时出现在预告和约定中时保留约定的状态，不能只按时段去重。
+      for (const [items, kind] of [[appointments, 'appointment'], [scenes, 'scene'], [heroRoutine, 'heroRoutine'], [paydays, 'payday']]) {
+        for (const item of items) {
+          if (!item) continue
+          const day = Number(item.day)
+          const identity = scheduleItemKey(item)
+          if ((item.id && seen.has(item.id)) || seen.has(identity)) continue
+          if (item.id) seen.add(item.id)
+          seen.add(identity)
+          if (!days.has(day)) days.set(day, { day, weekday: '', rows: [] })
+          const group = days.get(day)
+          group.weekday ||= item.weekday
+          group.rows.push({ ...item, kind })
+        }
+      }
+      const groups = [...days.values()].sort((a, b) => a.day - b.day)
+      for (const group of groups) group.rows.sort((a, b) => scheduleMinute(a) - scheduleMinute(b))
+      return groups
+    }
+
+    const agendaPeriods = ['上午', '中午', '下午', '傍晚', '晚上', '深夜']
+
+    function groupSchedulePeriods(rows) {
+      const groups = new Map()
+      for (const item of rows) {
+        const label = schedulePeriodLabel(item)
+        const slot = agendaPeriods.indexOf(label)
+        // 同一天的凌晨和当晚属于两段不同的深夜，分别放在日期的开头和结尾。
+        const earlyNight = label === '深夜' && scheduleMinute(item) < periodHour.清晨 * 60
+        const order = earlyNight ? -1 : slot >= 0 ? slot : agendaPeriods.length
+        const group = groups.get(order) || { order, rows: [] }
+        group.rows.push(item)
+        groups.set(order, group)
+      }
+      return [...groups.values()].sort((a, b) => a.order - b.order)
+    }
+
+    function renderScheduleItemRow(item, idx, periodSpan = 1) {
+      const timing = item.kind === 'appointment' ? computeAppointmentTiming(item) : null
+      const names = Array.isArray(item.participants) ? item.participants : []
+      const workLocation = item.kind === 'heroRoutine' && item.title === '上班' ? '公司' : '—'
+      return h('tr', { key: item.id || `sch_${idx}`, className: 'lw-appt-item' },
+        periodSpan > 0 && h('th', { scope: 'rowgroup', rowSpan: periodSpan, className: 'lw-appt-time' }, schedulePeriodLabel(item)),
+        h('td', null, names.length ? h('div', { className: 'lw-appt-people' }, names.map(name => {
+          const person = name === '林微' ? ' is-linwei' : name === '陈言' ? ' is-chenyan' : ''
+          return h('strong', { key: name, className: 'lw-appt-name' + person }, name)
+        })) : '—'),
+        h('td', null, item.location || workLocation),
+        h('td', null,
+          h('div', { className: 'lw-appt-title' }, item.title),
+          timing && h('div', { className: 'lw-appt-badges' },
+            h('span', { className: 'lw-appt-src is-appointment' }, '约定'),
+            h('span', { className: `lw-appt-badge is-${timing.status}` }, timing.label))))
+    }
+
+    function scheduleFlow(days) {
+      return days.map(({ day, weekday, rows }) => {
+        const date = [gameDateLabel(day), weekday].filter(Boolean).join(' · ')
+        return h('div', { key: day, className: 'lw-agenda-day' },
+          h('div', { className: 'lw-agenda-date' }, date),
+          h('table', { className: 'lw-appt-table', 'aria-label': date },
+            h('colgroup', null,
+              h('col', { className: 'lw-appt-col-time' }),
+              h('col', { className: 'lw-appt-col-people' }),
+              h('col', { className: 'lw-appt-col-place' }),
+              h('col')),
+            h('thead', null, h('tr', { className: 'lw-appt-head' },
+              ['时间', '人物', '地点', '活动'].map(label => h('th', { key: label, scope: 'col' }, label)))),
+            groupSchedulePeriods(rows).map(group => h('tbody', { key: group.order },
+              group.rows.map((item, index) => renderScheduleItemRow(item, index, index === 0 ? group.rows.length : 0))))))
+      })
+    }
+
+    function AppointmentList({ list = [], scenes = [], completedList = [], heroRoutine = [], paydays = [] }) {
+      const completed = scheduleDays([], completedList)
+      const completedRows = completed.flatMap(group => group.rows)
+      const completedIds = new Set(completedRows.map(item => item.id).filter(Boolean))
+      const completedKeys = new Set(completedRows.map(scheduleItemKey))
+      const activeScenes = scenes.filter(item => item && !completedIds.has(item.id) && !completedKeys.has(scheduleItemKey(item)))
+      const days = scheduleDays(activeScenes, list, heroRoutine, paydays)
       return h(React.Fragment, null,
-        items.length === 0
-          ? h('div', { className: 'lw-appt-empty' }, '当前暂无待办日程与约定')
-          : h('ul', { className: 'lw-appt-list' },
-              items.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))),
-        completed.length > 0
-          ? h('details', { className: 'lw-appt-done-details' },
-              h('summary', { className: 'lw-appt-done-summary' },
-                h('span', null, `已完成（${completed.length} 项）`),
-                h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
-              h('ul', { className: 'lw-appt-list lw-appt-done-list' },
-                completed.map((item, idx) => renderScheduleItemRow(item, idx, nowDay, nowClock))))
-          : null)
+        scheduleFlow(days),
+        !days.length && !completed.length && h('div', { className: 'lw-appt-empty' }, '暂无日程'),
+        completed.length > 0 && h('details', { className: 'lw-appt-done-details' },
+          h('summary', { className: 'lw-appt-done-summary' },
+            h('span', null, `已完成（${completedRows.length} 项）`),
+            h('span', { className: 'lw-card-sub' }, '展开 / 收起')),
+          scheduleFlow(completed)))
     }
 
     const WECHAT_CAND_CACHE_MAX = 30
@@ -1606,112 +1941,54 @@ window.__ModuleLoader__.load({
     }
 
     // --- module: ui/status-tabs.js ---
-    // 《同居女友（林微）· MVU》状态栏 4 个信息页签渲染器（概览 / 时空作息 / 关系周期 / 记忆穿搭）
+    // 林微个人状态、两人时空与关系进度
 
-    function renderOverviewTab({
-      ext,
-      day,
-      clock,
-      heroLoc,
-      linweiLoc,
-      presence,
-      tasks,
-      doneCount,
-      pendingAppointments,
-      completedAppointments,
-      apptText,
-    }) {
-      return h(React.Fragment, null,
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '空间与在场'),
-            h('span', { className: 'lw-card-sub' }, presence === '同处一室' ? '同处一室 · 可当面互动' : `${presence} · 非同室`)),
-          h('div', { className: 'lw-ov-loc' },
-            h('div', { className: 'lw-loc-box' },
-              h('span', { className: 'lw-loc-who' }, '陈言（你）'),
-              h('span', { className: 'lw-loc-name' }, heroLoc)),
-            h('div', { className: 'lw-loc-box' },
-              h('span', { className: 'lw-loc-who' }, '林微'),
-              h('span', { className: 'lw-loc-name' }, linweiLoc)))),
-
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '当前阶段任务'),
-            h('span', { className: 'lw-card-sub' }, `${doneCount}/${tasks.length} 已达成`)),
-          h(TaskList, { list: tasks })),
-
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : '暂无待办')),
-          h(AppointmentList, {
-            list: pendingAppointments,
-            completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
-          }),
-          h(OutfitTags, { text: ext.当前衣着简述 }),
-          apptText && pendingAppointments.length === 0 ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`) : null))
+    function renderAffection({ aff, cap }) {
+      const hasScore = Number.isFinite(aff)
+      const hasCap = Number.isFinite(cap)
+      const reachedCap = hasScore && hasCap && aff >= cap && cap < 100
+      return h('span', null,
+        h('span', { className: 'lw-aff-meta' },
+          h('span', null, '♥ 好感度'),
+          h('span', { className: 'lw-aff-val' },
+            hasScore ? aff : '—', hasCap && ` / ${cap}`, reachedCap && '（已达上限）')),
+        h('span', { className: 'lw-bar-track', 'aria-hidden': true },
+          hasScore && h('span', { className: 'lw-bar-fill', style: { width: `${aff}%` } }),
+          hasCap && cap < 100 && h('span', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } })))
     }
 
-    function renderSpaceTab({
-      day,
-      clock,
-      heroLoc,
-      linweiLoc,
-      presence,
-      pendingAppointments,
-      completedAppointments,
-      schedRows,
-      activeLabel,
-    }) {
-      const hasUnifiedSchedule = pendingAppointments.length > 0 || completedAppointments.length > 0
-      return h(React.Fragment, null,
-        h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '公寓与街区位置指示'),
-            h('span', { className: 'lw-card-sub' }, presence)),
-          h('div', { className: 'lw-zone-label' }, '公寓室内'),
-          h(RoomGrid, { rooms: HOME_ROOMS, heroLoc, linweiLoc }),
-          h('div', { className: 'lw-zone-label' }, '城市室外'),
-          h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc })),
-
-        hasUnifiedSchedule || schedRows.length === 0
-          ? h('div', { className: 'lw-card' },
-              h('div', { className: 'lw-card-hd' },
-                h('span', null, '📅 日程与约定时间轴'),
-                h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
-              h(AppointmentList, {
-                list: pendingAppointments,
-                completedList: completedAppointments,
-                nowDay: Number(day) || 1,
-                nowClock: clock,
-              }))
-          : h('div', { className: 'lw-card' },
-              h('div', { className: 'lw-card-hd' },
-                h('span', null, '今日作息时间轴'),
-                h('span', { className: 'lw-card-sub' }, `当前时段 ${activeLabel}`)),
-              h('div', { className: 'lw-sched-list' },
-                schedRows.map(r => h('div', { key: r.key, className: 'lw-sched-row' + (r.isNow ? ' now' : '') },
-                  h('span', { className: 'lw-sched-time' }, r.timeText),
-                  h('span', null, r.desc))))))
+    function renderStatusOverview({ clock, date, slot, heroLoc, linweiLoc, aff, cap }) {
+      const sameLocation = heroLoc !== '—' && heroLoc === linweiLoc
+      const place = (label, value, color) => h('span', { className: `lw-pill lw-pill-${color}` },
+        h('span', { className: 'lw-place-label' }, label),
+        h('span', { className: 'lw-place-name' }, value))
+      return h('span', { className: 'lw-hero' },
+        h('span', { className: 'lw-clock-col' },
+          date && h('span', { className: 'lw-date-meta' }, date),
+          h('span', { className: 'lw-clock-row' },
+            h('span', { className: 'lw-clock' }, clock),
+            slot && h('span', { className: 'lw-pill lw-pill-violet' }, slot)),
+          h('span', { className: 'lw-hero-places' },
+            sameLocation
+              ? place('两人同在', heroLoc, 'emerald')
+              : h(React.Fragment, null,
+                  place('陈言', heroLoc, 'violet'),
+                  place('林微', linweiLoc, 'rose')))),
+        renderAffection({ aff, cap }))
     }
 
-    function renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation }) {
+    function renderAgendaTab({ scenes, pendingAppointments, completedAppointments, heroRoutine, paydays }) {
+      return h('div', { className: 'lw-card' },
+        h('div', { className: 'lw-card-hd' }, '日程与约定'),
+        h(AppointmentList, { scenes, list: pendingAppointments, completedList: completedAppointments, heroRoutine, paydays }))
+    }
+
+    function renderLinweiTab({ outfit, cyclePhase, cycleDay, sensation }) {
+      const quiet = !sensation || sensation === '平稳'
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
-          h('div', { className: 'lw-card-hd' },
-            h('span', null, '四阶段关系进程'),
-            h('span', { className: 'lw-card-sub' }, `当前上限 ${cap} / 100`)),
-          h('div', { className: 'lw-stage-track' },
-            STAGES.map(st => {
-              const cls = st.idx < stageIdx ? 'done' : st.idx === stageIdx ? 'current' : 'locked'
-              return h('div', { key: st.idx, className: `lw-stage-node ${cls}` },
-                h('div', { className: 'lw-stage-idx' }, `${st.idx < stageIdx ? '✓ ' : ''}阶段 ${st.idx}`),
-                h('div', { className: 'lw-stage-name' }, st.name),
-                h('div', { className: 'lw-stage-cap' }, `上限 ${st.cap}`))
-            })),
-          h(TaskList, { list: tasks })),
+          h('div', { className: 'lw-card-hd' }, '当前衣着'),
+          h(OutfitTags, { text: outfit })),
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
@@ -1727,43 +2004,48 @@ window.__ModuleLoader__.load({
               },
                 h('span', null, p.name),
                 h('span', { className: 'lw-cycle-days' }, p.days),
-                active ? h('span', { className: 'lw-cycle-badge' }, `当前 · 第 ${cycleDay} 天`) : null)
+                active ? h('span', { className: 'lw-cycle-badge' }, '当前') : null)
             })),
-          h('div', { className: 'lw-cycle-note' + (quietSensation ? ' quiet' : '') },
-            quietSensation ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
+          h('div', { className: 'lw-cycle-note' + (quiet ? ' quiet' : '') },
+            quiet ? '当前处于平稳期，作息与状态如常。' : `体感提示：${sensation}`)))
     }
 
-    function renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories }) {
+    function renderRelationshipTab({
+      slot, heroLoc, linweiLoc, presence, stageIdx, stageName, aff, cap, tasks,
+    }) {
+      const doneCount = tasks.filter(item => item.done).length
       return h(React.Fragment, null,
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '📅 日程与约定'),
-            h('span', { className: 'lw-card-sub' }, pendingAppointments.length > 0 ? `${pendingAppointments.length} 项待办` : `第 ${day} 天 ${clock}`)),
-          h(AppointmentList, {
-            list: pendingAppointments,
-            completedList: completedAppointments,
-            nowDay: Number(day) || 1,
-            nowClock: clock,
-          })),
+            h('span', null, slot ? `${slot} · 在场状态` : '在场状态'),
+            h('span', { className: 'lw-card-sub' }, presence)),
+          h('details', { className: 'lw-status-details' },
+            h('summary', null, '查看公寓与街区位置'),
+            h('div', { className: 'lw-zone-label' }, '公寓室内'),
+            h(RoomGrid, { rooms: HOME_ROOMS, heroLoc, linweiLoc }),
+            h('div', { className: 'lw-zone-label' }, '城市室外'),
+            h(RoomGrid, { rooms: OUT_ROOMS, heroLoc, linweiLoc }))),
 
         h('div', { className: 'lw-card' },
           h('div', { className: 'lw-card-hd' },
-            h('span', null, '当前衣着'),
-            h('span', { className: 'lw-card-sub' }, '跨日自动换装 / 剧情覆写')),
-          h(OutfitTags, { text: ext.当前衣着简述 }),
-          apptText && pendingAppointments.length === 0
-            ? h('div', { className: 'lw-appt-box has-appt' }, `备忘约定：${apptText}`)
-            : null),
+            h('span', null, `阶段 ${stageIdx}/4 · ${stageName}`)),
+          renderAffection({ aff, cap })),
 
         h('div', { className: 'lw-card' },
-          h('details', { className: 'lw-mem-details', open: true },
-            h('summary', null,
-              h('span', null, '关键记忆时间线'),
-              h('span', { className: 'lw-card-sub' }, `${memories.length} 条`)),
-            h('ul', { className: 'lw-mem-list' },
-              memories.length === 0
-                ? h('li', { className: 'lw-mem-item' }, '暂无关键记忆记录。')
-                : memories.map((item, i) => h('li', { key: `m${i}`, className: 'lw-mem-item' }, String(item)))))))
+          h('div', { className: 'lw-card-hd' },
+            h('span', null, '当前阶段任务'),
+            h('span', { className: 'lw-card-sub' }, `${doneCount}/${tasks.length} 已达成`)),
+          h(TaskList, { list: tasks }),
+          h('details', { className: 'lw-status-details' },
+            h('summary', null, '查看四阶段进程'),
+            h('div', { className: 'lw-stage-track' },
+              STAGES.map(st => {
+                const cls = st.idx < stageIdx ? 'done' : st.idx === stageIdx ? 'current' : 'locked'
+                return h('div', { key: st.idx, className: `lw-stage-node ${cls}` },
+                  h('div', { className: 'lw-stage-idx' }, `${st.idx < stageIdx ? '✓ ' : ''}阶段 ${st.idx}`),
+                  h('div', { className: 'lw-stage-name' }, st.name),
+                  h('div', { className: 'lw-stage-cap' }, `上限 ${st.cap}`))
+              })))))
     }
 
     // --- module: ui/phone-wechat.js ---
@@ -1793,6 +2075,8 @@ window.__ModuleLoader__.load({
       setPlusView,
       snapDraft,
       setSnapDraft,
+      snapCaption,
+      setSnapCaption,
       album,
       selectedAlbumId,
       setSelectedAlbumId,
@@ -1805,12 +2089,56 @@ window.__ModuleLoader__.load({
       handleSendWechat,
       handleAlbumSnapOnly,
     }) {
+      const startSnap = () => {
+        setSnapCaption(chatDraft)
+        setPlusView('snap')
+      }
+      const preview = plusView === 'preview'
+      const takePhoto = () => {
+        if (!busy && snapDraft.trim()) setPlusView('preview')
+      }
+      const cancelSnap = () => {
+        setSnapDraft('')
+        setSnapCaption('')
+        setPlusView('')
+      }
+      const camera = () => h('div', { className: 'lw-plus-drawer lw-camera' },
+        h('div', { className: 'lw-drawer-hd' },
+          h('span', null, preview ? '照片预览' : '随手拍'),
+          h('button', { type: 'button', className: 'lw-drawer-back', disabled: busy, onClick: cancelSnap }, '取消')),
+        preview
+          ? h(React.Fragment, null,
+              h(PolaroidPhotoCard, { photo: snapDraft.trim() }),
+              h('textarea', {
+                className: 'lw-chat-textarea', rows: 2, maxLength: 800,
+                'aria-label': '照片配文', placeholder: '对林微说点什么（选填）',
+                value: snapCaption, disabled: busy, onChange: e => setSnapCaption(e.target.value),
+              }))
+          : h('textarea', {
+              className: 'lw-chat-textarea', rows: 3, maxLength: 200,
+              'aria-label': '照片画面', placeholder: '描述画面，比如刚端上桌的番茄鸡蛋面',
+              value: snapDraft, disabled: busy, onChange: e => setSnapDraft(e.target.value),
+              onKeyDown: e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                  e.preventDefault()
+                  takePhoto()
+                }
+              },
+            }),
+        h('div', { className: 'lw-snap-actions' },
+          h('button', {
+            type: 'button', className: 'lw-appbar-btn', disabled: busy || (!preview && !snapDraft.trim()),
+            onClick: preview ? () => setPlusView('snap') : handleAlbumSnapOnly,
+          }, preview ? '重拍' : '仅存相册'),
+          h('button', {
+            type: 'button', className: 'lw-appbar-btn is-accent', disabled: busy || !snapDraft.trim(),
+            onClick: preview ? () => sendWechatPayload(snapCaption, snapDraft) : takePhoto,
+          }, preview ? '发送给林微' : '拍照预览')))
       return h('div', { className: 'lw-phone-body' },
         h('div', { className: 'lw-appbar' },
           h('div', { className: 'lw-appbar-title' },
             h('span', null, '林微'),
-            h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label)),
-          h('span', { style: { fontSize: 10.5, opacity: 0.62 } }, `第${context.day || 1}天`)),
+            h('span', { className: `lw-presence-pill ${status.cls}` }, h('span', { className: 'lw-dot' }), status.label))),
 
         notice
           ? h('div', { className: `lw-banner is-${notice.type}`, role: notice.type === 'err' ? 'alert' : 'status' },
@@ -1823,28 +2151,23 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'lw-empty' },
                 '还没有微信聊天记录。',
                 h('br'),
-                context.unavailableReason
-                  ? `林微此刻${context.unavailableReason}，消息会先留作未读（0 Token）。`
-                  : '发一条微信，会在主对话里自然触发林微回复。')
+                '发一条微信，会在主对话里自然触发互动。')
             : messages.map(msg => {
                 const self = msg.sender === 'chenyan'
                 const hasPhoto = Boolean(msg.photo && String(msg.photo).trim())
                 const hasText = Boolean((msg.text && String(msg.text).trim()) || msg.emoji)
-                const unreadTag = self
-                  ? (msg.status === 'unread' ? (msg.heldReason ? `未读·${msg.heldReason}` : '未读') : '已读')
-                  : ''
+                const unreadTag = self ? (msg.status === 'unread' ? '未读' : '已读') : ''
                 return h('div', { key: msg.id, className: 'lw-msg-row ' + (self ? 'is-self' : 'is-other') },
                   h('span', { className: 'lw-avatar ' + (self ? 'is-chenyan' : 'is-linwei') }, self ? '陈' : '微'),
                   h('div', { className: 'lw-msg-col' + (hasPhoto ? ' has-photo' : '') },
-                    hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, gameTime: msg.gameTime, variant: 'wechat' }) : null,
+                    hasPhoto ? h(PolaroidPhotoCard, { photo: msg.photo, variant: 'wechat' }) : null,
                     hasText ? h('div', { className: 'lw-bubble' }, msg.text, msg.emoji ? ` ${msg.emoji}` : '') : null,
-                    h('div', { className: 'lw-msg-foot' },
-                      h('span', null, msg.gameTime),
-                      unreadTag ? h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag) : null)))
+                    unreadTag ? h('div', { className: 'lw-msg-foot' },
+                      h('span', { className: msg.status === 'unread' ? 'lw-unread-tag' : '' }, unreadTag)) : null))
               })),
 
         isLatest
-          ? h(React.Fragment, null,
+          ? (preview || plusView === 'snap' ? camera() : h(React.Fragment, null,
               candOpen
                 ? h('div', { className: 'lw-cand-panel', role: 'region', 'aria-label': '微信候选项' },
                     h('div', { className: 'lw-cand-head' },
@@ -1916,9 +2239,7 @@ window.__ModuleLoader__.load({
                   ref: chatInputRef,
                   rows: 1,
                   className: 'lw-chat-textarea',
-                  placeholder: context.unavailableReason
-                    ? `林微${context.unavailableReason}（发后留作未读）…`
-                    : (chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…'),
+                  placeholder: chatPhoto.trim() ? '配一句文字（可选，直接点 ↑ 发图）…' : '发微信给林微…',
                   value: chatDraft, disabled: busy,
                   onChange: e => {
                     setChatDraft(e.target.value)
@@ -1948,7 +2269,7 @@ window.__ModuleLoader__.load({
                       ? h('div', { className: 'lw-plus-grid' },
                           h('button', {
                             type: 'button', className: 'lw-plus-tile', disabled: busy,
-                            onClick: () => setPlusView('snap'),
+                            onClick: startSnap,
                           },
                             h('span', { className: 'lw-plus-icon' }, '📷'),
                             h('span', null, '随手拍')),
@@ -1960,37 +2281,7 @@ window.__ModuleLoader__.load({
                               '🖼️',
                               album.length > 0 ? h('span', { className: 'lw-plus-count' }, String(album.length)) : null),
                             h('span', null, '相册')))
-                      : plusView === 'snap'
-                        ? h(React.Fragment, null,
-                            h('div', { className: 'lw-drawer-hd' },
-                              h('button', {
-                                type: 'button', className: 'lw-drawer-back',
-                                onClick: () => setPlusView('menu'),
-                              }, '‹ 📷 随手拍'),
-                              h('span', null, `${context.gameTime || ''} · ${context.heroLocation || '客厅'}`)),
-                            h('input', {
-                              type: 'text', className: 'lw-pill-input lw-photo-input', maxLength: 200,
-                              placeholder: '描述拍下的画面（如：餐桌上刚端上来的番茄牛腩面）…',
-                              value: snapDraft, disabled: busy,
-                              onChange: e => setSnapDraft(e.target.value),
-                              onKeyDown: e => {
-                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
-                                  e.preventDefault()
-                                  sendWechatPayload(chatDraft, snapDraft)
-                                }
-                              },
-                            }),
-                            h('div', { className: 'lw-snap-actions' },
-                              h('button', {
-                                type: 'button', className: 'lw-appbar-btn',
-                                disabled: busy || !snapDraft.trim(), onClick: handleAlbumSnapOnly,
-                              }, '仅存相册'),
-                              h('button', {
-                                type: 'button', className: 'lw-appbar-btn is-accent',
-                                disabled: busy || !snapDraft.trim(),
-                                onClick: () => sendWechatPayload(chatDraft, snapDraft),
-                              }, '拍完直接发送')))
-                        : h(React.Fragment, null,
+                      : h(React.Fragment, null,
                             h('div', { className: 'lw-drawer-hd' },
                               h('button', {
                                 type: 'button', className: 'lw-drawer-back',
@@ -1998,22 +2289,25 @@ window.__ModuleLoader__.load({
                               }, `‹ 🖼️ 手机相册 (${album.length})`),
                               h('button', {
                                 type: 'button', className: 'lw-appbar-btn',
-                                onClick: () => setPlusView('snap'),
+                                onClick: startSnap,
                               }, '+ 拍一张')),
                             album.length === 0
                               ? h('div', { className: 'lw-empty', style: { margin: '2px 0', padding: '10px 8px' } }, '相册还是空的，点右上角「+ 拍一张」留住眼前画面吧。')
                               : h('div', { className: 'lw-album-grid' },
-                                  album.map(item => h('button', {
-                                    key: item.id,
-                                    type: 'button',
-                                    title: item.location ? `${item.location} · ${item.time}` : item.time,
-                                    className: 'lw-album-item' + (selectedAlbumId === item.id ? ' is-selected' : ''),
-                                    onClick: () => setSelectedAlbumId(prev => (prev === item.id ? '' : item.id)),
-                                  },
-                                    h('div', { className: 'lw-album-thumb' }, item.caption),
-                                    h('div', { className: 'lw-album-meta' },
-                                      h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
-                                      h('span', null, item.time))))),
+                                  album.map(item => {
+                                    const time = displayGameTime(item.time)
+                                    return h('button', {
+                                      key: item.id,
+                                      type: 'button',
+                                      title: [item.location, time].filter(Boolean).join(' · '),
+                                      className: 'lw-album-item' + (selectedAlbumId === item.id ? ' is-selected' : ''),
+                                      onClick: () => setSelectedAlbumId(prev => (prev === item.id ? '' : item.id)),
+                                    },
+                                      h('div', { className: 'lw-album-thumb' }, item.caption),
+                                      h('div', { className: 'lw-album-meta' },
+                                        h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
+                                        h('span', null, time)))
+                                  })),
                             selectedAlbumItem
                               ? h('div', { className: 'lw-album-bar' },
                                   h('button', {
@@ -2029,7 +2323,7 @@ window.__ModuleLoader__.load({
                                     onClick: () => sendWechatPayload(chatDraft, selectedAlbumItem.caption),
                                   }, '直接发送给林微'))
                               : null))
-                : null)
+                : null))
           : h('div', { className: 'lw-readonly-note' }, '历史轮次快照 · 请在最新轮次发送消息'))
     }
 
@@ -2128,7 +2422,7 @@ window.__ModuleLoader__.load({
                             h('div', { className: 'lw-album-thumb' }, item.caption),
                             h('div', { className: 'lw-album-meta' },
                               h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
-                              h('span', null, item.time))))))
+                              h('span', null, displayGameTime(item.time)))))))
                   : null,
                 h('input', {
                   type: 'text', className: 'lw-pill-input', placeholder: '可选定位（如 客厅沙发 / 街角咖啡馆）',
@@ -2155,7 +2449,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'lw-moment-main' },
                     h('div', { className: 'lw-moment-head' },
                       h('span', { className: 'lw-moment-author' + (isChenyan ? ' is-chenyan' : '') }, mom.authorName || (isChenyan ? '陈言' : '林微')),
-                      h('span', { className: 'lw-moment-time' }, mom.gameTime)),
+                      h('span', { className: 'lw-moment-time' }, displayGameTime(mom.gameTime))),
                     mom.text ? h('div', { className: 'lw-moment-text' }, mom.text) : null,
                     mom.photo ? h(PolaroidPhotoCard, { photo: mom.photo, gameTime: mom.gameTime, location: mom.location, variant: 'moment' }) : null,
                     mom.location ? h('div', { className: 'lw-moment-loc' }, `📍 ${mom.location}`) : null,
@@ -2176,7 +2470,7 @@ window.__ModuleLoader__.load({
                           mom.comments.map(cmt => h('div', { key: cmt.id },
                             h('span', { className: 'lw-cmt-author' }, `${cmt.authorName}：`),
                             h('span', null, cmt.text),
-                            h('span', { className: 'lw-cmt-time' }, cmt.gameTime))))
+                            h('span', { className: 'lw-cmt-time' }, displayGameTime(cmt.gameTime)))))
                       : null,
                     isLatest && commenting
                       ? h('div', { className: 'lw-cmt-form' },
@@ -2221,7 +2515,6 @@ window.__ModuleLoader__.load({
       const text = String(data.text || '').trim()
       const photo = String(data.photo || '').trim()
       const emoji = String(data.emoji || '').trim()
-      const gameTime = String(data.gameTime || '').trim()
       const displayText = text
         ? (emoji && !text.includes(emoji) ? `${text} ${emoji}` : text)
         : emoji
@@ -2238,12 +2531,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lw-inline-hd' },
           h('span', { className: 'lw-inline-badge ' + (isPlayer ? 'is-player' : 'is-linwei') },
             h('span', { className: 'lw-inline-dot is-wechat ' + (isPlayer ? 'is-player' : 'is-linwei'), 'aria-hidden': true }),
-            h('span', null, `${senderName} · 微信`)),
-          gameTime ? h('span', { className: 'lw-inline-time' }, gameTime) : null),
+            h('span', null, `${senderName} · 微信`))),
         h('div', { className: 'lw-inline-body' },
           photo
             ? h('div', { className: 'lw-inline-polaroid' },
-                h(PolaroidPhotoCard, { photo, gameTime, variant: 'wechat' }))
+                h(PolaroidPhotoCard, { photo, variant: 'wechat' }))
             : null,
           displayText ? h('div', { className: 'lw-inline-text' }, displayText) : null))
     }
@@ -2264,7 +2556,7 @@ window.__ModuleLoader__.load({
       const location = String(data.location || '').trim()
       const momentAuthorName = String(data.momentAuthorName || '').trim()
       const momentText = String(data.momentText || '').trim()
-      const gameTime = String(data.gameTime || '').trim()
+      const gameTime = displayGameTime(data.gameTime)
       const actionLabel = action === 'comment'
         ? '朋友圈评论'
         : action === 'like'
@@ -2308,6 +2600,130 @@ window.__ModuleLoader__.load({
                   !photo && location ? h('div', { className: 'lw-inline-loc' }, `📍 ${location}`) : null)))
     }
 
+    // --- module: ui/economy.js ---
+    function renderWalletSummary(wallet) {
+      const credit = wallet.工资?.lastCredit
+      return h('div', { className: 'lw-cash' },
+        h('div', null, '可用余额', h('strong', null, yuan(wallet.余额分))),
+        credit && h('span', null, payrollCreditLabel(credit)))
+    }
+
+    function EconomyTab({ cache = {}, ui, gameId, payload, kind, isLatest, turnBusy }) {
+      const stat = payload.statData
+      const wallet = stat.经济 || legacyWallet
+      const [quantities, updateQuantities] = useState(cache.quantities || products.map(() => 0))
+      const [status, setStatus] = useState('')
+      const [error, setError] = useState('')
+      const [product, selectProduct] = useState(-1)
+      const [count, setCount] = useState(1)
+      const [note, setNote] = useState('')
+      const pending = useRef(false)
+      const request = useRef(cache.requests?.[kind] || null)
+      const gifting = kind === 'gift'
+      const draft = gifting ? { kind, product, count, note } : { kind, quantities }
+      let quote, warning
+      try {
+        quote = gifting ? giftQuote(stat, draft) : quoteEconomy(stat, draft)
+      } catch (error) {
+        warning = error.message
+      }
+
+      const canAct = gifting ? typeof ui.submitAction === 'function' : typeof ui.stageAction === 'function'
+      const locked = turnBusy || !isLatest || !!status || !canAct
+      const button = (label, onClick, options = {}) => h('button', {
+        type: 'button', onClick, disabled: locked, ...options,
+      }, label)
+      const setQuantities = next => {
+        cache.quantities = next
+        updateQuantities(next)
+      }
+      const change = (index, step) => setQuantities(quantities.map((count, i) => i === index ? count + step : count))
+      const clear = () => {
+        setQuantities(products.map(() => 0))
+        setError('')
+      }
+      const canConfirm = !!quote && (gifting || quote.delta < 0) && quote.balance >= 0
+      const confirm = async () => {
+        if (pending.current || locked || !canConfirm) return
+        pending.current = true
+        setStatus(gifting ? '正在提交…' : '正在加入…')
+        setError('')
+        try {
+          const key = JSON.stringify(gifting ? draft : [draft, payload.turn, payload.textVersion || null])
+          if (request.current?.key !== key) {
+            request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
+          }
+          cache.requests ||= {}
+          cache.requests[kind] = request.current
+          const action = {
+            gameId, name: economyAction, requestId: request.current.id,
+            payload: {
+              ...draft, turn: payload.turn, textVersion: payload.textVersion || null,
+              day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
+            },
+          }
+          if (gifting) {
+            const result = await ui.submitAction(action)
+            if (!result?.ok) throw Error('提交未确认，请检查正文')
+            setStatus('已提交，等待结算')
+            return
+          }
+          const label = '网购 · ' + quote.items.map(({ name, count }) => name + '×' + count).join('、') + ' · 实付 ' + yuan(-quote.delta)
+          const details = quote.items.map(({ name, cents, count }) =>
+            name + ' ' + yuan(cents) + ' × ' + count + ' = ' + yuan(cents * count)).join('、') + ' · ' + arrivalLabel(quote.shipments[0])
+          if (!ui.stageAction({ ...action, label, details })) throw Error('购物单未加入输入框')
+          pending.current = false
+          setStatus('')
+        } catch (err) {
+          pending.current = false
+          setError(err.message || '提交失败')
+          setStatus('')
+        }
+      }
+      if (gifting) {
+        const book = wallet.物品
+        const owned = products.map(([name]) => book?.owned[name] || 0)
+        return h('div', {className:'lw-econ lw-items'},
+          turnBusy && h('div',{role:'status'},'本轮结算中，以下为上轮物品'),
+          ...(turnBusy ? [] : book?.feedback || []).map((msg,i) => h('b',{key:i,role:'status'},msg)),
+          h('strong',null,'待收货'),
+          ...(book?.pending.length ? book.pending.map((i,k) => h('div',{key:'p'+k}, i.name+' × '+i.count+' · '+arrivalLabel(i))) : ['暂无订单']),
+          h('strong',null,'我拥有的物品'),
+          !owned.some(Boolean) && '暂无物品，可前往网购',
+          ...products.map(([name],i) => owned[i] ? button(name+' × '+owned[i], () => {
+            selectProduct(i); setCount(1); setError('')
+          },{key:name,'aria-pressed':product===i}) : null),
+          product >= 0 && h('div',{className:'lw-checkout'},
+            h('div',{className:'lw-product'}, h('span',null,'送林微 · '+products[product][0]),h('span',null,'数量'),
+              button('−',()=>setCount(count-1),{disabled:locked || count<=1}),h('b',null,count),
+              button('+',()=>setCount(count+1),{disabled:locked || count>=owned[product]})),
+            h('input',{value:note,disabled:locked,placeholder:'附言（可选）',maxLength:100,onChange:e=>setNote(e.target.value)}),
+            h('span',null,'当面递出，林微收下后才扣除'),
+            (error || warning) && h('div',{role:'alert'},error || warning),
+            button(status || (turnBusy ? '等待本轮结算' : '确认赠送林微'),confirm,{className:'lw-confirm',disabled:locked || !quote})),
+          h('strong',null,'林微已收下'),
+          products.flatMap(([name]) => book?.given[name] ? [name+' × '+book.given[name]] : []).join('、') || '暂无')
+      }
+      return h('div', { className: 'lw-econ' },
+        products.map(([name, cents], i) =>
+          h('div', { className: 'lw-product', key: name },
+            h('span', null, name), h('b', null, yuan(cents)),
+            button('−', () => change(i, -1), { 'aria-label': '减少' + name, disabled: locked || !quantities[i] }),
+            h('span', null, quantities[i]),
+            button('+', () => change(i, 1), { 'aria-label': '增加' + name, disabled: locked || quantities[i] >= 99 }))),
+        h('div', { className: 'lw-checkout' },
+          quote && h('div', { className: 'lw-totals' },
+            '合计 ' + yuan(-quote.delta), h('b', null, '预计余额 ' + yuan(quote.balance))),
+          h('div', null, '所有商品在游戏次日自动收入背包'),
+          (error || warning || quote?.balance < 0 || !canAct) && h('div', { role: 'alert' },
+            !canAct ? '请更新酒馆后刷新页面' : quote?.balance < 0 ? '余额不足' : error || warning),
+          h('div', { className: 'lw-shifts' },
+            button('清空', clear, { disabled: locked || !quantities.some(Boolean) }),
+            button(status || (turnBusy ? '等待本轮结算' : '将购物单加入输入框'), confirm, {
+              className: 'lw-confirm', disabled: locked || !canConfirm,
+            }))))
+    }
+
     // --- module: ui/entry.js ---
     // 《同居女友（林微）· MVU》主面板、随身手机外壳与 registerStatusSection / registerMediaRenderer 装配入口
 
@@ -2327,8 +2743,17 @@ window.__ModuleLoader__.load({
 
       const [chatDraft, setChatDraft] = useState('')
       const [chatPhoto, setChatPhoto] = useState('')
-      const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
+      const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'preview' | 'album'
       const [snapDraft, setSnapDraft] = useState('')
+      const [snapCaption, setSnapCaption] = useState('')
+      const sending = useRef(false)
+
+      useEffect(() => {
+        setPlusView('')
+        setSnapDraft('')
+        setSnapCaption('')
+      }, [gameId, turn, textVersion])
+
       const [selectedAlbumId, setSelectedAlbumId] = useState('')
       const [candidates, setCandidates] = useState(() => (initialCached ? initialCached.candidates : []))
       const [candOpen, setCandOpen] = useState(() => Boolean(initialCached?.open))
@@ -2401,7 +2826,8 @@ window.__ModuleLoader__.load({
       const sendWechatPayload = async (textOverride, photoOverride) => {
         const text = String(textOverride ?? chatDraft).trim()
         const photo = String(photoOverride ?? chatPhoto).trim()
-        if ((!text && !photo) || busy || !isLatest) return
+        if ((!text && !photo) || busy || sending.current || !isLatest) return
+        sending.current = true
         setBusy(true)
         setNotice(null)
         try {
@@ -2409,6 +2835,7 @@ window.__ModuleLoader__.load({
           setChatDraft('')
           setChatPhoto('')
           setSnapDraft('')
+          setSnapCaption('')
           setSelectedAlbumId('')
           setPlusView('')
           clearWechatCandidateCache(candCacheKey)
@@ -2417,14 +2844,13 @@ window.__ModuleLoader__.load({
           setCandError('')
           setSelectedCandIdx(-1)
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
           setNotice({ type: 'err', text: String(err?.message || err || '发送失败') })
         } finally {
+          sending.current = false
           setBusy(false)
         }
       }
@@ -2509,6 +2935,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await call(ui, 'phone:album-snap', { gameId, caption })
           setSnapDraft('')
+          setSnapCaption('')
           if (res?.phone) onUpdate(res.phone, res.context)
           if (res?.photo?.id) setSelectedAlbumId(res.photo.id)
           setPlusView('album')
@@ -2553,9 +2980,7 @@ window.__ModuleLoader__.load({
           setMomentAlbumOpen(false)
           setPosting(false)
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
@@ -2575,9 +3000,7 @@ window.__ModuleLoader__.load({
           setCommentText('')
           setCommentTarget('')
           if (res?.phone) onUpdate(res.phone, res.context)
-          if (res?.held && res?.notice) {
-            setNotice({ type: 'warn', text: res.notice })
-          } else if (res?.triggerMainChat && res?.mainChatText) {
+          if (res?.triggerMainChat && res?.mainChatText) {
             await sendToMainChat(ui, gameId, res.mainChatText)
           }
         } catch (err) {
@@ -2599,7 +3022,7 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'lw-homescreen' },
                   h('div', { className: 'lw-lock-clock' },
                     h('div', { className: 'lw-lock-time' }, clockShort),
-                    h('div', { className: 'lw-lock-date' }, `第${context.day || 1}天 · ${context.weekday || '周一'} · 林微${status.label}`)),
+                    h('div', { className: 'lw-lock-date' }, `${gameDateLabel(context.day || 1)} · ${context.weekday || '周一'} · 林微${status.label}`)),
                   h('div', { className: 'lw-app-grid' },
                     h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('wechat') },
                       h('span', { className: 'lw-app-tile is-wx' }, '💬'),
@@ -2634,6 +3057,8 @@ window.__ModuleLoader__.load({
                     setPlusView,
                     snapDraft,
                     setSnapDraft,
+                    snapCaption,
+                    setSnapCaption,
                     album,
                     selectedAlbumId,
                     setSelectedAlbumId,
@@ -2696,43 +3121,122 @@ window.__ModuleLoader__.load({
             }, h('i')))))
     }
 
+    const statusTabGroups = [
+      { id: 'linwei', label: '林微' },
+      { id: 'hero', label: '陈言', tabs: [['shop', '网购'], ['gift', '物品']] },
+      { id: 'relationship', label: '关系' },
+      { id: 'agenda', label: '日程' },
+      { id: 'phone', label: '微信' },
+    ]
+
+    const legacyStatusPages = new Map([
+      ['overview', ['relationship', 'relationship']],
+      ['memory', ['agenda', 'agenda']],
+      ['space', ['relationship', 'relationship']],
+      ['relation', ['relationship', 'relationship']],
+      ['agenda', ['agenda', 'agenda']],
+      ['phone', ['phone', 'phone']],
+      ['gift', ['hero', 'gift']],
+      ['work', ['hero', 'shop']],
+      ['delivery', ['hero', 'shop']],
+      ['shop', ['hero', 'shop']],
+      ['trade', ['hero', 'shop']],
+    ])
+
+    function resolveStatusPage(group, tabs) {
+      const selected = tabs[group]
+      if (group === 'relationship' && (selected === 'agenda' || selected === 'phone')) {
+        return legacyStatusPages.get(selected)
+      }
+      const current = statusTabGroups.find(item => item.id === group)
+      if (current) {
+        return [group, current.tabs?.some(([id]) => id === selected) ? selected : current.tabs?.[0][0] || group]
+      }
+      const formerDefault = { status: 'overview', daily: 'memory', economy: 'shop' }
+      return legacyStatusPages.get(selected) || legacyStatusPages.get(group) || legacyStatusPages.get(formerDefault[group]) || ['linwei', 'linwei']
+    }
+
     function UnifiedStatusBar({ ui, gameId, turn, settled }) {
-      const [tab, setTab] = useState('overview')
+      const economyDrafts = useRef({})
+      const [activeGroup, setActiveGroup] = useState('linwei')
+      const [selectedTabs, setSelectedTabs] = useState({})
+      const [groupId, tab] = resolveStatusPage(activeGroup, selectedTabs)
+      const group = statusTabGroups.find(item => item.id === groupId)
       const [payload, setPayload] = useState(null)
       const [apptPayload, setApptPayload] = useState(null)
+      const [turnBusy, setTurnBusy] = useState(false)
       const [histOpen, setHistOpen] = useState(false)
 
       useEffect(() => {
         if (!gameId) return
         let alive = true
+        let phoneRead = 0, appointmentRead = 0
         const safeLoadPhone = () => {
+          const request = ++phoneRead
           if (!gameId || !alive) return
           call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-            .then(res => { if (alive && res) setPayload(res) })
-            .catch(() => {})
+            .then(res => {
+              if (!alive || request !== phoneRead || !res) return
+              setPayload(res.openingPending ? { unavailable: true } : res)
+            })
+            .catch(() => {
+              if (alive && request === phoneRead) setPayload(previous => previous || { unavailable: true })
+            })
         }
         const safeLoadAppts = () => {
+          const request = ++appointmentRead
           if (!gameId || !alive) return
           call(ui, 'appointments:state', { gameId, ...(turn ? { turn } : {}) })
-            .then(res => { if (alive && res) setApptPayload(res) })
+            .then(res => { if (alive && request === appointmentRead && res) setApptPayload(res) })
             .catch(() => {})
         }
         safeLoadPhone()
         safeLoadAppts()
         let stopPhone = null
         let stopAppts = null
+        // 切换开场白不会触发日程任务。结算后的底稿也无需等待模型。
+        let stopStage = null
+        let stopTurn = null
+        try {
+          stopTurn = ui.watchTurnState?.(gameId, state => {
+            setTurnBusy(!!state.busy || state.settled === false)
+            if (state.greeting && !stopStage) {
+              stopStage = ui.watchStage?.(gameId, () => {
+                safeLoadPhone()
+                safeLoadAppts()
+              })
+            } else if (!state.greeting) {
+              stopStage?.()
+              stopStage = null
+              if (state.settled) {
+                safeLoadPhone()
+                safeLoadAppts()
+              }
+            }
+          })
+        } catch {}
         try { stopPhone = ui.watchState?.(gameId, 'phone', safeLoadPhone) } catch {}
         try { stopAppts = ui.watchState?.(gameId, 'appointments', safeLoadAppts) } catch {}
         return () => {
           alive = false
           try { stopPhone?.() } catch {}
+          try { stopStage?.() } catch {}
+          try { stopTurn?.() } catch {}
           try { stopAppts?.() } catch {}
         }
       }, [ui, gameId, turn, settled])
 
+      const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
+      if (economyDrafts.current.key !== draftKey) {
+        economyDrafts.current = { key: draftKey }
+      }
       if (!gameId) return null
 
-      const data = payload?.statData || {}
+      if (!payload || payload.unavailable) {
+        return h('div', { className: 'lw-panel-root', role: 'status' },
+          payload ? '暂时无法读取林微状态' : '正在读取林微状态…')
+      }
+      const data = payload.statData || {}
       const ts = data.时空 || {}
       const sch = data.日程 || {}
       const cyc = data.生理周期 || {}
@@ -2743,20 +3247,17 @@ window.__ModuleLoader__.load({
       const day = str(ts.累计天数, '1')
       const weekday = str(ts.星期, '周一')
       const clock = str(ts.当前时间, '12:00')
-      const slot = str(ts.时段, '午后')
-      const heroLoc = str(ts.主角位置, '客厅画架')
-      const linweiLoc = str(ts.林微位置, '客厅画架')
+      const heroLoc = str(ts.主角位置)
+      const linweiLoc = str(ts.林微位置)
       const presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
       const stageIdx = Number(rel.阶段索引) || 1
       const stageName = str(rel.关系阶段, '陌生合租')
       const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
       const cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限 ?? 25)))
-      const mood = str(rel.林微心境, '礼貌克制')
       const cyclePhase = str(cyc.周期阶段, '经前敏感')
       const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
       const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-      const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
-      const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
+      const scenes = [...(apptPayload?.recentScenes || []), ...(apptPayload?.scenes || [])]
       const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
       const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
         ? apptPayload.completedAppointments
@@ -2764,13 +3265,19 @@ window.__ModuleLoader__.load({
           ? apptPayload.allAppointments.filter(item => item && item.status === 'completed')
           : []
       const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
-      const doneCount = tasks.filter(x => x.done).length
-      const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
 
       const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
-      const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence, unavailableReason: '' }
+      const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence }
       const isLatest = payload ? payload.isLatest !== false : true
       const unread = phone.unreadFromLinwei || 0
+      const overview = renderStatusOverview({
+        clock: str(ts.当前时间),
+        date: [ts.累计天数 != null ? gameDateLabel(Number(day)) : '', ts.星期].filter(Boolean).join(' · '),
+        slot: ts.时段,
+        heroLoc, linweiLoc,
+        aff: rel.好感度 == null ? null : aff,
+        cap: rel.阶段好感上限 == null ? null : cap,
+      })
 
       if (!isLatest && !histOpen) {
         return h('div', { className: 'lw-panel-root' },
@@ -2779,112 +3286,88 @@ window.__ModuleLoader__.load({
             className: 'lw-hist-bar',
             onClick: () => setHistOpen(true),
           },
-            h('span', null, `第 ${day} 天 ${clock} · 阶段 ${stageIdx}/4 ${stageName} · ♥ ${aff}/${cap}`),
-            h('span', null, '展开历史状态 ▾')))
+            overview,
+            h('span', { className: 'lw-hist-expand' }, '展开历史状态 ▾')))
       }
 
-      const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
-      const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
-      const quietSensation = !sensation || sensation === '平稳'
+      const unreadBadge = unread > 0 ? h('span', { className: 'lw-tab-dot', 'aria-label': `${unread} 条未读微信` }, String(unread)) : null
+      const selectGroup = id => {
+        if ((activeGroup !== groupId && group.tabs) || (id === 'relationship' && selectedTabs.relationship)) {
+          setSelectedTabs(previous => {
+            const next = { ...previous }
+            if (activeGroup !== groupId && group.tabs) next[groupId] = tab
+            if (id === 'relationship') delete next.relationship
+            return next
+          })
+        }
+        setActiveGroup(id)
+      }
+      const selectTab = id => {
+        setSelectedTabs(previous => ({ ...previous, [groupId]: id }))
+        setActiveGroup(groupId)
+      }
+      const tabButton = ([id, label]) => h('button', {
+        key: id,
+        type: 'button',
+        role: 'tab',
+        'aria-selected': tab === id,
+        className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+        onClick: () => selectTab(id),
+      }, label)
+
+      let content
+      if (groupId === 'linwei') {
+        content = renderLinweiTab({ outfit: ext.当前衣着简述, cyclePhase, cycleDay, sensation })
+      } else if (groupId === 'hero') {
+        content = ts.当前时间
+          ? h(EconomyTab, {
+              key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+              cache: economyDrafts.current,
+              ui, gameId, payload, kind: tab, isLatest, turnBusy,
+            })
+          : h('div', { role: 'status' }, '等待本局时空初始化…')
+      } else if (tab === 'agenda') {
+        content = renderAgendaTab({ scenes, pendingAppointments, completedAppointments,
+          heroRoutine: apptPayload?.heroRoutine, paydays: apptPayload?.paydays })
+      } else if (tab === 'phone') {
+        content = h(SlenderPhone, {
+          ui,
+          gameId,
+          phone,
+          context,
+          isLatest,
+          turn: payload?.turn ?? turn ?? 0,
+          textVersion: payload?.textVersion || '',
+          onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
+            ...(prev || {}),
+            phone: nextPhone,
+            context: nextCtx || context,
+          })),
+        })
+      } else {
+        content = renderRelationshipTab({
+          slot: ts.时段, heroLoc, linweiLoc, presence, stageIdx, stageName, aff, cap, tasks,
+        })
+      }
 
       return h('div', { className: 'lw-panel-root' },
-        h('div', { className: 'lw-panel', role: 'region', 'aria-label': '同居女友状态与随身手机' },
-          // Header
-          h('div', { className: 'lw-hero' },
-            h('div', { className: 'lw-clock-col' },
-              h('div', { className: 'lw-clock-row' },
-                h('span', { className: 'lw-clock' }, clock),
-                h('span', { className: 'lw-date-meta' }, `第 ${day} 天 · ${weekday}`),
-                h('span', { className: 'lw-pill lw-pill-violet' }, slot)),
-              h('div', { className: 'lw-pill-row' },
-                h('span', { className: `lw-pill ${presCls}` }, presence),
-                h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
-            h('div', { className: 'lw-rel-col' },
-              h('div', { className: 'lw-rel-top' },
-                h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`),
-                h('span', { className: 'lw-pill' }, `心境：${mood}`)),
-              h('div', null,
-                h('div', { className: 'lw-aff-meta' },
-                  h('span', null, '♥ 好感度'),
-                  h('span', { className: 'lw-aff-val' }, `${aff} / ${cap}${aff >= cap && cap < 100 ? '（已达上限）' : ''}`)),
-                h('div', { className: 'lw-bar-track' },
-                  h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
-                  cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
-
-          // 5 Tabs
-          h('div', { className: 'lw-tabs', role: 'tablist' },
-            [
-              ['overview', '概览'],
-              ['space', '时空作息'],
-              ['relation', '关系周期'],
-              ['memory', '记忆穿搭'],
-              ['phone', '随身手机'],
-            ].map(([id, label]) => h('button', {
-              key: id,
-              type: 'button',
-              role: 'tab',
-              'aria-selected': tab === id,
-              className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
-              onClick: () => setTab(id),
-            }, label, id === 'phone' && unread > 0 ? h('span', { className: 'lw-tab-dot' }, String(unread)) : null))),
-
-          // Tab Panes
-          h('div', { className: 'lw-body' },
-            tab === 'overview'
-              ? renderOverviewTab({
-                  ext,
-                  day,
-                  clock,
-                  heroLoc,
-                  linweiLoc,
-                  presence,
-                  tasks,
-                  doneCount,
-                  pendingAppointments,
-                  completedAppointments,
-                  apptText,
-                })
-              : tab === 'space'
-                ? renderSpaceTab({
-                    day,
-                    clock,
-                    heroLoc,
-                    linweiLoc,
-                    presence,
-                    pendingAppointments,
-                    completedAppointments,
-                    schedRows,
-                    activeLabel,
-                  })
-                : tab === 'relation'
-                  ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
-                  : tab === 'memory'
-                    ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
-                    : h(SlenderPhone, {
-                        ui,
-                        gameId,
-                        phone,
-                        context,
-                        isLatest,
-                        turn: payload?.turn ?? turn ?? 0,
-                        textVersion: payload?.textVersion || '',
-                        onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
-                          ...(prev || {}),
-                          phone: nextPhone,
-                          context: nextCtx || context,
-                        })),
-                      })),
-
-          // Footer
-          h('div', { className: 'lw-foot' },
-            h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
-            !isLatest
-              ? h('button', {
-                  type: 'button',
-                  style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 10.5 },
-                  onClick: () => setHistOpen(false),
-                }, '收起历史状态 ▴')
-              : h('span', null, '一体化 MVU 状态面板'))))
+        h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '林微状态与微信' },
+          overview,
+          h('div', { className: 'lw-tabs' },
+            h('div', { className: 'lw-tabs-primary', role: 'group', 'aria-label': '林微面板分类' },
+              statusTabGroups.map(({ id, label }) => h('button', {
+                key: id,
+                type: 'button',
+                'aria-pressed': groupId === id,
+                className: 'lw-tab-btn' + (groupId === id ? ' active' : ''),
+                onClick: () => selectGroup(id),
+              }, label, id === 'phone' ? unreadBadge : null))),
+            groupId === 'hero' && ts.当前时间 && renderWalletSummary(data.经济 || legacyWallet),
+            group.tabs && h('div', {
+              className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label,
+              style: { '--lw-tab-count': group.tabs.length },
+            }, group.tabs.map(tabButton))),
+          h('div', { className: 'lw-body' }, content)))
     }
 
     function createLinweiClientPlugin() {
@@ -2895,14 +3378,16 @@ window.__ModuleLoader__.load({
           const ui = ctx.tavernUi
           if (!ui) return
           ensureStyles()
+          ui.registerVariableReceiptSummary?.(summarizeTradeReceipt)
+          ui.registerVariableReceiptSummary?.(summarizeInventoryReceipt)
           if (typeof ui.registerStatusSection === 'function') {
             try {
               ui.registerStatusSection({
                 id: VIEW_ID,
-                title: '林微状态与手机',
+                title: '林微状态与微信',
                 render({ gameId }) {
                   if (!gameId) return null
-                  return h(UnifiedStatusBar, { ui, gameId })
+                  return h(UnifiedStatusBar, { key: gameId, ui, gameId })
                 },
               })
             } catch {}
@@ -2923,7 +3408,15 @@ window.__ModuleLoader__.load({
           MEDIA_WECHAT_KIND,
           MEDIA_MOMENT_KIND,
           UNIFIED_CSS,
+          HOME_ROOMS,
+          OUT_ROOMS,
+          RoomGrid,
+          AppointmentList,
+          scheduleDays,
+          renderScheduleItemRow,
+          renderLinweiTab,
           UnifiedStatusBar,
+          EconomyTab,
           SlenderPhone,
           PolaroidPhotoCard,
           InlineWechatMediaCard,

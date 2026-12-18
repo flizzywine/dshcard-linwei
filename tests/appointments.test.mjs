@@ -1,448 +1,494 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  createInitialAppointmentsState,
-  ensureDailyRoutines,
-  isWeekendDay,
-  normalizeClockTime,
-  toTotalMinutes,
-  evaluateAppointmentTiming,
-  applyAppointmentTool,
-  queryScheduleRead,
-  buildAppointmentTurnReminder,
-  buildAppointmentSettlementSection,
-  APPOINTMENTS_PLUGIN_NAME,
-  APPOINTMENTS_STATE_CHANNEL,
-  SCHEDULE_SOURCE_ROUTINE,
-  SCHEDULE_SOURCE_APPOINTMENT,
-} from '../mvu-plugin/appointments.mjs'
-import { OPENING_PRESET_FRIDAY_SCHEDULE } from '../mvu-plugin/controller.mjs'
-import * as linweiPlugin from '../mvu-plugin/index.mjs'
+import { draft, edit, reminder } from '../mvu-plugin/appointments.mjs'
+import { apply as applyLinwei } from '../mvu-plugin/index.mjs'
 
-test('统一日程日常自动铺设：区分工作日与周末，且对修改/完成/删除后的日常严格幂等不复活', () => {
-  // 工作日（第 1 天 周一）vs 周末（第 6 天 周六）
-  assert.equal(isWeekendDay(1), false)
-  assert.equal(isWeekendDay(5), false)
-  assert.equal(isWeekendDay(6), true)
-  assert.equal(isWeekendDay(7), true)
+const now = { gameId: 'a', day: 1, clock: '07:00', stage: 1 }
+const add = { action: 'add', kind: 'appointment', day: 2, time: '17:00', title: '钟楼散步' }
 
-  let state = createInitialAppointmentsState()
-  const weekdayRes = ensureDailyRoutines(state, 1)
-  state = weekdayRes.state
-  assert.equal(weekdayRes.added.length, 6)
-  assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '09:00' && i.title === '画稿'))
-  assert.ok(state.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.time === '14:00' && i.title === '街角咖啡馆写生'))
-
-  const weekendRes = ensureDailyRoutines(state, 6)
-  state = weekendRes.state
-  assert.equal(weekendRes.added.length, 6)
-  assert.ok(state.items.some(i => i.day === 6 && i.time === '09:30' && i.title === '睡懒觉/早餐'))
-  assert.ok(state.items.some(i => i.day === 6 && i.time === '14:00' && i.title === '逛展/画画'))
-
-  // 1) update 改期/改地点一条日常（第 1 天 14:00 写生 -> 推迟到 15:30 阳台写生）
-  const updRes = applyAppointmentTool(
-    state,
-    { action: 'update', id: 'rt_d1_cafe', time: '15:30', location: '客厅阳台', title: '阳台水彩写生' },
-    { day: 1, clock: '13:45' },
-  )
-  assert.equal(updRes.ok, true)
-  assert.equal(updRes.item.time, '15:30')
-  assert.equal(updRes.item.location, '客厅阳台')
-  assert.equal(updRes.item.title, '阳台水彩写生')
-  assert.equal(updRes.item.source, SCHEDULE_SOURCE_ROUTINE)
-  state = updRes.state
-
-  // 2) complete 完成一条日常（09:00 画稿）
-  const compRes = applyAppointmentTool(state, { action: 'complete', id: 'rt_d1_draw' }, { day: 1, clock: '11:30' })
-  assert.equal(compRes.ok, true)
-  assert.equal(compRes.status, 'completed')
-  state = compRes.state
-
-  // 3) delete 放弃一条日常（18:30 做晚饭）
-  const delRes = applyAppointmentTool(state, { action: 'delete', id: 'rt_d1_dinner' }, { day: 1, clock: '17:00' })
-  assert.equal(delRes.ok, true)
-  assert.equal(delRes.status, 'cancelled')
-  state = delRes.state
-
-  // 4) 再次反复触发 ensureDailyRoutines(state, 1)：绝不覆盖改期项、绝不复活已取消/已完成项
-  const reSeeded = ensureDailyRoutines(state, 1)
-  assert.equal(reSeeded.added.length, 0)
-  const cafeItem = reSeeded.state.items.find(i => i.id === 'rt_d1_cafe')
-  const drawItem = reSeeded.state.items.find(i => i.id === 'rt_d1_draw')
-  const dinnerItem = reSeeded.state.items.find(i => i.id === 'rt_d1_dinner')
-  assert.equal(cafeItem.time, '15:30')
-  assert.equal(cafeItem.title, '阳台水彩写生')
-  assert.equal(drawItem.status, 'completed')
-  assert.equal(dinnerItem.status, 'cancelled')
-  assert.equal(reSeeded.state.items.filter(i => i.day === 1).length, 6)
+test('场景跨天、同局稳定、不同局随机、窗口去重，前台只披露最近三项', () => {
+  const state = draft(undefined, now)
+  assert.equal(new Set(state.items.map(i => i.title)).size, 5)
+  assert.deepEqual(draft(state, now), state)
+  assert.notDeepEqual(draft(undefined, { ...now, gameId: 'b' }), state)
+  const next = draft(state, { ...now, day: 2 })
+  assert.equal(new Set(next.items.filter(i => i.day >= 2).map(i => i.title)).size, 5)
+  const text = reminder(state, now)
+  assert.deepEqual(state.items.filter(i => text.includes(i.title)), state.items.slice(0, 3))
 })
 
-test('后台完整 CRUD（list/add/update/complete/cancel/delete）、统一轻柔提醒、远期静默、routine 超时淡出与重叠去重', () => {
-  const nowCtx = { day: 4, clock: '14:30' }
-  let state = createInitialAppointmentsState()
-
-  // 1) add（绝对 day + 可选 location + 自动补零）
-  const r1 = applyAppointmentTool(
-    state,
-    { action: 'add', day: 4, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
-    nowCtx,
-  )
-  assert.equal(r1.ok, true)
-  assert.equal(r1.duplicated, false)
-  assert.equal(r1.id, 'apt_1')
-  assert.equal(r1.appointment.source, SCHEDULE_SOURCE_APPOINTMENT)
-  assert.equal(r1.appointment.time, '18:30')
-  state = r1.state
-
-  // 2) 防重复添加完全相同的待履行约定
-  const r1Dup = applyAppointmentTool(
-    state,
-    { action: 'add', day: 4, time: '18:30', title: '一起吃晚饭', location: '开放厨房' },
-    nowCtx,
-  )
-  assert.equal(r1Dup.ok, true)
-  assert.equal(r1Dup.duplicated, true)
-  assert.equal(r1Dup.id, 'apt_1')
-  assert.equal(r1Dup.state.items.filter(i => i.source === SCHEDULE_SOURCE_APPOINTMENT).length, 1)
-
-  // 3) add（相对 dayOffset + 单数字小时补零）
-  const r2 = applyAppointmentTool(
-    state,
-    { action: 'add', dayOffset: 1, time: '9:05', title: '周末去逛画展', location: '市美术馆' },
-    nowCtx,
-  )
-  assert.equal(r2.ok, true)
-  assert.equal(r2.id, 'apt_2')
-  assert.equal(r2.appointment.day, 5)
-  assert.equal(r2.appointment.time, '09:05')
-  state = r2.state
-
-  // 4) list 按 day / source / status 精准筛选（只读不改状态）
-  const listApts = applyAppointmentTool(state, { action: 'list', source: 'appointment', status: 'pending' }, nowCtx)
-  assert.equal(listApts.ok, true)
-  assert.equal(listApts.readOnly, true)
-  assert.equal(listApts.count, 2)
-  assert.deepEqual(listApts.items.map(i => i.id), ['apt_1', 'apt_2'])
-
-  const listDay4Routines = applyAppointmentTool(
-    state,
-    { action: 'list', day: 4, source: 'routine', status: 'pending' },
-    nowCtx,
-  )
-  assert.equal(listDay4Routines.ok, true)
-  assert.equal(listDay4Routines.count, 6)
-
-  // 5) 远期事项（diff > 30）前台 0 噪音静默，且 routine 超时 >90m（09:00 画稿、12:00 午饭、14:00 写生在 17:59 均已过 >90m）自动淡出不刷屏
-  assert.equal(buildAppointmentTurnReminder(state, { day: 4, clock: '17:59' }), '')
-  const settleText = buildAppointmentSettlementSection(state, { day: 4, clock: '17:59' })
-  assert.ok(settleText.includes('apt_1'))
-  assert.ok(settleText.includes('apt_2'))
-  assert.ok(settleText.includes('平时 0 调用'))
-
-  // 6) 统一轻柔非强制提醒 + 同时间点 routine(18:30 做晚饭) 与 appointment(18:30 一起吃晚饭) 不重复刷屏
-  const approaching = buildAppointmentTurnReminder(state, { day: 4, clock: '18:00' })
-  assert.ok(
-    approaching.includes(
-      '到了该「18:30 一起吃晚饭（开放厨房）」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。',
-    ),
-  )
-  assert.equal(approaching.includes('做晚饭'), false, '同时间点已有约定，日常「做晚饭」不应重复提醒')
-  assert.equal(approaching.includes('周末去逛画展'), false, '远期约定 apt_2 保持前台静默')
-
-  // 7) 到点（-60 <= diff <= 0）与约定超时（diff < -60）
-  const dueExact = buildAppointmentTurnReminder(state, { day: 4, clock: '18:30' })
-  assert.ok(dueExact.includes('到了该「18:30 一起吃晚饭（开放厨房）」的时候了'))
-  assert.ok(dueExact.includes('正好到点'))
-  const overdue = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
-  assert.ok(overdue.includes('约定超时'))
-  assert.ok(overdue.includes('61 分钟'))
-
-  // 8) update 推迟约定 apt_1 到 20:00 -> 19:31 再次变为临近提醒（diff = +29）
-  const updApt = applyAppointmentTool(state, { action: 'update', id: 'apt_1', time: '20:00' }, { day: 4, clock: '19:31' })
-  assert.equal(updApt.ok, true)
-  assert.equal(updApt.appointment.time, '20:00')
-  state = updApt.state
-  const rescheduledReminder = buildAppointmentTurnReminder(state, { day: 4, clock: '19:31' })
-  assert.ok(rescheduledReminder.includes('到了该「20:00 一起吃晚饭（开放厨房）」的时候了'))
-
-  // 9) complete / cancel 与非法输入拦截
-  const rComp = applyAppointmentTool(state, { action: 'complete', id: 'apt_1' }, { day: 4, clock: '20:10' })
-  assert.equal(rComp.ok, true)
-  assert.equal(rComp.status, 'completed')
-  state = rComp.state
-
-  const rCancel = applyAppointmentTool(state, { action: 'cancel', title: '逛画展' }, { day: 4, clock: '20:20' })
-  assert.equal(rCancel.ok, true)
-  assert.equal(rCancel.id, 'apt_2')
-  assert.equal(rCancel.status, 'cancelled')
-  state = rCancel.state
-
-  assert.equal(applyAppointmentTool(state, { action: 'add', time: '25:00', title: '非法时间' }, nowCtx).ok, false)
-  assert.equal(applyAppointmentTool(state, { action: 'complete', id: 'apt_999' }, nowCtx).ok, false)
-  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '17:00').label, '待办')
-  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:10').label, '即将到点')
-  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '18:45').label, '已到点')
-  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30' }, 4, '19:45').label, '已超时')
-  assert.equal(evaluateAppointmentTiming({ day: 4, time: '18:30', status: 'completed' }, 4, '19:45').label, '已完成')
-  assert.equal(normalizeClockTime('8:05'), '08:05')
-  assert.equal(toTotalMinutes(2, '00:00') - toTotalMinutes(1, '23:30'), 30)
+test('迁移旧局保留约定和历史，阶段更新仅替换未经编辑的未来场景', () => {
+  const old = { ...add, id: 'apt_1', status: 'pending' }
+  const state = draft({ items: [old, { ...old, id: 'rt1', kind: 'routine' },
+    { ...old, id: 'rt2', kind: 'routine', status: 'completed' }] }, now)
+  const scene = state.items.find(i => i.draft)
+  edit(state, { action: 'update', id: scene.id, title: '临时停水通知' }, now)
+  const changed = draft(state, { ...now, stage: 2 })
+  const ids = changed.items.map(i => i.id)
+  assert.ok(ids.includes('apt_1') && ids.includes('rt2') && ids.includes(scene.id))
+  assert.ok(!ids.includes('rt1'))
+  assert.ok(changed.items.filter(i => i.draft).every(i => i.id.startsWith('d2-')))
 })
 
-test('第 3 号开场白（周五 11:35）日程与约定初始化：09:00 已完成、12:00 临近提醒立即可触发、19:00 远期前台静默', () => {
-  const state = createInitialAppointmentsState(OPENING_PRESET_FRIDAY_SCHEDULE)
-  const nowCtx = { day: 5, weekday: '周五', clock: '11:35' }
-
-  // 1) 当天周五日常：09:00 画稿已完成，其余 5 项待办
-  const draw = state.items.find(i => i.id === 'rt_d5_draw')
-  assert.ok(draw)
-  assert.equal(draw.status, 'completed')
-  const pendingRoutines = state.items.filter(i => i.source === SCHEDULE_SOURCE_ROUTINE && i.status === 'pending')
-  assert.equal(pendingRoutines.length, 5)
-
-  // 2) 预置 2 条测试约定
-  const apt1 = state.items.find(i => i.id === 'apt_1')
-  const apt2 = state.items.find(i => i.id === 'apt_2')
-  assert.equal(apt1.day, 5)
-  assert.equal(apt1.time, '12:00')
-  assert.equal(apt1.title, '一起在客厅吃午饭')
-  assert.equal(apt2.day, 5)
-  assert.equal(apt2.time, '19:00')
-  assert.equal(apt2.title, '晚饭后去江边散步')
-
-  // 3) 前台 11:35 提醒：仅注入 12:00 临近约定（diff=25m），同时间 12:00 午饭日常不重复提醒，19:00 散步静默
-  const reminder = buildAppointmentTurnReminder(state, nowCtx)
-  assert.ok(reminder.includes('到了该「12:00 一起在客厅吃午饭（客厅）」的时候了'))
-  assert.equal(reminder.includes('晚饭后去江边散步'), false, '远期约定 19:00 应保持前台静默')
-  assert.equal(reminder.includes('12:00 午饭'), false, '与 12:00 约定重合的日常午饭不应重复刷屏')
-
-  // 4) 前台只读 schedule_read 查阅今天与明天（周六）安排
-  const readToday = queryScheduleRead(state, { scope: 'today' }, nowCtx)
-  assert.equal(readToday.ok, true)
-  assert.ok(readToday.summary.includes('一起在客厅吃午饭'))
-  assert.ok(readToday.summary.includes('晚饭后去江边散步'))
-  assert.ok(readToday.summary.includes('画稿'))
-
-  const readTomorrow = queryScheduleRead(state, { day: 6 }, nowCtx)
-  assert.equal(readTomorrow.ok, true)
-  assert.ok(readTomorrow.summary.includes('睡懒觉/早餐'), '查询第 6 天（周六）应自动展示周末日常预览')
+test('操作去重、改期、拒绝坏时间、完成与取消不复活', () => {
+  const state = draft(undefined, now)
+  const { item } = edit(state, add, now)
+  assert.equal(edit(state, add, now).duplicate, item.id)
+  assert.equal(edit(state, { action: 'update', id: item.id, time: '25:30' }, now).ok, false)
+  assert.equal(edit(state, { action: 'update', id: item.id, time: '18:30' }, now).item.time, '18:30')
+  edit(state, { action: 'cancel', id: item.id }, now)
+  edit(state, { action: 'complete', id: state.items[0].id }, now)
+  assert.equal(edit(draft(state, now), { action: 'list' }, now).items.length, 5)
 })
 
-test('统一日程模块宿主集成：后台 CRUD + 前台只读 schedule_read + 严格 (turn, textVersion) 回退/重生成/切版本同步', async () => {
-  const gameId = 'game_appt_timeline'
-  const foregroundTools = new Map()
-  const settlementTools = new Map()
-  const settlementSections = new Map()
-  const turnSections = new Map()
-  const handlers = new Map()
-  const settledListeners = []
-  const timelineListeners = []
-  const publishedEvents = []
-
-  const outputStore = new Map()
-  const activeKeys = new Map([
-    [1, 'v1'],
-    [2, 'v2a'],
-  ])
-  const turnStats = new Map([
-    [1, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '12:00' } }],
-    [2, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:10' } }],
-  ])
-  let headTurn = 2
-
-  const mockTavern = {
+function host() {
+  const records = new Map()
+  const versions = ['','opening','v2','v3']
+  const calls = []
+  const api = {
     registerMvuController() {},
-    registerWorldbookGate() {},
-    registerTool(def) {
-      foregroundTools.set(def.name, def)
+    member(def) { this.resident = def },
+    turnSection(def) { this.section = def.text },
+    onTurnSettled(fn) { this.settle = fn },
+    handle(name, fn) { if (name.endsWith('/appointments:state')) this.view = () => fn({ gameId: 'a' }) },
+    getTurnState: () => ({ turn: versions.length - 1 }),
+    getTurn: ({ turn }) => ({ textVersion: versions[turn], text: '前文', variables: { stat_data: {} } }),
+    getRequestContext: () => ({ input: '约钟楼' }),
+    versionSignal: () => new AbortController().signal,
+    readOutput({ turn }) {
+      for (let t = turn; t > 0; t--) if (records.has(versions[t])) return structuredClone(records.get(versions[t]))
     },
-    settlementTool(def) {
-      settlementTools.set(def.name, def)
+    publishOutput({ turn, value }) { records.set(versions[turn], structuredClone({ turn, value })) },
+    async runTask(task) {
+      calls.push(task)
+      const tool = task.tools[0]
+      assert.equal((await tool.execute(add)).ok, false)
+      await tool.execute({ ...add, confirmation: '确认' })
     },
-    settlementSection(def) {
-      settlementSections.set(def.name, def)
-    },
-    turnSection(def) {
-      turnSections.set(def.name, def)
-    },
-    handle(name, fn) {
-      handlers.set(name, fn)
-    },
-    onTurnSettled(fn) {
-      settledListeners.push(fn)
-    },
-    onTimelineChanged(fn) {
-      timelineListeners.push(fn)
-    },
-    async getTurnState() {
-      return {
-        turn: headTurn,
-        textVersion: activeKeys.get(headTurn) || null,
-        generating: false,
-        settling: false,
-        settled: true,
-      }
-    },
-    async getTurn({ turn }) {
-      const stat = turnStats.get(turn)
-      if (!stat) return null
-      return { turn, textVersion: activeKeys.get(turn) || null, variables: { stat_data: stat } }
-    },
-    async publishOutput({ turn, name, value }) {
-      const key = activeKeys.get(turn)
-      if (!key) throw new Error('missing key')
-      outputStore.set(`${APPOINTMENTS_PLUGIN_NAME}:${name}:${turn}:${key}`, structuredClone(value))
-      return { turn, textVersion: key }
-    },
-    async readOutput({ turn, plugin, name }) {
-      const maxTurn = Number.isInteger(turn) ? turn : headTurn
-      for (let t = maxTurn; t >= 1; t -= 1) {
-        const key = activeKeys.get(t)
-        if (!key) continue
-        const hit = outputStore.get(`${plugin}:${name}:${t}:${key}`)
-        if (hit) {
-          return { plugin, name, turn: t, textVersion: key, value: structuredClone(hit) }
+  }
+  applyLinwei({ tavern: api })
+  return { api, calls, versions, records, run: turn => api.settle({ gameId: 'a', turn, text: '确认', textVersion: versions[turn] }) }
+}
+
+test('独立请求携带输入与正文，重复监听幂等，回退与重生成按版本读取', async () => {
+  const { api, calls, versions, run } = host()
+  await Promise.all([run(2), run(2)])
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].prompt, /约钟楼.*确认/)
+  api.runTask = async task => task.tools[0].execute({ action: 'cancel', confirmation: '确认', id: 'event_1' })
+  await run(3)
+  assert.equal((await api.view()).appointments.length, 0)
+  versions.pop()
+  assert.equal((await api.view()).appointments.length, 1)
+  versions.push('v3-new')
+  api.runTask = async () => {}
+  await run(3)
+  assert.equal((await api.view()).appointments.length, 1)
+  versions[3] = 'v3'
+  assert.equal((await api.view()).appointments.length, 0)
+})
+
+test('异步失败、重生成晚到不提交半成品，后续轮仍可执行', async () => {
+  const { api, records, versions, run } = host()
+  const original = api.runTask
+  api.runTask = async task => { await original(task); throw Error('timeout') }
+  await run(2)
+  const fallback = records.get('v2').value
+  assert.equal(fallback.items.length, 5)
+  assert.ok(fallback.items.every(i => i.kind === 'scene'))
+  versions[2] = 'late'
+  api.runTask = async task => { await original(task); versions[2] = 'new' }
+  await run(2)
+  assert.equal(records.size, 1)
+  api.runTask = original
+  await run(2)
+  assert.ok(records.has('new'))
+})
+
+test('临时场景不进约定面板，重生成前台只读上一轮，取消与改期可追溯', async () => {
+  const { api, records, run } = host()
+  await run(2)
+  api.runTask = async ({ tools: [tool] }) => {
+    const { items } = await tool.execute({ action: 'list' })
+    const id = items.find(i => i.kind === 'appointment').id
+    await tool.execute({ action: 'update', confirmation: '确认', id, time: '19:30' })
+    await tool.execute({ action: 'add', kind: 'scene', day: 1, time: '12:01', title: '临时修伞摊', location: '街角', participants: ['林微'] })
+  }
+  await run(3)
+  assert.equal(records.get('v2').value.items.find(i => i.kind === 'appointment').time, '17:00')
+  const view = await api.view()
+  assert.deepEqual(view.appointments.map(i => i.time), ['19:30'])
+  assert.doesNotMatch(await api.section({ gameId: 'a', turn: 4, storyTurn: 3 }), /临时修伞摊/)
+  assert.match(await api.section({ gameId: 'a', turn: 4, storyTurn: 4 }), /临时修伞摊/)
+})
+
+test('宿主取版本键时发生重生成，旧请求结果不可见', async () => {
+  const { api, records, run } = host()
+  await run(2)
+  records.get('v2').textVersion = 'different'
+  assert.equal((await api.view()).appointments.length, 1, '分叉正文相同，沿用约定')
+  api.getTurn = () => ({ text: '重生成的新正文', variables: { stat_data: {} } })
+  assert.deepEqual((await api.view()).appointments, [])
+})
+
+test('跨日只将起始时钟交给结算，独立任务同时接收起止日期', async () => {
+  const { api, calls, run } = host()
+  api.getTurn = ({ turn }) => ({
+    textVersion: turn === 2 ? 'v2' : 'opening',
+    variables: { stat_data: { 时空: { 累计天数: turn, 当前时间: turn === 1 ? '19:34' : '07:40' } } },
+  })
+  await run(2)
+  const payload = JSON.parse(calls[0].prompt)
+  assert.equal(payload.本轮开始, '5月8日 · 第1天 周一 19:34')
+  assert.equal(payload.本轮结束, '5月9日 · 第2天 07:40')
+  const sections = []
+  const { apply } = await import('../mvu-plugin/index.mjs')
+  apply({ tavern: {
+    getTurn: api.getTurn, registerMvuController() {},
+    settlementSection(section) { sections.push(section) },
+    settlementTool() { assert.fail('不应注册结算工具') },
+  } })
+  assert.deepEqual(sections.map(s => s.name), ['linwei-clock'])
+  assert.match(await sections[0].text({ gameId: 'a', turn: 2 }), /第1天 周一 19:34/)
+})
+
+test('开局直接预览底稿，逐轮复用独立成员，仅加载当前任务，旧局不要求已有成员绑定', async () => {
+  const { api, calls, records, run } = host()
+  const opening = await api.view()
+  assert.equal(opening.scenes.length, 5)
+  assert.deepEqual(opening.appointments, [])
+  assert.equal(calls.length, 0)
+  assert.equal(records.size, 0)
+  assert.deepEqual(api.resident, { name: 'calendar', title: '日程安排' })
+  const original = api.runTask
+  api.runTask = async task => {
+    await original(task)
+    return { traceSessionId: task.gameId + ':' + task.member }
+  }
+  await Promise.all([run(2), run(3)])
+  assert.deepEqual(calls.map(t => [t.turn, t.member, t.history]), [
+    [2, 'calendar', 'current-task'], [3, 'calendar', 'current-task'],
+  ])
+  assert.deepEqual([...records.values()].map(r => r.value.traceSessionId), ['a:calendar', 'a:calendar'])
+  const after = (await api.view()).scenes
+  assert.equal(after.length, 5)
+  assert.deepEqual(after.slice(0, 4), opening.scenes.filter(i => !(i.day === 2 && i.period === '下午')))
+  assert.equal((await api.view()).appointments.length, 1)
+})
+
+test('连续取消和完成越过历史上限，补位不重排，不复用旧 id，跳时后仍有五条', () => {
+  let state = draft(undefined, now)
+  const retired = new Set()
+  for (let n = 0; n < 90; n++) {
+    const list = state.items.filter(i => i.status === 'pending')
+    assert.equal(new Set(list.map(i => i.title)).size, 5)
+    assert.ok(list.every(i => !retired.has(i.id)))
+    const id = list[0].id
+    retired.add(id)
+    edit(state, { action: n % 2 ? 'cancel' : 'complete', id }, now)
+    state = draft(JSON.parse(JSON.stringify(state)), now)
+    assert.deepEqual(state.items.filter(i => i.status === 'pending').slice(0, 4), list.slice(1))
+  }
+  const jumped = draft(state, { ...now, day: 300, clock: '23:59' })
+  assert.equal(jumped.items.filter(i => i.day > 300).length, 5)
+})
+
+test('旧窗口耗尽，代理取消、场景转约定后持久化五条，重读不重抽', async () => {
+  const { api, records, run } = host()
+  records.set('opening', { turn: 1, value: { stage: 1, through: 3, items: [] } })
+  api.runTask = async ({ tools: [tool] }) => {
+    const { items } = await tool.execute({ action: 'list' })
+    await tool.execute({ action: 'cancel', id: items[1].id })
+    await tool.execute({ ...add, action: 'update', confirmation: '确认', id: items[0].id })
+  }
+  await run(2)
+  const saved = records.get('v2').value
+  const scenes = saved.items.filter(i => i.kind === 'scene' && i.status === 'pending')
+  assert.equal(scenes.length, 5)
+  assert.deepEqual((await api.view()).scenes.map(({ weekday, ...item }) => item), scenes)
+  assert.equal((await api.view()).appointments[0].title, add.title)
+})
+
+test('旧局分叉连续重映射版本键仍保留约定，长场景仅披露短题', async () => {
+  const { api, records, run } = host()
+  await run(2)
+  await run(3)
+  for (const [key, record] of records) {
+    record.textVersion = 'fork-' + key
+    delete record.value.sourceDigest
+  }
+  Object.assign(records.get('v3').value.items.find(i => i.draft), { draft: false, participants: [], title: '楼道停水通知：尚未发生的后续反应' })
+  const view = await api.view()
+  assert.equal(view.appointments.length, 1)
+  assert.equal(view.scenes[0].title, '楼道停水通知：尚未发生的后续反应')
+  assert.doesNotMatch(await api.section({ gameId: 'a', turn: 4 }), /尚未发生的后续反应/)
+})
+
+test('各阶段五条生活安排均有四要素，正文仅见前三条，不替陈言报名', () => {
+  for (const stage of [1, 2, 3, 4]) {
+    const context = { ...now, stage, weekday: '周五', clock: '23:50' }
+    const state = draft(undefined, context)
+    const prompt = reminder(state, context)
+    assert.equal(state.items.length, 5)
+    assert.match(prompt, /周六 上午｜/)
+    state.items.forEach((item, index) => {
+      assert.deepEqual(item.participants, ['林微'])
+      assert.ok(item.location && item.title && item.period && !item.time && item.day)
+      assert.equal(prompt.includes(`｜${item.location}｜林微｜${item.title}`), index < 3)
+    })
+  }
+})
+
+test('旧程序只更新未来未编辑底稿，保留历史、约定、改期和未记录的字段', () => {
+  const item = { day: 2, time: '08:00', kind: 'scene', status: 'pending', draft: true, title: '楼道停水通知' }
+  const old = { version: 3, stage: 1, cursor: 99999, items: [
+    { ...item, id: 'unmodified' },
+    { ...item, id: 'past', day: 1, time: '06:30' },
+    { ...item, id: 'edited', draft: false, title: '取件' },
+    { ...item, id: 'fixed', time: '14:00', kind: 'appointment', draft: false, title: '喝茶' },
+  ] }
+  const original = structuredClone(old)
+  const state = draft(old, now)
+  assert.deepEqual(old, original)
+  assert.ok(!state.items.some(i => i.id === 'unmodified'))
+  for (const id of ['past', 'edited', 'fixed']) {
+    const saved = state.items.find(i => i.id === id)
+    assert.equal(saved.participants, undefined)
+    assert.equal(saved.location, undefined)
+  }
+  assert.match(reminder(state, now), /地点未定｜参与者未记录｜喝茶/)
+  assert.deepEqual(draft(state, now), state)
+})
+
+test('日程工具增查改，个人计划和共同约定保留地点和参与者，改期不改原快照', async () => {
+  const { api, records, run } = host()
+  const results = []
+  api.runTask = async ({ tools: [tool] }) => {
+    const create = { ...add, location: '南门', participants: ['林微', '陈言'] }
+    results.push(await tool.execute(create))
+    results.push(await tool.execute({ ...create, confirmation: '确认' }))
+    results.push(await tool.execute({ ...create, kind: 'scene', confirmation: '确认' }))
+    results.push(await tool.execute({ ...create, kind: 'scene', time: '12:10', participants: ['林微'], title: '取画纸' }))
+    results.push(await tool.execute({ action: 'list' }))
+  }
+  await run(2)
+  assert.deepEqual(results.map(r => r.ok), [false, true, false, true, true])
+  const joint = results[1].item
+  assert.deepEqual(results[4].items.find(i => i.id === joint.id), joint)
+  api.runTask = async ({ tools: [tool] }) => tool.execute({ action: 'update', confirmation: '确认', id: joint.id, time: '16:20' })
+  await run(3)
+  const view = await api.view()
+  assert.deepEqual(view.appointments[0], { ...joint, timing: 'upcoming', draft: false, time: '16:20', weekday: '周二' })
+  assert.equal(records.get('v2').value.items.find(i => i.id === joint.id).time, '17:00')
+  assert.match(await api.section({ gameId: 'a', turn: 4 }), /周二 下午 16:20｜南门｜林微、陈言｜钟楼散步/)
+})
+
+test('新增临时活动必须有地点和人物，个人计划转为约定不可沿用未经确认的信息', () => {
+  const state = draft(undefined, now)
+  assert.equal(edit(state, { ...add, kind: 'scene' }, now).ok, false)
+  const { item } = edit(state, { action: 'update', kind: 'appointment', id: state.items[0].id }, now)
+  assert.deepEqual(item.participants, [])
+  assert.equal(item.location, '')
+})
+
+test('按实际星期安排工作日画稿写生和周末外出，逐日刷新、回退稳定，时段稳定且题材变化', () => {
+  const mornings = new Set()
+  const subjects = new Set()
+  for (const stage of [1, 2, 3, 4]) {
+    for (const gameId of ['linwei-week', 'another-week', 'test']) {
+      let state
+      for (let day = 1; day <= 14; day++) {
+        const weekday = '周' + '五六日一二三四'[(day - 1) % 7]
+        const context = { ...now, day, weekday, stage, gameId }
+        const prior = structuredClone(state)
+        state = draft(state, context)
+        assert.deepEqual(draft(prior, context), state)
+        assert.deepEqual(draft(JSON.parse(JSON.stringify(state)), context), state)
+        const future = state.items.filter(i => i.day >= day)
+        assert.equal(new Set(future.map(i => i.title)).size, 5)
+        const today = future.filter(i => i.day === day)
+        assert.ok([2, 3].includes(today.length))
+        const weekend = ['周六', '周日'].includes(weekday)
+        today.forEach(({ period, time, title }, index) => {
+          assert.equal(period, ['上午', '下午', '晚上'][index])
+          assert.equal(time, undefined)
+          assert.ok(!state.items.some(i => i.day < day && i.day >= day - 2 && i.title === title))
+        })
+        if (!weekend) {
+          assert.equal(today[0].location, '客厅画架')
+          assert.equal(today[1].location, '街角咖啡馆')
+          if (stage === 1 && day === 1) {
+            mornings.add(today[0].period)
+            subjects.add(today[0].title)
+          }
         }
       }
-      return null
-    },
-    async publishState(evt) {
-      publishedEvents.push(structuredClone(evt))
-    },
+    }
   }
+  assert.ok(mornings.size === 1 && subjects.size > 1)
+})
 
-  linweiPlugin.apply({ tavern: mockTavern })
+test('周五午餐开场明确两点写生，跨日约定挤掉已生成的个人底稿，取消不复活冲突项', async () => {
+  const { api } = host()
+  api.getTurn = () => ({ text: '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。', greetingIndex: 2,
+    variables: { stat_data: { 时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:35' }, 关系: { 阶段索引: 2 } } } })
+  const view = await api.view()
+  assert.equal(view.scenes[0].period, '下午')
+  const context = { ...now, day: 5, weekday: '周五', clock: '23:20' }
+  const state = draft(undefined, context)
+  const target = state.items[0]
+  const id = target.id
+  const { item } = edit(state, { ...add, day: 6, time: undefined, period: target.period }, context)
+  const changed = draft(state, context)
+  assert.equal(changed.items.filter(i => i.draft).length, 5)
+  assert.ok(!changed.items.some(i => i.id === id))
+  assert.deepEqual(changed.items.find(i => i.id === item.id), item)
+  edit(changed, { action: 'cancel', id: item.id }, context)
+  assert.ok(!draft(changed, context).items.some(i => i.id === id))
+  assert.deepEqual(draft(undefined, context).items[0], target)
+})
 
-  // 1) 严格权限隔离：schedule_appointment 仅在后台 settlementTools，schedule_read 在前台 foregroundTools
-  assert.equal(foregroundTools.has('schedule_appointment'), false, '写工具绝不能暴露给前台')
-  assert.equal(foregroundTools.has('schedule_read'), true, '应向前台注册轻量只读工具 schedule_read')
-  assert.equal(settlementTools.has('schedule_appointment'), true, '应向后台注册完整 CRUD 工具 schedule_appointment')
-  assert.equal(settlementSections.has('linwei-appointments-settlement'), true)
-  assert.equal(turnSections.has('linwei-appointments-reminder'), true)
-  assert.equal(handlers.has(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`), true)
+test('六时段左闭右开，早上归上午，深夜跨日同一占位', () => {
+  for (const [time, period] of Object.entries({
+    '04:59': '深夜', '05:00': '清晨', '07:59': '清晨', '08:00': '上午',
+    '11:59': '上午', '12:00': '中午', '13:59': '中午', '14:00': '下午',
+    '17:59': '下午', '18:00': '晚上', '21:59': '晚上', '22:00': '深夜',
+  })) assert.equal(edit(draft(undefined, now), { ...add, time }, now).item.period, period)
+  const state = draft(undefined, now)
+  assert.equal(edit(state, { ...add, period: '早上', time: undefined }, now).item.period, '上午')
+  const night = edit(state, { ...add, day: 1, period: '深夜', time: undefined }, now).item
+  assert.equal(edit(state, { ...add, time: '04:50' }, now).conflict, night.id)
+  assert.equal(edit(state, { ...add, time: '05:00' }, now).ok, true)
+  const status = clock => draft(state, { ...now, day: 2, clock }).items.find(i => i.id === night.id).status
+  assert.equal(status('04:59'), 'pending')
+  assert.equal(status('05:00'), 'archived')
+})
 
-  // 校验所有前台工具（phone_wechat / phone_moment / schedule_read）均声明 modes: ['play', 'story'] 与 output/instruction，确保进入前台 request.tools
-  for (const fgName of ['phone_wechat', 'phone_moment', 'schedule_read']) {
-    const def = foregroundTools.get(fgName)
-    assert.ok(def, `前台工具 ${fgName} 应已注册`)
-    assert.ok(Array.isArray(def.modes) && def.modes.includes('play') && def.modes.includes('story'), `${fgName} 必须声明 modes: ['play', 'story'] 才能进入前台 request.tools`)
-    assert.equal(def.output?.schema?.type, 'string', `${fgName} 应声明 string output schema`)
-    assert.equal(typeof def.output?.render, 'function', `${fgName} 应声明 output.render`)
-    assert.ok(typeof def.instruction === 'string' && def.instruction.length > 0, `${fgName} 应声明 instruction`)
+test('模糊约定整段生效、四小时后归档，细化原 id，改期清除时间，拒绝覆盖且取消不补种', () => {
+  const state = draft(undefined, now)
+  const { item } = edit(state, { ...add, period: '下午', time: undefined }, now)
+  const text = clock => reminder(state, { ...now, day: 2, clock })
+  assert.doesNotMatch(text('13:59'), /约定已到|可能错过/)
+  for (const t of ['14:00', '17:59']) assert.match(text(t), /约定已到.*下午.*钟楼/)
+  for (const t of ['18:00', '22:00']) assert.match(text(t), /可能错过/)
+  assert.doesNotMatch(text('22:01'), /钟楼/)
+  const change = { action: 'update', id: item.id }
+  assert.equal(edit(state, { ...change, time: '15:00' }, now).ok, true)
+  assert.doesNotMatch(text('14:59'), /约定已到/)
+  assert.match(text('15:00'), /约定已到.*15:00/)
+  assert.match(text('19:00'), /可能错过/)
+  assert.doesNotMatch(text('19:01'), /钟楼/)
+  assert.equal(edit(state, { ...add, time: '17:59' }, now).conflict, item.id)
+  assert.equal(edit(state, { ...change, day: 3, period: '上午' }, now).item.time, undefined)
+  assert.equal(edit(state, { action: 'cancel', id: item.id }, now).ok, true)
+  assert.ok(!draft(state, now).items.some(i => i.day === 2 && i.period === '下午'))
+})
+
+test('旧程序分钟转时段，精确约定跨日归档，普通时段活动到边界即退出', () => {
+  const raw = { stage: 1, version: 4, items: [
+    { id: 'old', day: 1, kind: 'scene', draft: true, time: '09:45', title: '看书', location: '家', participants: ['林微'] },
+    { ...add, day: 1, id: 'late', time: '22:01' },
+  ] }
+  const state = draft(raw, now)
+  const old = state.items.find(i => i.id === 'old')
+  assert.equal(old.period, '上午')
+  assert.equal(old.time, undefined)
+  assert.match(reminder(state, { ...now, clock: '11:59' }), /看书/)
+  assert.doesNotMatch(reminder(state, { ...now, clock: '12:00' }), /看书/)
+  assert.match(reminder(state, { ...now, clock: '23:59' }), /可能错过.*22:01/)
+  assert.doesNotMatch(reminder(state, { ...now, day: 2, clock: '00:00' }), /钟楼/)
+})
+
+test('面板、前瞻和后台按分支时钟恢复，不能无依据取消逾期约定', async () => {
+  const { api, records, run, versions } = host()
+  const get = api.getTurn
+  let clock = '15:30'
+  api.getTurn = args => ({ ...get(args), variables: { stat_data: { 时空: { 累计天数: 1, 当前时间: clock } } } })
+  records.set('opening', { turn: 1, value: { stage: 1, items: [
+    { id: 'a', day: 1, time: '13:00', title: '拼图', kind: 'appointment', status: 'pending' },
+    { id: 'b', day: 1, time: '14:00', title: '写生', kind: 'scene', status: 'pending' },
+  ] } })
+  let result
+  api.runTask = async ({ tools: [tool] }) => { result = await tool.execute({ action: 'cancel', id: 'a' }) }
+  await run(2)
+  assert.equal(result.ok, false)
+  assert.equal((await api.view()).recentScenes.length, 1)
+  assert.equal((await api.view()).scenes.length, 5)
+  clock = '18:00'
+  await run(3)
+  assert.equal((await api.view()).appointments.length, 0)
+  assert.ok(!(await api.view()).recentScenes.some(i => i.id === 'b'))
+  versions.pop()
+  clock = '15:30'
+  assert.equal((await api.view()).appointments.length, 1)
+  versions.push('regen')
+  await run(3)
+  assert.match(await api.section({ gameId: 'a', turn: 4 }), /可能错过约定：.*拼图/)
+})
+
+test('补凌晨时刻仍占原深夜，显式清空具体时间恢复起始日期', () => {
+  const state = draft(undefined, now)
+  const { item } = edit(state, { ...add, time: undefined, period: '深夜' }, now)
+  const update = { action: 'update', id: item.id }
+  assert.equal(edit(state, { ...update, time: '01:30' }, now).item.day, 3)
+  assert.equal(edit(state, { ...add, time: '22:15' }, now).conflict, item.id)
+  assert.equal(edit(state, { ...update, time: '' }, now).item.day, 2)
+})
+
+test('重生成细化约定只读上一版本，未确认的修改和取消都被拒绝', async () => {
+  const { api, versions, run } = host()
+  api.runTask = ({ tools: [tool] }) => tool.execute({ ...add, period: '下午', time: undefined, confirmation: '确认' })
+  await run(2)
+  const { id } = (await api.view()).appointments[0]
+  const results = []
+  api.runTask = async ({ tools: [tool] }) => {
+    results.push(await tool.execute({ action: 'cancel', id }))
+    results.push(await tool.execute({ action: 'update', id, time: '15:00' }))
+    results.push(await tool.execute({ action: 'update', id, time: '15:00', confirmation: '确认' }))
   }
+  await run(3)
+  assert.deepEqual(results.map(r => r.ok), [false, false, true])
+  assert.deepEqual((await api.view()).appointments.map(i => [i.id, i.time]), [[id, '15:00']])
+  versions[3] = 'regen-3'
+  api.runTask = async () => {}
+  await run(3)
+  assert.deepEqual((await api.view()).appointments.map(i => [i.id, i.time]), [[id, undefined]])
+})
 
-  const apptTool = settlementTools.get('schedule_appointment')
-  const readTool = foregroundTools.get('schedule_read')
-  const apptSettleSec = settlementSections.get('linwei-appointments-settlement')
-  const apptTurnSec = turnSections.get('linwei-appointments-reminder')
-  const getApptState = handlers.get(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`)
-
-  // 2) Turn 2 (v2a) 后台结算新增 apt_1（第 1 天 18:30 吃晚饭）
-  const addRes1 = await apptTool.execute({
-    gameId,
-    turn: 2,
-    arguments: { action: 'add', day: 1, time: '18:30', title: '一起在厨房吃晚饭', location: '开放厨房' },
-  })
-  assert.equal(addRes1.ok, true)
-  assert.equal(addRes1.id, 'apt_1')
-  assert.ok(
-    publishedEvents.some(e => e.name === APPOINTMENTS_STATE_CHANNEL && e.data?.pendingCount >= 1),
-    '工具写入后应通过 publishState 推送 appointments 频道',
-  )
-
-  const stateAtT2 = await getApptState({ gameId })
-  const apt1InT2 = stateAtT2.appointments.find(a => a.id === 'apt_1')
-  assert.ok(apt1InT2)
-  assert.equal(apt1InT2.timing.label, '即将到点')
-  assert.ok(stateAtT2.appointments.some(a => a.source === SCHEDULE_SOURCE_ROUTINE), '状态栏应统一展示日常与约定')
-
-  // 前台只读工具 schedule_read 可查到今日日常与 apt_1（使用真实 registerTool (args, execCtx) 签名并返回 JSON 字符串）
-  const fgReadT2Raw = await readTool.execute(
-    { scope: 'today' },
-    { agent: { session: { id: gameId }, phase: { turn: 2 } } },
-  )
-  assert.equal(typeof fgReadT2Raw, 'string', 'registerTool 返回值应为 JSON 字符串')
-  const fgReadT2 = JSON.parse(fgReadT2Raw)
-  assert.equal(fgReadT2.ok, true)
-  assert.ok(fgReadT2.items.some(i => i.id === 'apt_1'))
-  assert.ok(fgReadT2.items.some(i => i.source === SCHEDULE_SOURCE_ROUTINE))
-
-  // 3) Turn 3 (v3a) 生成前：turnSection 对比 Turn 2 时间（18:10）与 18:30 -> 注入统一轻柔提醒
-  headTurn = 3
-  activeKeys.set(3, 'v3a')
-  turnStats.set(3, { 时空: { 累计天数: 1, 星期: '周一', 当前时间: '18:35' } })
-  const fgReminderT3 = await apptTurnSec.text({ gameId, turn: 3, storyTurn: 3 })
-  assert.ok(fgReminderT3.includes('到了该「18:30 一起在厨房吃晚饭（开放厨房）」的时候了'))
-  assert.ok(fgReminderT3.includes('这不是必须的，结合当前剧情可以选择执行、推迟或放弃'))
-
-  // Turn 3 (v3a) 后台结算新增 apt_2（第 2 天 10:00 看画展）
-  const addRes2 = await apptTool.execute({
-    gameId,
-    turn: 3,
-    arguments: { action: 'add', day: 2, time: '10:00', title: '看插画展', location: '街区美术馆' },
-  })
-  assert.equal(addRes2.ok, true)
-  assert.equal(addRes2.id, 'apt_2')
-  assert.deepEqual(
-    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
-    ['apt_1', 'apt_2'],
-  )
-
-  // 4) 重生成 Turn 3 -> 新版本 v3b：绝不泄露 v3a 的 apt_2
-  activeKeys.set(3, 'v3b')
-  for (const fn of timelineListeners) {
-    await fn({ gameId, kind: 'regenerate', turn: 3, textVersion: 'v3b' })
-  }
-  const fgReminderRegen = await apptTurnSec.text({ gameId, turn: 4, storyTurn: 3 })
-  assert.ok(fgReminderRegen.includes('一起在厨房吃晚饭'))
-  assert.equal(fgReminderRegen.includes('看插画展'), false)
-
-  const fgReadRegenRaw = await readTool.execute(
-    { scope: 'upcoming' },
-    { agent: { session: { id: gameId }, phase: { turn: 4 } }, storyTurn: 3 },
-  )
-  const fgReadRegen = JSON.parse(fgReadRegenRaw)
-  assert.equal(fgReadRegen.items.some(i => i.id === 'apt_2'), false, '重生成时前台只读工具绝不泄露旧版本 apt_2')
-
-  const settleSecV3b = await apptSettleSec.text({ gameId, turn: 3 })
-  assert.ok(settleSecV3b.includes('apt_1'))
-  assert.equal(settleSecV3b.includes('apt_2'), false, 'v3b 后台结算绝不能看到 v3a 的 apt_2')
-
-  // v3b 后台结算完成 apt_1 -> 移入 completedAppointments
-  const compV3b = await apptTool.execute({
-    gameId,
-    turn: 3,
-    arguments: { action: 'complete', id: 'apt_1' },
-  })
-  assert.equal(compV3b.ok, true)
-  const stateV3b = await getApptState({ gameId })
-  assert.equal(stateV3b.appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).length, 0)
-  assert.ok(stateV3b.completedAppointments.some(a => a.id === 'apt_1'))
-
-  // 5) 切换版本回 v3a：精准还原 [apt_1, apt_2]
-  activeKeys.set(3, 'v3a')
-  const stateSwitchedBack = await getApptState({ gameId })
-  assert.deepEqual(
-    stateSwitchedBack.appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
-    ['apt_1', 'apt_2'],
-  )
-
-  // 6) 回退到 Turn 1：约定清空为 0 条；回到 Turn 2：精准还原 [apt_1]
-  headTurn = 1
-  activeKeys.delete(3)
-  const beforeRollbackPub = publishedEvents.length
-  for (const fn of timelineListeners) {
-    await fn({ gameId, kind: 'rollback', turn: 1 })
-  }
-  await new Promise(r => setTimeout(r, 10))
-  assert.ok(publishedEvents.length > beforeRollbackPub, '回退应触发 publishState 同步前端')
-  assert.equal(
-    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).length,
-    0,
-  )
-
-  headTurn = 2
-  assert.deepEqual(
-    (await getApptState({ gameId })).appointments.filter(a => a.source === SCHEDULE_SOURCE_APPOINTMENT).map(a => a.id),
-    ['apt_1'],
-  )
+test('热推只改开场 initvar 后宿主读不到原键，日程按完整对话恢复，改输入或改正文不能串用', async () => {
+  const { api, records, run, versions, calls } = host()
+  let saved
+  api.saveGameData = ({data}) => { saved = structuredClone(data) }
+  api.readGameData = () => ({marketSeed:12})
+  const rows = [
+    {role:'assistant',turn:1,greeting:true,sourceText:'玄关<initvar>旧</initvar>'},
+    {role:'user',turn:2,sourceText:'约钟楼'},
+    {role:'assistant',turn:2,sourceText:'前文'},
+    {role:'user',turn:3,sourceText:'取消'},
+    {role:'assistant',turn:3,sourceText:'确认'},
+  ]
+  api.readTranscript = ({from,to}) => ({rows:rows.filter(x=>x.turn>=from && x.turn<=to)})
+  api.getTurn = ({turn}) => ({textVersion:versions[turn],rawText:rows.find(x=>x.turn===turn && x.role==='assistant').sourceText})
+  await run(2)
+  assert.equal(saved.marketSeed,12)
+  api.runTask = async task => task.tools[0].execute({action:'cancel',confirmation:'确认',id:'event_1'})
+  await run(3)
+  records.clear()
+  versions[2]='fork-reloaded'
+  rows[0].sourceText='玄关<initvar>新增隐藏变量</initvar>'
+  assert.equal((await api.view()).appointments.length,0)
+  versions.pop()
+  assert.equal((await api.view()).appointments.length,1)
+  assert.match(await api.section({gameId:'a',turn:3}),/钟楼散步/)
+  await run(2)
+  assert.equal(calls.length,1,'同文换键不应再次请求日程模型')
+  assert.equal(records.size,0,'不补写历史输出')
+  rows[1].sourceText='不约'
+  assert.equal((await api.view()).appointments.length,0)
+  rows[1].sourceText='约钟楼'
+  rows[0].sourceText='其他开场'
+  assert.equal((await api.view()).appointments.length,0)
+  rows[0].sourceText='玄关'
+  rows[2].sourceText='另一版回复'
+  assert.equal((await api.view()).appointments.length,0)
 })

@@ -18,6 +18,9 @@ import {
   detectLinweiOpeningPreset,
   buildAfternoonPhoneInitialVariables,
   buildFridayScheduleInitialVariables,
+  VALID_SCENE_LOCATIONS,
+  normalizeSceneLocation,
+  normalizeLocationOperations,
 } from '../mvu-plugin/controller.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -121,10 +124,9 @@ test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 �
     llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 5 }],
     storyText: '陈言顺手泡了一杯温热的红糖姜茶递给她。',
   })
-  // +5 -> single-turn clamped to +3 -> *2 = +6 -> 22 + 6 = 28 -> stage cap 25 (netGain 3 <= daily cap 5)
+  // +5 -> single-turn clamped to +3 -> *2 = +6 -> 22 + 6 = 28 -> stage cap 25
   assert.equal(res1.state.关系.好感度, 25)
   assert.equal(res1.state.关系.当前阶段任务.好感达标, true)
-  assert.equal(res1.state.系统门控.今日好感已涨, 3)
   assert.ok(res1.signals.some(s => s.includes('×2')))
   assert.ok(res1.signals.some(s => s.includes('上限 25')))
 
@@ -140,11 +142,10 @@ test('好感度 modulate：单轮 [-8, +3] 限幅 + 生理期正向关怀 ×2 �
   })
   assert.equal(res2.state.关系.好感度, 43)
   assert.equal(res2.state.关系.当前阶段任务.好感达标, false)
-  assert.equal(res2.state.系统门控.今日好感已涨, 3)
 })
 
-test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保留、同日连续累加封顶、跨日重置与旧存档安全兜底', async () => {
-  // 1) Single-turn clamp: +8 -> +3; negative -6 preserved completely (and -10 clamped to -8)
+test('好感度单轮 [-8, +3] 限幅与阶段封顶（无每日 +5 封顶）：同日连续累加可突破 +5，且旧存档含 今日好感已涨=5 也能正常涨好感', async () => {
+  // 1) Single-turn clamp: +8 -> +3; negative -6 preserved completely; -10 -> -8
   const base = makeBaseline({
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
     关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
@@ -155,8 +156,8 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '两人在客厅认真讨论了插画分镜。',
   })
   assert.equal(clampedPos.state.关系.好感度, 33, '单轮正增量 +8 应被硬限幅为 +3')
-  assert.equal(clampedPos.state.系统门控.今日好感已涨, 3)
-  assert.equal(clampedPos.state.系统门控.今日好感统计日, 1)
+  assert.equal('今日好感已涨' in clampedPos.state.系统门控, false)
+  assert.equal('今日好感统计日' in clampedPos.state.系统门控, false)
 
   const preservedNeg = runControllerTurn({
     baseline: base,
@@ -164,9 +165,15 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '陈言敷衍冷漠地打断了她的话。',
   })
   assert.equal(preservedNeg.state.关系.好感度, 24, '负向增量 -6 应完整保留')
-  assert.equal(preservedNeg.state.系统门控.今日好感已涨, 0, '扣分不消耗今日正增长额度')
 
-  // 2) Same-day consecutive interactions: +3 (3/5) -> +3 clamped to +2 (5/5) -> +2 clamped to 0 (5/5)
+  const clampedNeg = runControllerTurn({
+    baseline: base,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: -10 }],
+    storyText: '陈言说了非常伤人的话。',
+  })
+  assert.equal(clampedNeg.state.关系.好感度, 22, '单轮负增量 -10 应被硬限幅为 -8')
+
+  // 2) Same-day consecutive interactions: +3 -> +3 -> +2 = +8 (breaks past old +5 daily cap)
   const day1Start = makeBaseline({
     时空: { 累计天数: 1, 当前时间: '12:00' },
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
@@ -179,8 +186,6 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     turn: 1,
   })
   assert.equal(t1.state.关系.好感度, 33)
-  assert.equal(t1.state.系统门控.今日好感已涨, 3)
-  assert.equal(t1.state.系统门控.今日好感统计日, 1)
 
   const t2 = runControllerTurn({
     baseline: t1.state,
@@ -188,9 +193,7 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '细心记住她喜欢的茶并泡了一杯。',
     turn: 2,
   })
-  assert.equal(t2.state.关系.好感度, 35, '同日第 2 轮提交 +3 应被每日 +5 护栏压到 +2')
-  assert.equal(t2.state.系统门控.今日好感已涨, 5)
-  assert.ok(t2.signals.some(s => s.includes('每日上限 +5')))
+  assert.equal(t2.state.关系.好感度, 36, '同日第 2 轮提交 +3 不再受每日 +5 封顶，应正常累计至 36')
 
   const t3 = runControllerTurn({
     baseline: t2.state,
@@ -198,108 +201,71 @@ test('好感度单轮 [-8, +3] 与每日 +5 硬护栏：单轮限幅、负向保
     storyText: '继续顺手帮她整理画具。',
     turn: 3,
   })
-  assert.equal(t3.state.关系.好感度, 35, '同日已涨满 5 分后第 3 轮提交 +2 应被压到 0')
-  assert.equal(t3.state.系统门控.今日好感已涨, 5)
-  assert.ok(t3.signals.some(s => s.includes('每日上限 +5')))
+  assert.equal(t3.state.关系.好感度, 38, '同日第 3 轮提交 +2 应正常累计至 38（同日总涨 +8）')
 
-  // 3) Cross-day via tick resets 今日好感已涨 to 0 and unlocks fresh +5 quota on Day 2 (verified on real settlement engine)
+  // Still capped by stage cap (55)
+  const nearCap = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '14:00' },
+    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
+    关系: { 好感度: 54, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const capRes = runControllerTurn({
+    baseline: nearCap,
+    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
+    storyText: '一起完成了重要的插画收尾。',
+    turn: 4,
+  })
+  assert.equal(capRes.state.关系.好感度, 55, '好感度仍严格受当前阶段上限 55 封顶')
+  assert.ok(capRes.signals.some(s => s.includes('上限 55')))
+
+  // 3) Legacy save with old 今日好感已涨=5 & 今日好感统计日=1 (like chat-mxq5d9no-5loiyy) continues gaining affection normally
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({
     model: { async run() { throw new Error('unused') } },
     runtime: makeMockSettlementRuntime(),
   })
-  const lateDay1 = makeBaseline({
-    时空: { 累计天数: 1, 当前时间: '23:50', 时段: '夜晚' },
+  const legacyQuotaSave = makeBaseline({
+    时空: { 累计天数: 1, 当前时间: '18:00', 时段: '傍晚' },
     生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
     关系: { 好感度: 35, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
     系统门控: {
-      时空注入计数: 1,
       应当注入时空: false,
       距上次时空注入轮数: 1,
-      应当注入日程: false,
       应当注入地点: false,
       今日好感已涨: 5,
       今日好感统计日: 1,
     },
   })
-  const crossDayRes = await mod.resumeVariables({
-    operationId: 'op-cross-day-reset',
-    chatId: 'c-quota',
+  const legacyGainRes = await mod.resumeVariables({
+    operationId: 'op-legacy-quota-unlocked',
+    chatId: 'c-legacy-quota',
     branchId: 'main',
     basedOnRevision: 1,
-    sessionId: 's-quota',
+    sessionId: 's-legacy-quota',
     turn: 4,
     messageId: 4,
     swipeId: 0,
-    storyText: '道晚安后各自休息，迎来第二天。',
-    currentVariables: { stat_data: lateDay1 },
-    mvuControllers: [engineCtrl],
-    submission: {
-      operations: [
-        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
-        { op: 'delta', path: '/stat_data/关系/好感度', value: 2 },
-      ],
-    },
-  })
-  assert.equal(crossDayRes.receipt.status, 'updated')
-  assert.equal(crossDayRes.variables.stat_data.时空.累计天数, 2)
-  assert.equal(crossDayRes.variables.stat_data.关系.好感度, 35, '跨日当轮仍受第 1 天剩余额度 0 约束')
-  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感已涨, 0, '跨日后今日好感已涨自动清零')
-  assert.equal(crossDayRes.variables.stat_data.系统门控.今日好感统计日, 2)
-
-  // Next turn on Day 2: +3 works normally and updates 今日好感已涨 = 3
-  const day2Res = await mod.resumeVariables({
-    operationId: 'op-day2-gain',
-    chatId: 'c-quota',
-    branchId: 'main',
-    basedOnRevision: 2,
-    sessionId: 's-quota',
-    turn: 5,
-    messageId: 5,
-    swipeId: 0,
-    storyText: '次日清晨认真帮她一起核对商稿细节。',
-    currentVariables: crossDayRes.variables,
+    storyText: '傍晚认真听她分享画稿灵感并细心回应。',
+    currentVariables: { stat_data: legacyQuotaSave },
     mvuControllers: [engineCtrl],
     submission: {
       operations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 3 }],
     },
   })
-  assert.equal(day2Res.receipt.status, 'updated')
-  assert.equal(day2Res.variables.stat_data.关系.好感度, 38, '次日重新获得 +5 额度，+3 正常生效')
-  assert.equal(day2Res.variables.stat_data.系统门控.今日好感已涨, 3)
-  assert.equal(day2Res.variables.stat_data.系统门控.今日好感统计日, 2)
+  assert.equal(legacyGainRes.receipt.status, 'updated')
+  assert.equal(legacyGainRes.variables.stat_data.关系.好感度, 38, '含旧键 今日好感已涨=5 的旧存档也能正常继续涨好感')
 
-  // 4) Legacy save: 系统门控 exists with old 5 keys but lacks 今日好感已涨 / 今日好感统计日
-  const legacyGateSave = makeBaseline({
-    时空: { 累计天数: 1, 当前时间: '12:00' },
-    生理周期: { 周期天数: 10, 周期阶段: '卵泡期' },
-    关系: { 好感度: 30, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
-  })
-  delete legacyGateSave.系统门控.今日好感已涨
-  delete legacyGateSave.系统门控.今日好感统计日
-
-  const legacyTurn = runControllerTurn({
-    baseline: legacyGateSave,
-    llmOperations: [{ op: 'delta', path: '/stat_data/关系/好感度', value: 8 }],
-    storyText: '旧存档正常互动。',
-    turn: 1,
-  })
-  assert.equal(legacyTurn.state.关系.好感度, 33, '旧存档仍执行单轮 [-8, +3] 限幅')
-  assert.equal('今日好感已涨' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感已涨 键')
-  assert.equal('今日好感统计日' in legacyTurn.state.系统门控, false, '旧存档不得写入缺失的 今日好感统计日 键')
-  assert.deepEqual(legacyTurn.codeDeltas, {})
-  assert.equal('/系统门控/今日好感已涨' in legacyTurn.tickSet, false)
-  assert.equal('/系统门控/今日好感统计日' in legacyTurn.tickSet, false)
-
-  // Legacy save cross-day also must not write missing quota keys
+  // Cross-day on legacy save with old quota keys also succeeds without touching those legacy keys
   const legacyCross = runControllerTurn({
-    baseline: { ...legacyGateSave, 时空: { ...legacyGateSave.时空, 当前时间: '23:50' } },
+    baseline: { ...legacyQuotaSave, 时空: { ...legacyQuotaSave.时空, 当前时间: '23:50' } },
     llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 }],
-    turn: 2,
+    turn: 5,
   })
   assert.equal(legacyCross.state.时空.累计天数, 2)
-  assert.equal('今日好感已涨' in legacyCross.state.系统门控, false)
-  assert.equal('今日好感统计日' in legacyCross.state.系统门控, false)
+  assert.equal('/系统门控/今日好感已涨' in legacyCross.codeDeltas, false)
+  assert.equal('/系统门控/今日好感统计日' in legacyCross.codeDeltas, false)
+  assert.equal('/系统门控/今日好感已涨' in legacyCross.tickSet, false)
+  assert.equal('/系统门控/今日好感统计日' in legacyCross.tickSet, false)
 })
 
 test('硬任务自动置位（咖啡馆偶遇或约会）与四阶段自动晋升及好感达标重置', () => {
@@ -473,7 +439,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(entries.length, 23)
+  assert.equal(entries.length, 24)
   assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
 
   assert.equal(updateList.length, 6)
@@ -481,11 +447,11 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     updateList.map(e => ({ comment: e.comment, enabled: e.enabled })),
     [
       { comment: '01_[mvu_update] 时空与移动', enabled: true },
-      { comment: '02_[mvu_update] 关系与心境', enabled: true },
+      { comment: '02_[mvu_update] 关系与好感', enabled: true },
       { comment: '03a_[mvu_update] 阶段1软任务·破冰谈心', enabled: false },
       { comment: '03b_[mvu_update] 阶段2软任务·真诚安抚烦恼', enabled: false },
       { comment: '03c_[mvu_update] 阶段3软任务·正式告白回应', enabled: false },
-      { comment: '04_[mvu_update] 记忆与衣着', enabled: true },
+      { comment: '04_[mvu_update] 当前衣着', enabled: true },
     ],
   )
   for (const entry of updateList) {
@@ -539,7 +505,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
       '03_[mvu_code] 好感动态封顶与阶段晋升',
       '04_[mvu_code] 世界书动态开关门控',
       '05_[mvu_code] 随身手机模块',
-      '06_[mvu_code] 约定提醒模块',
+      '06_[mvu_code] 日程安排模块',
     ],
   )
 
@@ -564,18 +530,20 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
     )
   }
 
-  // Ensure classification declaration separates non-derived codeOnly (6) + derived DAG (11) + coManaged (3)
+  // Ensure classification declaration separates non-derived codeOnly (5) + derived DAG (11) + coManaged (6)
   const extCls = card.data.extensions.dsh_tavern.mvuClassification
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
   assert.equal(Object.keys(LINWEI_MVU_DERIVED).length, 11)
-  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 3)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.length, 6)
   assert.equal(LINWEI_MVU_CLASSIFICATION.coManaged.includes('/时空/林微位置'), false)
-  const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与心境')
+  const affectionRuleEntry = updateList.find(e => e.comment === '02_[mvu_update] 关系与好感')
   assert.ok(affectionRuleEntry.content.includes('默认 0 分制'))
   assert.ok(affectionRuleEntry.content.includes('-8 ~ +3'))
+  assert.equal(affectionRuleEntry.content.includes('每日 +5'), false)
   const affectionCodeEntry = codeList.find(e => e.comment === '03_[mvu_code] 好感动态封顶与阶段晋升')
-  assert.ok(affectionCodeEntry.content.includes('DAILY_AFFECTION_GAIN_CAP'))
-  assert.ok(affectionCodeEntry.content.includes('今日好感已涨'))
+  assert.ok(affectionCodeEntry.content.includes('SINGLE_TURN_AFFECTION_MAX'))
+  assert.equal(affectionCodeEntry.content.includes('DAILY_AFFECTION_GAIN_CAP'), false)
+  assert.equal(affectionCodeEntry.content.includes('今日好感已涨'), false)
   const gateCodeEntry = codeList.find(e => e.comment === '04_[mvu_code] 世界书动态开关门控')
   assert.ok(gateCodeEntry.content.includes('foregroundHidden'))
   assert.ok(gateCodeEntry.content.includes('hideAllUpdatesFromForeground: true'))
@@ -602,10 +570,10 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   assert.ok(phoneCodeEntry.content.includes('applyLinweiWechatTool'))
   assert.ok(phoneCodeEntry.content.includes('applyLinweiMomentTool'))
   assert.ok(phoneCodeEntry.content.includes('buildPhoneTurnReminder'))
-  const apptCodeEntry = codeList.find(e => e.comment === '06_[mvu_code] 约定提醒模块')
-  assert.ok(apptCodeEntry.content.includes('applyAppointmentTool'))
-  assert.ok(apptCodeEntry.content.includes('buildAppointmentTurnReminder'))
-  assert.ok(apptCodeEntry.content.includes('buildAppointmentSettlementSection'))
+  const apptCodeEntry = codeList.find(e => e.comment === '06_[mvu_code] 日程安排模块')
+  assert.ok(apptCodeEntry.content.includes('edit'))
+  assert.ok(apptCodeEntry.content.includes('reminder'))
+  assert.ok(apptCodeEntry.content.includes('draft'))
   assert.equal(
     entries.some(e => e.comment === '世界观与四阶段关系设定'),
     false,
@@ -676,6 +644,8 @@ test('兼容旧局兜底：缺少 系统门控 顶层键时控制器安全跳过
     关系: { 好感度: 15, 阶段索引: 1, 关系阶段: '陌生合租', 阶段好感上限: 25 },
   })
   delete legacyBaseline.系统门控
+  delete legacyBaseline.经济
+  delete legacyBaseline.物品去向
   assert.deepEqual(Object.keys(legacyBaseline), ['时空', '生理周期', '关系', '记忆与扩展'])
 
   const res = runControllerTurn({
@@ -1091,7 +1061,7 @@ function makeEngineController() {
 test('真实引擎 mvu-derived-graph.js：零循环依赖、拓扑顺序严格正确、derived 目标自动归入 codeOnly 且省略手写 derive()', () => {
   const ctrl = createLinweiMvuController()
   assert.equal(ctrl.derive, undefined, '全部纯派生变量已迁入声明式 derived DAG，不再需要手写 derive()')
-  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 6)
+  assert.equal(LINWEI_MVU_CLASSIFICATION.codeOnly.length, 5)
   for (const p of Object.keys(LINWEI_MVU_DERIVED)) {
     assert.equal(
       LINWEI_MVU_CLASSIFICATION.codeOnly.includes(p),
@@ -1346,6 +1316,8 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(createLinweiMvuController().hideDirectoryFromForeground, true)
   assert.deepEqual(registeredCtrl.foregroundHidden, [
     '/时空/本轮经过分钟',
+    '/时空/咖啡馆交流',
+    '/物品去向',
     '/关系/当前阶段任务',
   ])
   for (const redundant of ['/生理周期', '/系统门控', '/关系/阶段索引', '/关系/阶段好感上限']) {
@@ -1409,8 +1381,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/时空/主角位置',
     '/时空/林微位置',
     '/关系/好感度',
-    '/关系/林微心境',
-    '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展/当前衣着简述',
   ]
   const expectedDirPaths = [
@@ -1419,9 +1389,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/时空/林微位置',
     '/关系',
     '/关系/好感度',
-    '/关系/林微心境',
     '/记忆与扩展',
-    '/记忆与扩展/关键记忆',
     '/记忆与扩展/预留扩展',
     '/记忆与扩展/预留扩展/当前衣着简述',
   ]
@@ -1487,8 +1455,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     '/生理周期/周期阶段',
     '/系统门控',
     '/系统门控/应当注入时空',
-    '/系统门控/今日好感已涨',
-    '/系统门控/今日好感统计日',
     '/时空/累计天数',
     '/时空/当前时间',
     '/时空/本轮经过分钟',
@@ -1517,7 +1483,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   )
   assert.deepEqual(
     readVariables(chat, { action: 'read', path: '/关系' }, { foregroundPolicy: policy }).entries.map(e => e.path),
-    ['/关系/好感度', '/关系/林微心境'],
+    ['/关系/好感度'],
   )
 
   // 4) 前台变量变更 diff 回灌彻底关闭（0 Token）：即便生活资料与好感度变化也不再回灌 diff
@@ -1527,12 +1493,10 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     生理周期: { 周期天数: 28, 周期阶段: '经前敏感' },
     关系: {
       好感度: 17,
-      林微心境: '放松温和',
       阶段好感上限: 55,
       当前阶段任务: { 好感达标: false, 破冰谈心: true, 咖啡馆偶遇或约会: false, 真诚安抚烦恼: false, 正式告白回应: false },
     },
-    记忆与扩展: { 关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息', '客厅泡热茶聊画稿'] },
-    系统门控: { 距上次时空注入轮数: 1, 今日好感已涨: 2 },
+    系统门控: { 距上次时空注入轮数: 1 },
   })
   const mixedChat = {
     mode: 'story',
@@ -1566,8 +1530,8 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   const forceReq = projectMvuBackgroundRequest(forceFrame)
   const forcePromptText = JSON.stringify(forceReq)
   assert.equal(forcePromptText.includes('系统门控'), false, '/force 后台提示词快照不应暴露 unlisted 的 /系统门控')
-  assert.equal(forcePromptText.includes('今日好感已涨'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感已涨')
-  assert.equal(forcePromptText.includes('今日好感统计日'), false, '/force 后台提示词快照不应暴露 unlisted 计数器 今日好感统计日')
+  assert.equal(forcePromptText.includes('应当注入时空'), false, '/force 后台提示词快照不应暴露 unlisted 的 应当注入时空')
+  assert.equal(forcePromptText.includes('距上次时空注入轮数'), false, '/force 后台提示词快照不应暴露 unlisted 的 距上次时空注入轮数')
   assert.equal(forcePromptText.includes('累计天数'), true, '/force 后台提示词应正常解锁非 unlisted 的 codeOnly 基础变量 累计天数')
 
   const mod = createMvuSettlementModule({
@@ -1583,7 +1547,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     turn: 2,
     messageId: 2,
     swipeId: 0,
-    storyText: '调试改累计天数=4，同时尝试改 unlisted 计数器。',
+    storyText: '调试改累计天数=4，同时尝试改 unlisted 门控字段。',
     currentVariables: { stat_data: makeBaseline() },
     mvuControllers: [engineCtrl],
     mvuVisibility: card.data.extensions.dsh_tavern.mvuVisibility,
@@ -1591,16 +1555,16 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
     submission: {
       operations: [
         { op: 'replace', path: '/stat_data/时空/累计天数', value: 4 },
-        { op: 'replace', path: '/stat_data/系统门控/今日好感已涨', value: 99 },
-        { op: 'replace', path: '/stat_data/系统门控/今日好感统计日', value: 99 },
+        { op: 'replace', path: '/stat_data/系统门控/距上次时空注入轮数', value: 99 },
+        { op: 'replace', path: '/stat_data/系统门控/应当注入时空', value: false },
       ],
     },
   })
   assert.equal(forceUnlistedWrite.variables.stat_data.时空.累计天数, 4)
-  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感已涨, 0, '/force 下 unlisted 计数器 今日好感已涨 不可被后台直改')
-  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.今日好感统计日, 1, '/force 下 unlisted 计数器 今日好感统计日 不可被后台直改')
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.距上次时空注入轮数, 0, '/force 下 unlisted 门控字段 距上次时空注入轮数 不可被后台直改')
+  assert.equal(forceUnlistedWrite.variables.stat_data.系统门控.应当注入时空, true, '/force 下 unlisted 门控字段 应当注入时空 不可被后台直改')
 
-  // 6) 玩家状态栏渲染（status-block.html）与正常后台结算完全不受影响
+  // 6) 玩家状态栏渲染（mvu-plugin/client.js）与正常后台结算完全不受影响
   const displayStat = maskMvuStatDataForDisplay(statData, cardVisibility)
   assert.equal('系统门控' in displayStat, false, 'mvuVisibility unlisted 仅隐藏系统门控')
   assert.equal(displayStat.生理周期.周期天数, 27, '状态栏展示视图完整保留生理周期')
@@ -1609,8 +1573,8 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(displayStat.关系.阶段好感上限, 25, '状态栏展示视图完整保留阶段好感上限')
   assert.equal(displayStat.关系.当前阶段任务.破冰谈心, false, '状态栏展示视图完整保留当前阶段任务')
 
-  const statusHtml = readFileSync(new URL('../mvu/status-block.html', import.meta.url), 'utf8')
-  assert.ok(statusHtml.includes('data.生理周期') && statusHtml.includes('rel.阶段好感上限') && statusHtml.includes('rel.当前阶段任务'))
+  const clientJs = readFileSync(new URL('../mvu-plugin/client.js', import.meta.url), 'utf8')
+  assert.ok(clientJs.includes('data.生理周期') && clientJs.includes('rel.阶段好感上限') && clientJs.includes('rel.当前阶段任务'))
 
   // 无 foregroundPolicy 的后台读取与结算完全不受影响
   assert.equal(readVariables(chat, { action: 'read', path: '/生理周期/周期天数' }).value, 27)
@@ -1642,7 +1606,6 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
   assert.equal(settled.variables.stat_data.时空.当前时间, '12:20')
   assert.equal(settled.variables.stat_data.关系.好感度, 17)
   assert.equal(settled.variables.stat_data.关系.当前阶段任务.破冰谈心, true)
-  assert.equal(settled.variables.stat_data.系统门控.今日好感已涨, 2)
 })
 
 // ==================== 随身手机模块单测 ====================
@@ -1650,7 +1613,7 @@ test('真实引擎最终极简前台隔离（hideDirectoryFromForeground + hideA
 test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结构、无微信引用污染、initvar 与 DAG/作息完全自洽', () => {
   const card = buildMvuCard()
   assert.ok(Array.isArray(card.data.alternate_greetings), 'alternate_greetings 应为数组')
-  assert.equal(card.data.alternate_greetings.length, 2, '应包含第 2 号与第 3 号两条备选开场白')
+  assert.equal(card.data.alternate_greetings.length, 5)
 
   // 默认第 1 号开场白 100% 保持原样且不含 <initvar>
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -1678,7 +1641,8 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
   assert.equal(parsedInit.关系.好感度, 22)
   assert.equal(parsedInit.关系.阶段索引, 1)
   assert.equal(parsedInit.关系.关系阶段, '陌生合租')
-  assert.equal(parsedInit.系统门控.今日好感统计日, 4)
+  assert.equal('今日好感已涨' in parsedInit.系统门控, false)
+  assert.equal('今日好感统计日' in parsedInit.系统门控, false)
   assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted', '完整保留 $meta.visibility')
 
   // 第 2 号开局第 1 轮回微信推进 +2 分钟后，林微仍应留在街角咖啡馆写生，不会因生理期被瞬移回卧室
@@ -1711,7 +1675,7 @@ test('第 2 号备选开场白（午后手机开局）：alternate_greetings 结
 
 test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：无微信引用污染、initvar 与 DAG/阶段/生理期完全自洽', () => {
   const card = buildMvuCard()
-  assert.equal(card.data.alternate_greetings.length, 2)
+  assert.equal(card.data.alternate_greetings.length, 5)
 
   // 校验第 1 号与第 2 号 100% 保持原样
   assert.match(card.data.first_mes, /^正午的阳光洒在客厅布艺沙发上/)
@@ -1721,6 +1685,7 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   assert.equal(alt3, fridayScheduleGreeting)
   assert.doesNotMatch(alt3, />\s*\*\*林微（微信）\*\*[：:]/, '严禁在开场白正文写死微信引用块范例')
   assert.doesNotMatch(fridayScheduleGreetingBody, /林微（微信）|微信[：:]\s*[「“]/, '开场白正文不得出现手写微信对话范例')
+  assert.doesNotMatch(fridayScheduleGreetingBody, /按之前说好的|江边.*散步|一起吃午饭/, '第 3 号开场白正文不应把午饭/散步写成已敲定的预置约定')
 
   const initMatch = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(alt3)
   assert.ok(initMatch, '第 3 号备选开场白末尾应附带 <initvar> 块')
@@ -1742,7 +1707,8 @@ test('第 3 号备选开场白（周五 11:35 · 时空日程约定测试）：�
   assert.equal(parsedInit.关系.阶段索引, 2)
   assert.equal(parsedInit.关系.关系阶段, '渐渐熟络')
   assert.equal(parsedInit.关系.阶段好感上限, 55)
-  assert.equal(parsedInit.系统门控.今日好感统计日, 5)
+  assert.equal('今日好感已涨' in parsedInit.系统门控, false)
+  assert.equal('今日好感统计日' in parsedInit.系统门控, false)
   assert.equal(parsedInit.$meta?.visibility?.['/系统门控'], 'unlisted')
 
   // 跑一轮常规对话（默认 +2 分钟 -> 11:37）校验与 DAG 100% 自洽（不回退为生理期第 3 天）
@@ -1834,7 +1800,7 @@ test('全部开场白 <initvar> 与初始变量递归校验：所有字段均严
     const match = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/i.exec(String(allGreetings[i] || ''))
     if (!match) continue
     const parsed = JSON.parse(match[1])
-    assert.equal(parsed.$meta?.strictSet, true, `[greeting:${i}] $meta.strictSet 必须为 true，防止 2 元素字符串数组（如关键记忆）replace 畸变为二维数组`)
+    assert.equal(parsed.$meta?.strictSet, true, `[greeting:${i}] $meta.strictSet 必须为 true`)
     assertNodeLimits(parsed, `[greeting:${i}]`)
     assert.equal(
       parsed.时空.时段,
@@ -1966,19 +1932,112 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   // 5) 提示词规范校验：01_[mvu_update] 时空与移动 明确说明仅本轮、自动归零、用 set、严禁累加、快进时间差
   const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
   assert.ok(timeRuleEntry)
-  assert.match(timeRuleEntry.content, /仅表示本轮消耗的分钟数/)
+  assert.match(timeRuleEntry.content, /本轮实际消耗的整数分钟数/)
   assert.match(timeRuleEntry.content, /自动归零/)
   assert.match(timeRuleEntry.content, /set/)
   assert.match(timeRuleEntry.content, /严禁累加历史值/)
   assert.match(timeRuleEntry.content, /剧情快进\/时间跳跃/)
   assert.match(timeRuleEntry.content, /真实分钟差/)
-  assert.match(timeRuleEntry.content, /720/)
+  assert.match(timeRuleEntry.content, /非线性流逝/)
+  assert.match(timeRuleEntry.content, /2880/)
+})
+
+test('真实引擎按原始耗时跨夜和跨月结算，开场白暂存字段的 limits 保持兼容', async () => {
+  // 1) 3 个开场白的初始变量与卡片内 <initvar> 均将 /时空/本轮经过分钟 上限设为 2880
+  const expectedLimit = { min: 0, max: 2880, integer: true, clamp: true }
+  assert.deepEqual(initialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  assert.deepEqual(afternoonPhoneInitialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  assert.deepEqual(fridayScheduleInitialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
+
+  const card = buildMvuCard()
+  const initEntry = card.data.character_book.entries.find(e => e.comment === '[initvar]同居女友初始变量')
+  assert.deepEqual(JSON.parse(initEntry.content).时空.$meta.limits.本轮经过分钟, expectedLimit)
+  for (const altGreeting of card.data.alternate_greetings) {
+    const match = /<initvar>\s*([\s\S]*?)\s*<\/initvar>/.exec(altGreeting)
+    assert.ok(match, '备选开场白应包含 <initvar>')
+    const parsed = JSON.parse(match[1])
+    assert.deepEqual(parsed.时空.$meta.limits.本轮经过分钟, expectedLimit)
+  }
+
+  // 2) 从晚上 21:00 自然翻篇至次日下午 14:00（1020 分钟 > 旧上限 720）：不被截断，精确跨天至次日 14:00
+  const nightBase = makeBaseline({
+    时空: { 累计天数: 1, 星期: '周一', 当前时间: '21:00', 本轮经过分钟: 0, 时段: '夜晚' },
+    生理周期: { 周期天数: 27, 周期阶段: '经前敏感' },
+  })
+  const crossOvernight = runControllerTurn({
+    baseline: nightBase,
+    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 1020 }],
+    turn: 12,
+  })
+  assert.equal(crossOvernight.state.时空.累计天数, 2)
+  assert.equal(crossOvernight.state.时空.星期, '周二')
+  assert.equal(crossOvernight.state.时空.当前时间, '14:00')
+  assert.equal(crossOvernight.state.时空.时段, '午后')
+  assert.equal(crossOvernight.state.时空.本轮经过分钟, 0)
+  assert.equal(crossOvernight.state.生理周期.周期天数, 28)
+
+  // 3) 真实 MVU 结算引擎按原始提议推进时间，暂存字段仍归零。
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(),
+  })
+  const baseWithLimits = structuredClone(initialVariables)
+  baseWithLimits.时空.累计天数 = 1
+  baseWithLimits.时空.当前时间 = '21:00'
+  baseWithLimits.时空.时段 = '夜晚'
+
+  const settled1020 = await mod.resumeVariables({
+    operationId: 'op-nonlinear-1020',
+    chatId: 'c-nonlinear-1020',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-nonlinear-1020',
+    turn: 3,
+    messageId: 3,
+    swipeId: 0,
+    storyText: '夜色渐深，两人各自道别休息，转眼到了第二天下午两点。',
+    currentVariables: { stat_data: baseWithLimits },
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 1020 }],
+    },
+  })
+  assert.equal(settled1020.receipt.status, 'updated')
+  assert.equal(settled1020.variables.stat_data.时空.累计天数, 2)
+  assert.equal(settled1020.variables.stat_data.时空.当前时间, '14:00')
+  assert.equal(settled1020.variables.stat_data.时空.时段, '午后')
+  assert.equal(settled1020.variables.stat_data.时空.本轮经过分钟, 0)
+
+  const fastForward = await mod.resumeVariables({
+    operationId: 'op-payroll-fast-forward',
+    chatId: 'c-nonlinear-1020',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-nonlinear-1020',
+    turn: 4,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '转眼已是第七十一天下午两点。',
+    currentVariables: settled1020.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 69 * 1440 }],
+    },
+  })
+  assert.equal(fastForward.receipt.status, 'updated')
+  const updated = fastForward.variables.stat_data
+  assert.equal(updated.时空.累计天数, 71)
+  assert.equal(updated.时空.当前时间, '14:00')
+  assert.equal(updated.时空.本轮经过分钟, 0)
+  assert.equal(updated.经济.余额分, baseWithLimits.经济.余额分 + 4_500_000)
+  assert.deepEqual(updated.经济.工资.lastCredit, { turn: 4, firstMonth: 1, count: 3, calendar: 'gregorian' })
 })
 
 test('彻底移除 /记忆与扩展/最近事件 且保持旧存档向后兼容', () => {
   // 1) 初始变量与第 2 号开场白初始变量均不包含 最近事件
   assert.equal(Object.hasOwn(initialVariables.记忆与扩展, '最近事件'), false)
-  assert.equal(Object.hasOwn(initialVariables.记忆与扩展.$meta.classification, '最近事件'), false)
+  assert.equal(Object.hasOwn(initialVariables.记忆与扩展.$meta?.classification || {}, '最近事件'), false)
   assert.equal(Object.hasOwn(afternoonPhoneInitialVariables.记忆与扩展, '最近事件'), false)
   assert.equal(afternoonPhoneGreeting.includes('最近事件'), false)
 
@@ -2017,31 +2076,34 @@ test('分段回滚回归：同批 mvu_submit_update 其他字段报错触发 seg
   const baseWithLimits = structuredClone(fridayScheduleInitialVariables)
   baseWithLimits.时空.当前时间 = '11:50'
   baseWithLimits.时空.本轮经过分钟 = 0
+  baseWithLimits.记忆与扩展.预留扩展.$meta.limits = {
+    当前衣着简述: { values: [baseWithLimits.记忆与扩展.预留扩展.当前衣着简述, '暖白针织家居服'] },
+  }
 
   const feedbacks = []
   const mod = createMvuSettlementModule({
     model: {
       async run({ onToolCall }) {
-        // Attempt 1: 同时提交 本轮经过分钟=580 与非法枚举 心境="不存在的心境" -> 触发分段回滚
+        // Attempt 1: 同时提交 本轮经过分钟=580 与触发 limits 拒收的字段 -> 触发分段回滚
         const fb1 = JSON.parse(
           await onToolCall({
             name: 'mvu_submit_update',
             arguments: {
               operations: [
                 { op: 'replace', path: '/stat_data/时空/本轮经过分钟', valueJson: '580' },
-                { op: 'replace', path: '/stat_data/关系/林微心境', valueJson: JSON.stringify('不存在的心境') },
+                { op: 'replace', path: '/stat_data/记忆与扩展/预留扩展/当前衣着简述', valueJson: JSON.stringify('不存在的衣着') },
               ],
             },
           }),
         )
         feedbacks.push(fb1)
-        // Attempt 2: 模型按引擎指引仅重交被拒的 林微心境，不再重交 本轮经过分钟
+        // Attempt 2: 模型按引擎指引仅重交被拒字段，不再重交 本轮经过分钟
         const fb2 = JSON.parse(
           await onToolCall({
             name: 'mvu_submit_update',
             arguments: {
               operations: [
-                { op: 'replace', path: '/stat_data/关系/林微心境', valueJson: JSON.stringify('略显无奈') },
+                { op: 'replace', path: '/stat_data/记忆与扩展/预留扩展/当前衣着简述', valueJson: JSON.stringify('暖白针织家居服') },
               ],
             },
           }),
@@ -2081,131 +2143,94 @@ test('分段回滚回归：同批 mvu_submit_update 其他字段报错触发 seg
   assert.deepEqual(settled.receipt.failures, [])
   assert.equal(settled.variables.stat_data.时空.当前时间, '21:30', '11:50 + 580 分钟应精确推进到 21:30，绝不蒸发回退为 +2m')
   assert.equal(settled.variables.stat_data.时空.本轮经过分钟, 0, '推进后本轮经过分钟必须归零')
-  assert.equal(settled.variables.stat_data.关系.林微心境, '略显无奈')
+  assert.equal(settled.variables.stat_data.记忆与扩展.预留扩展.当前衣着简述, '暖白针织家居服')
 })
 
-test('关键记忆数组规范化回归：自动兼容 add/-、insert、单字符串与二维数组并清洗为扁平去重字符串数组（最多 10 条）', async () => {
-  const ctrl = createLinweiMvuController()
+test('彻底移除 /关系/林微心境、/记忆与扩展/关键记忆 与「外出」固定地点，且旧存档兼容不报错', async () => {
+  const card = buildMvuCard()
+  for (const vars of [initialVariables, afternoonPhoneInitialVariables, fridayScheduleInitialVariables]) {
+    assert.equal('林微心境' in vars.关系, false, '/关系/林微心境 应已彻底移除')
+    assert.equal('林微心境' in (vars.关系.$meta?.limits || {}), false, '$meta.limits 不应残留林微心境')
+    assert.equal('林微心境' in (vars.关系.$meta?.classification || {}), false, '$meta.classification 不应残留林微心境')
+    assert.equal('关键记忆' in vars.记忆与扩展, false, '/记忆与扩展/关键记忆 应已彻底移除')
+    assert.equal('主角位置' in (vars.时空.$meta?.limits || {}), false, '/时空/主角位置 不应再有封闭枚举 limits')
+    assert.equal('林微位置' in (vars.时空.$meta?.limits || {}), false, '/时空/林微位置 不应再有封闭枚举 limits')
+    assert.ok(vars.记忆与扩展.预留扩展?.当前衣着简述, '当前衣着简述应保留')
+  }
+  assert.equal(VALID_SCENE_LOCATIONS.includes('外出'), false, 'VALID_SCENE_LOCATIONS 不应包含「外出」')
 
-  // 1) add /stat_data/记忆与扩展/关键记忆/- 与 insert /2 自动合并为合法 replace 扁平数组
-  const base1 = makeBaseline({
+  for (const entry of mvuUpdateEntries) {
+    assert.equal(entry.content.includes('林微心境'), false, `${entry.comment} 不应提及林微心境`)
+    assert.equal(entry.content.includes('关键记忆'), false, `${entry.comment} 不应提及关键记忆`)
+    assert.equal(entry.content.includes('外出'), false, `${entry.comment} 不应提及「外出」地点`)
+  }
+  const outfitRuleEntry = mvuUpdateEntries.find(e => e.comment === '04_[mvu_update] 当前衣着')
+  assert.ok(outfitRuleEntry)
+  assert.match(outfitRuleEntry.content, /当前衣着简述/)
+
+  // 旧存档兼容：stat_data 中仍保留旧版 林微心境 与 关键记忆 字段时，真实结算引擎零报错运行
+  const legacyStat = makeBaseline({
+    关系: { 林微心境: '放松温和' },
     记忆与扩展: {
-      关键记忆: ['记忆1', '记忆2'],
-      预留扩展: { 当前衣着简述: '常服', 待办约定: '无' },
+      关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息'],
+      预留扩展: { 当前衣着简述: '奶白针织开衫' },
     },
   })
-  const modAddInsert = ctrl.modulate({
-    baseline: base1,
-    state: structuredClone(base1),
-    llmOperations: [
-      { op: 'add', path: '/stat_data/记忆与扩展/关键记忆/-', value: '  记忆3  ' },
-      { op: 'insert', path: '/stat_data/记忆与扩展/关键记忆/1', value: '记忆1.5' },
-      { op: 'add', path: '/stat_data/记忆与扩展/关键记忆/-', value: '记忆2' }, // 重复应去重
-      { op: 'add', path: '/stat_data/记忆与扩展/关键记忆/-', value: '   ' }, // 空串应过滤
-    ],
-    toolOperations: [],
-    storyText: '新增重要记忆。',
-  })
-  assert.deepEqual(modAddInsert.operations, [
-    {
-      op: 'replace',
-      path: '/stat_data/记忆与扩展/关键记忆',
-      value: ['记忆1', '记忆1.5', '记忆2', '记忆3'],
-    },
-  ])
-
-  // 2) 二维数组 [["..."], ["...", ["..."]]] 自动拍平 + 超过 10 条截断保留最新 10 条
-  const manyItems = Array.from({ length: 12 }, (_, i) => [`第${i + 1}条记忆`])
-  const modNested = ctrl.modulate({
-    baseline: base1,
-    state: structuredClone(base1),
-    llmOperations: [
-      { op: 'replace', path: '/stat_data/记忆与扩展/关键记忆', value: manyItems },
-    ],
-    toolOperations: [],
-    storyText: '写入嵌套数组。',
-  })
-  assert.equal(modNested.operations.length, 1)
-  assert.equal(modNested.operations[0].op, 'replace')
-  assert.equal(modNested.operations[0].path, '/stat_data/记忆与扩展/关键记忆')
-  assert.deepEqual(
-    modNested.operations[0].value,
-    Array.from({ length: 10 }, (_, i) => `第${i + 3}条记忆`),
-  )
-
-  // 3) 单字符串误写自动追加为扁平数组
-  const modString = ctrl.modulate({
-    baseline: base1,
-    state: structuredClone(base1),
-    llmOperations: [
-      { op: 'replace', path: '/stat_data/记忆与扩展/关键记忆', value: '第5天约好周六去市立美术馆' },
-    ],
-    toolOperations: [],
-    storyText: '单字符串误写。',
-  })
-  assert.deepEqual(modString.operations, [
-    {
-      op: 'replace',
-      path: '/stat_data/记忆与扩展/关键记忆',
-      value: ['记忆1', '记忆2', '第5天约好周六去市立美术馆'],
-    },
-  ])
-
-  // 4) 真实结算引擎端到端验证：add /- 与 本轮经过分钟=25 同批提交一次通过不触发分段回滚
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({
     model: { async run() { throw new Error('unused') } },
     runtime: makeMockSettlementRuntime(),
   })
-  const baseReal = structuredClone(fridayScheduleInitialVariables)
-  const realRes = await mod.resumeVariables({
-    operationId: 'op-keymem-add-dash',
-    chatId: 'c-keymem',
+  const legacyRes = await mod.resumeVariables({
+    operationId: 'op-legacy-mood-mem-compat',
+    chatId: 'c-legacy-mood-mem',
     branchId: 'main',
     basedOnRevision: 1,
-    sessionId: 's-keymem',
+    sessionId: 's-legacy-mood-mem',
     turn: 2,
     messageId: 2,
     swipeId: 0,
-    storyText: '约好周六下午去市立美术馆。',
-    currentVariables: { stat_data: baseReal },
+    storyText: '两人一起去市立美术馆看画展。',
+    currentVariables: { stat_data: legacyStat },
     mvuControllers: [engineCtrl],
     submission: {
       operations: [
-        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 25 },
-        { op: 'add', path: '/stat_data/记忆与扩展/关键记忆/-', value: '第5天约好周六下午14:00去市立美术馆' },
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '市立美术馆' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '市立美术馆' },
       ],
     },
   })
-  assert.equal(realRes.receipt.status, 'updated')
-  assert.deepEqual(realRes.receipt.failures, [])
-  assert.equal(realRes.variables.stat_data.时空.当前时间, '12:00')
-  assert.equal(realRes.variables.stat_data.时空.本轮经过分钟, 0)
-  assert.ok(
-    realRes.variables.stat_data.记忆与扩展.关键记忆.includes('第5天约好周六下午14:00去市立美术馆'),
-    '关键记忆 add /- 应平滑落地为扁平字符串数组',
-  )
-  assert.ok(
-    realRes.variables.stat_data.记忆与扩展.关键记忆.every(item => typeof item === 'string'),
-    '关键记忆元素必须全为字符串，绝不出现二维数组',
-  )
+  assert.equal(legacyRes.receipt.status, 'updated')
+  assert.deepEqual(legacyRes.receipt.failures, [])
+  assert.equal(legacyRes.variables.stat_data.时空.当前时间, '12:30')
+  assert.equal(legacyRes.variables.stat_data.时空.主角位置, '市立美术馆')
+  assert.equal(legacyRes.variables.stat_data.时空.林微位置, '市立美术馆')
+  assert.equal(legacyRes.variables.stat_data.时空.林微在场状态, '同处一室')
 
-  // 5) 提示词规范校验：04_[mvu_update] 明确给出 replace 扁平字符串数组示例
-  const memRuleEntry = mvuUpdateEntries.find(e => e.comment === '04_[mvu_update] 记忆与衣着')
-  assert.ok(memRuleEntry)
-  assert.match(memRuleEntry.content, /replace/)
-  assert.match(memRuleEntry.content, /扁平字符串数组/)
-  assert.match(memRuleEntry.content, /勿用 add \/ -/)
+  // 确认世界书 [initvar] 与两个备选开场白 <initvar> 均不含已删除字段
+  const initEntry = card.data.character_book.entries.find(e => e.comment === '[initvar]同居女友初始变量')
+  assert.ok(initEntry)
+  assert.equal(initEntry.content.includes('林微心境'), false)
+  assert.equal(initEntry.content.includes('关键记忆'), false)
+  assert.equal(initEntry.content.includes('"外出"'), false)
+  for (const g of card.data.alternate_greetings) {
+    assert.equal(g.includes('林微心境'), false)
+    assert.equal(g.includes('关键记忆'), false)
+    assert.equal(g.includes('"外出"'), false)
+  }
 })
 
-test('角色描述与全局场景回归：固定男主「陈言」、不含 {{user}} 替换冲突病句，且清空卡片级 scenario', () => {
+test('角色描述与全局场景回归：固定男主「陈言」、保留玩家选择、不含 {{user}} 替换冲突病句，且清空卡片级 scenario', () => {
   const card = buildMvuCard()
   const desc = card.data.description
   assert.match(desc, /玩家扮演男主角「陈言」/)
-  assert.match(desc, /不得代替玩家（陈言）发言/)
+  assert.match(desc, /陈言的发言与行动由玩家决定/)
   assert.doesNotMatch(desc, /\{\{user\}\}\s*扮演/, '禁止出现 {{user}} 扮演，避免替换为默认「你」后与前文冲突')
   assert.doesNotMatch(desc, /代替\s*\{\{user\}\}/, '禁止出现代替{{user}}，避免替换为默认「你」后语义冲突')
-  assert.doesNotMatch(JSON.stringify(card), /\{\{user\}\}/, '卡片产物中不应残留易与「你」冲突的 {{user}} 模板')
+  const { mes_example, ...cardFields } = card.data
+  assert.doesNotMatch(JSON.stringify(cardFields), /\{\{user\}\}/, '玩家占位符仅用于示例对话的发言者标签')
+  assert.match(mes_example, /^<START>\n\{\{user\}\}: /)
   assert.equal(card.data.scenario, '', '卡片级 scenario 应清空，避免覆盖开场 2/3 的多日时空设定')
 })
 
@@ -2218,6 +2243,8 @@ test('全量变量精简审计回归：8 个冗余/过时变量与空壳 /日程
     assert.equal('待办约定' in vars.记忆与扩展.预留扩展, false, '/记忆与扩展/预留扩展/待办约定 应已移除')
     assert.equal('时空注入计数' in vars.系统门控, false, '/系统门控/时空注入计数 应已移除')
     assert.equal('应当注入日程' in vars.系统门控, false, '/系统门控/应当注入日程 应已移除')
+    assert.equal('今日好感已涨' in vars.系统门控, false, '/系统门控/今日好感已涨 应已移除')
+    assert.equal('今日好感统计日' in vars.系统门控, false, '/系统门控/今日好感统计日 应已移除')
   }
 
   // 旧存档兼容：包含已被删的旧字段时，运行 tick + derived DAG + worldbookGate 均不报错
@@ -2347,10 +2374,210 @@ test('真实引擎旧存档无缝迁移回归：旧 stat_data 缺少 /时空/林
   )
 })
 
-test('系统后指令 post_history_instructions 包含推进关系亲密发展的自然引导并保留既有约束', () => {
+test('系统后指令 post_history_instructions 保留选择空间', () => {
   const card = buildMvuCard()
-  const phi = card.data.post_history_instructions
-  assert.ok(phi.includes('制造合理且自然的机会，推进两人关系亲密发展。'))
-  assert.ok(phi.includes('只输出纯文字剧情正文'))
-  assert.ok(phi.includes('严格遵守当前时空、林微在场状态、关系阶段与生理体感'))
+  assert.match(card.data.post_history_instructions, /陈言说什么、去哪里和做什么由玩家决定/)
+  assert.match(card.data.post_history_instructions, /按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。/)
+})
+
+test('位置同义词归一化（normalizeSceneLocation / normalizeLocationOperations）：口语简称安全映射，常用地标与列表外真实新地名原样保留', () => {
+  // 1) 所有常用地标保持原样，且不包含「外出」
+  assert.equal(VALID_SCENE_LOCATIONS.includes('外出'), false)
+  for (const loc of VALID_SCENE_LOCATIONS) {
+    assert.equal(normalizeSceneLocation(loc), loc)
+  }
+  assert.equal(normalizeSceneLocation(' 街角咖啡馆 '), '街角咖啡馆')
+
+  // 2) 口语同义词/模糊简称映射
+  const aliasCases = [
+    ['咖啡屋', '街角咖啡馆'],
+    ['咖啡店', '街角咖啡馆'],
+    ['街角咖啡', '街角咖啡馆'],
+    ['楼下咖啡馆', '街角咖啡馆'],
+    ['便利店', '街区商店'],
+    ['超市', '街区商店'],
+    ['楼下商店', '街区商店'],
+    ['游乐场', '晚风游乐场'],
+    ['游乐园', '晚风游乐场'],
+    ['摩天轮', '晚风游乐场'],
+    ['厨房', '开放厨房'],
+    ['办公室', '公司'],
+    ['工位', '公司'],
+    ['卫生间', '洗手间'],
+    ['淋浴间', '浴室'],
+    ['林微房间', '林微卧室'],
+    ['陈言卧室', '我的卧室'],
+    ['画架旁', '客厅画架'],
+    ['客厅', '客厅沙发'],
+  ]
+  for (const [input, expected] of aliasCases) {
+    assert.equal(normalizeSceneLocation(input), expected, `${input} 应归一化为 ${expected}`)
+  }
+
+  // 3) 常用地标之外的真实新地名原样保留（仅去首尾空白），不强行归类为「外出」
+  assert.equal(normalizeSceneLocation('市立美术馆'), '市立美术馆')
+  assert.equal(normalizeSceneLocation(' 江边 '), '江边')
+  assert.equal(normalizeSceneLocation('火锅店'), '火锅店')
+
+  // 4) normalizeLocationOperations 仅转换位置路径，且记录 signals
+  const res = normalizeLocationOperations({
+    operations: [
+      { op: 'replace', path: '/stat_data/时空/主角位置', value: '工位' },
+      { op: 'replace', path: '/stat_data/时空/林微位置', value: '咖啡屋' },
+      { op: 'replace', path: '/stat_data/记忆与扩展/预留扩展/当前衣着简述', value: '米白针织衫' },
+    ],
+  })
+  assert.equal(res.operations[0].value, '公司')
+  assert.equal(res.operations[1].value, '街角咖啡馆')
+  assert.equal(res.operations[2].value, '米白针织衫')
+  assert.equal(res.signals.length, 2)
+})
+
+test('真实 MVU 结算回归：口语位置名归一化生效、自由真实新地名（市立美术馆/江边）顺利落盘并正确推导在场状态', async () => {
+  const appliedLog = []
+  const engineCtrl = makeEngineController()
+  const mod = createMvuSettlementModule({
+    model: { async run() { throw new Error('unused') } },
+    runtime: makeMockSettlementRuntime(appliedLog, { strictReplace: true }),
+  })
+  const limits = validateMvuLimits(initialVariables).normalized
+
+  // 1) 主角去「工位」、林微去「咖啡屋」→ 归一化为「公司」与「街角咖啡馆」，零报错 updated
+  const base1 = makeBaseline({
+    时空: { 累计天数: 5, 星期: '周五', 当前时间: '11:50', 时段: '午后', 主角位置: '开放厨房', 林微位置: '开放厨房', 林微在场状态: '同处一室' },
+    关系: { 好感度: 29, 阶段索引: 2, 关系阶段: '渐渐熟络', 阶段好感上限: 55 },
+  })
+  const res1 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-1',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 1,
+    sessionId: 's-loc-alias',
+    turn: 2,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '午饭后陈言去公司上班，林微背着画袋去街角咖啡屋写生。',
+    currentVariables: { stat_data: base1 },
+    variableLimits: limits,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 70 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '工位' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '咖啡屋' },
+      ],
+    },
+  })
+  assert.equal(res1.receipt.status, 'updated')
+  assert.equal(res1.receipt.failures?.length || 0, 0)
+  assert.equal(res1.variables.stat_data.时空.主角位置, '公司')
+  assert.equal(res1.variables.stat_data.时空.林微位置, '街角咖啡馆')
+  assert.equal(res1.variables.stat_data.时空.林微在场状态, '各自独处')
+
+  // 2) 双方在「咖啡店」/「街角咖啡」同处一室 → 均归一化为「街角咖啡馆」并自动达成硬任务 咖啡馆偶遇或约会
+  const res2 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-2',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-loc-alias',
+    turn: 3,
+    messageId: 6,
+    swipeId: 0,
+    storyText: '下班后陈言顺路拐进咖啡店，在窗边坐到林微对面。',
+    currentVariables: res1.variables,
+    variableLimits: limits,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 20 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '咖啡店' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '街角咖啡' },
+      ],
+    },
+  })
+  assert.equal(res2.receipt.status, 'updated')
+  assert.equal(res2.receipt.failures?.length || 0, 0)
+  assert.equal(res2.variables.stat_data.时空.主角位置, '街角咖啡馆')
+  assert.equal(res2.variables.stat_data.时空.林微位置, '街角咖啡馆')
+  assert.equal(res2.variables.stat_data.时空.林微在场状态, '同处一室')
+  assert.equal(res2.variables.stat_data.关系.当前阶段任务.咖啡馆偶遇或约会, true)
+
+  // 3) 前往常用地标之外的真实新地名（如市立美术馆、江边），通过 limits 校验并原样落盘
+  const res3 = await mod.resumeVariables({
+    operationId: 'op-loc-alias-3',
+    chatId: 'chat-loc-alias',
+    branchId: 'main',
+    basedOnRevision: 3,
+    sessionId: 's-loc-alias',
+    turn: 4,
+    messageId: 8,
+    swipeId: 0,
+    storyText: '两人打车去市立美术馆看秋季插画展。',
+    currentVariables: res2.variables,
+    variableLimits: limits,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [
+        { op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 30 },
+        { op: 'replace', path: '/stat_data/时空/主角位置', value: '市立美术馆' },
+        { op: 'replace', path: '/stat_data/时空/林微位置', value: '市立美术馆' },
+      ],
+    },
+  })
+  assert.equal(res3.receipt.status, 'updated')
+  assert.equal(res3.receipt.failures?.length || 0, 0)
+  assert.equal(res3.variables.stat_data.时空.主角位置, '市立美术馆')
+  assert.equal(res3.variables.stat_data.时空.林微位置, '市立美术馆')
+  assert.equal(res3.variables.stat_data.时空.林微在场状态, '同处一室')
+
+  // 4) 01_[mvu_update] 提示词规范校验：优先使用常用地标名，新地点直接填写简短真实地名，不再包含「外出」
+  const timeRuleEntry = mvuUpdateEntries.find(e => e.comment === '01_[mvu_update] 时空与移动')
+  assert.ok(timeRuleEntry)
+  assert.match(timeRuleEntry.content, /优先使用常用地标名/)
+  assert.match(timeRuleEntry.content, /咖啡馆\/咖啡屋\/写生/)
+  assert.match(timeRuleEntry.content, /街角咖啡馆/)
+  assert.match(timeRuleEntry.content, /真实地名/)
+  assert.equal(timeRuleEntry.content.includes('外出'), false)
+})
+
+test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌生期', () => {
+  const rawText = buildMvuCard().data.alternate_greetings[2]
+  const [text, init] = rawText.split('<initvar>')
+  const statData = JSON.parse(init.split('</initvar>')[0])
+  assert.match(text, /^\[日程测试\] 周五傍晚·玄关的纸箱/)
+  for (const input of [{ openingId: 'alternate:2' }, { greetingIndex: 3 }, { swipeId: 3 }, { text }, { rawText }, { statData }]) {
+    assert.equal(detectLinweiOpeningPreset(input), 'friday-box')
+  }
+  const { $meta, ...time } = statData.时空
+  assert.deepEqual(time, {
+    累计天数: 5, 星期: '周五', 当前时间: '17:50', 本轮经过分钟: 0, 咖啡馆交流: '', 时段: '傍晚',
+    主角位置: '玄关', 林微位置: '玄关', 林微在场状态: '同处一室',
+  })
+  assert.deepEqual(statData.关系, initialVariables.关系)
+  assert.equal(statData.关系.阶段索引, 1)
+  assert.equal(initialVariables.时空.累计天数, 1)
+})
+
+test('第 5、6 个开场沿用原有周五时空和序号，新局只有初始可用余额', () => {
+  const card = buildMvuCard().data
+  const greetings = card.alternate_greetings
+  const init = i => JSON.parse(greetings[i].match(/<initvar>([\s\S]+?)<\/initvar>/)[1])
+  assert.match(greetings[2], /^\[日程测试\]/)
+  assert.match(greetings[4], /午饭前的厨房/)
+  const primary = JSON.parse(card.character_book.entries[0].content)
+  for (const stat of [primary, ...greetings.map((_, i) => init(i))]) {
+    assert.equal(stat.经济.余额分, 50_000_000)
+    assert.equal(stat.经济.交易, undefined)
+  }
+  assert.equal(detectLinweiOpeningPreset({ text: '[炒币测试] 午饭前的五百块' }), 'friday-schedule')
+  for (const [i, original, title, clock] of [[3,2,'[日程测试]','17:50'],[4,1,'[合租日常]','11:35']]) {
+    assert.ok(greetings[i].startsWith(title))
+    const stat = init(i)
+    assert.deepEqual(stat, init(original))
+    assert.equal(stat.时空.当前时间, clock)
+    const preset = detectLinweiOpeningPreset({ text:greetings[original] })
+    for (const choice of [{ text:greetings[i] },{ greetingIndex:i+1 },{ openingId:'alternate:'+i }])
+      assert.equal(detectLinweiOpeningPreset(choice), preset)
+  }
 })

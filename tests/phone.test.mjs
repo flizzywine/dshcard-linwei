@@ -26,6 +26,7 @@ import {
   buildInlineAnchorFromPrefix,
   buildWechatMediaItem,
   buildMomentMediaItem,
+  projectPhoneStateFromBranch,
 } from '../mvu-plugin/phone.mjs'
 import * as linweiPlugin from '../mvu-plugin/index.mjs'
 import {
@@ -37,7 +38,7 @@ import {
 } from '../mvu/card-source.mjs'
 import { makeBaseline } from './helpers.mjs'
 
-test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已读回执、phone_moment post/like/comment 及洗浴/入睡护栏', () => {
+test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已读回执、phone_moment post/like/comment（无洗浴/入睡硬拦截）', () => {
   const init = createInitialPhoneState()
   assert.equal(init.messages.length, 0)
   assert.ok(init.moments.length >= 2, '开局应自带 1~2 条贴合人设的初始朋友圈')
@@ -45,28 +46,25 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
 
   const awakeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 星期: '周二', 当前时间: '15:10', 主角位置: '公司', 林微位置: '街角咖啡馆' },
-      日程: { 林微在场状态: '各自独处' },
+      时空: { 累计天数: 2, 星期: '周二', 当前时间: '15:10', 主角位置: '公司', 林微位置: '街角咖啡馆', 林微在场状态: '各自独处' },
     }),
   })
   assert.equal(awakeCtx.gameTime, '第2天 15:10')
-  assert.equal(awakeCtx.online, true)
-  assert.equal(awakeCtx.unavailableReason, '')
+  assert.equal(awakeCtx.presence, '各自独处')
 
-  // 玩家清醒时发微信：写入记录并返回主对话自然文本
+  // 玩家发微信：写入记录并返回主对话自然文本
   const sent = applyPlayerWechatMessage(init, { text: '下午画稿还顺利吗？' }, awakeCtx)
   assert.equal(sent.ok, true)
-  assert.equal(sent.held, false)
   assert.equal(sent.triggerMainChat, true)
   assert.ok(sent.mainChatText.includes('下午画稿还顺利吗？'))
   assert.equal(sent.state.messages[0].status, 'unread')
 
-  // 林微通过 phone_wechat 连发两条回复，自动附带游戏时间并把陈言未读标为已读
+  // 林微通过 phone_wechat 连发两条回复，不附带游戏时间并把陈言未读标为已读
   const reply1 = applyLinweiWechatTool(sent.state, { text: '刚改完一版草图', emoji: '☕' }, awakeCtx)
   assert.equal(reply1.ok, true)
   assert.equal(reply1.markedReadCount, 1)
   assert.equal(reply1.state.messages[0].status, 'read')
-  assert.equal(reply1.state.messages[1].gameTime, '第2天 15:10')
+  for (const message of [sent.message, ...reply1.state.messages]) assertUntagged(message)
   assert.equal(reply1.state.messages[1].emoji, '☕')
   assert.equal(reply1.state.unreadFromLinwei, 1)
 
@@ -102,74 +100,61 @@ test('随身手机纯逻辑：初始朋友圈种子、phone_wechat 连发与已�
   assert.equal(commented.moment.comments.length, 1)
   assert.equal(commented.moment.comments[0].authorName, '林微')
 
-  // 洗浴中 / 已入睡护栏：默认拦截工具调用，不产生脏数据
-  const bathCtx = extractLinweiPhoneContext({
+  // 深夜/洗浴不再硬拦截工具调用，完全交由前台 AI 按剧情自然决定
+  const lateNightCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '21:55', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
     }),
   })
-  const blockedWechat = applyLinweiWechatTool(commented.state, { text: '洗澡时偷回' }, bathCtx)
-  assert.equal(blockedWechat.ok, false)
-  assert.equal(blockedWechat.blocked, true)
-  assert.equal(blockedWechat.state.messages.length, commented.state.messages.length)
+  const lateWechat = applyLinweiWechatTool(commented.state, { text: '还没睡呢，刚才在看画稿' }, lateNightCtx)
+  assert.equal(lateWechat.ok, true)
+  assert.equal(lateWechat.state.messages.length, commented.state.messages.length + 1)
 
-  const sleepCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 2, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
-    }),
-  })
-  const blockedMoment = applyLinweiMomentTool(commented.state, { action: 'post', text: '梦游发圈' }, sleepCtx)
-  assert.equal(blockedMoment.ok, false)
-  assert.equal(blockedMoment.blocked, true)
-  assert.equal(blockedMoment.state.moments.length, commented.state.moments.length)
+  const lateMoment = applyLinweiMomentTool(lateWechat.state, { action: 'post', text: '深夜灵感突然冒出来' }, lateNightCtx)
+  assert.equal(lateMoment.ok, true)
+  assert.equal(lateMoment.state.moments.length, lateWechat.state.moments.length + 1)
 })
 
-test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection 按需唤醒', () => {
+test('随身手机：深夜 00:30 发微信直通主对话（无离线滞留）、点赞 Fast Path 与 turnSection 按需提醒', () => {
   const init = createInitialPhoneState()
-  const bathCtx = extractLinweiPhoneContext({
+  const lateNightCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
+      时空: { 累计天数: 2, 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
     }),
   })
 
-  // 洗浴中发微信：0 Token 扣押，标 unread + heldReason，不触发主对话
-  const held = applyPlayerWechatMessage(init, { text: '洗完澡记得喝杯温水' }, bathCtx)
-  assert.equal(held.ok, true)
-  assert.equal(held.held, true)
-  assert.equal(held.heldReason, '洗浴中')
-  assert.equal(held.triggerMainChat, false)
-  assert.ok(held.notice.includes('正在洗澡'))
-  assert.equal(held.state.messages[0].status, 'unread')
-
-  // 洗浴中 turnSection 必须 0 Token 静默
-  assert.equal(buildPhoneTurnReminder(held.state, bathCtx), '')
+  // 深夜 00:30 发微信：直接进入主对话，不再离线滞留
+  const sentLate = applyPlayerWechatMessage(init, { text: '睡了吗？明天早上记得带伞' }, lateNightCtx)
+  assert.equal(sentLate.ok, true)
+  assert.equal(sentLate.triggerMainChat, true, '深夜 00:30 发微信应直接进入主对话')
+  assert.equal(sentLate.mainChatText, '[手机微信] 我给林微发了条微信：「睡了吗？明天早上记得带伞」')
+  assert.equal(sentLate.state.messages[0].status, 'unread')
 
   // 朋友圈一键点赞 / 取消赞：0 Token Fast Path
-  const targetId = held.state.moments[0].id
-  const likeOn = applyPlayerMomentAction(held.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  const targetId = sentLate.state.moments[0].id
+  const likeOn = applyPlayerMomentAction(sentLate.state, { action: 'toggle_like', momentId: targetId }, lateNightCtx)
   assert.equal(likeOn.ok, true)
   assert.equal(likeOn.liked, true)
   assert.equal(likeOn.triggerMainChat, false)
   assert.ok(likeOn.moment.likes.includes('陈言'))
 
-  const likeOff = applyPlayerMomentAction(likeOn.state, { action: 'toggle_like', momentId: targetId }, bathCtx)
+  const likeOff = applyPlayerMomentAction(likeOn.state, { action: 'toggle_like', momentId: targetId }, lateNightCtx)
   assert.equal(likeOff.ok, true)
   assert.equal(likeOff.liked, false)
   assert.equal(likeOff.triggerMainChat, false)
   assert.equal(likeOff.moment.likes.includes('陈言'), false)
 
-  // 洗浴中发朋友圈：记录为 seenByLinwei: false，不触发主对话
-  const postWhileBath = applyPlayerMomentAction(
+  // 深夜发朋友圈（syncToChat: true）：直接进入主对话，不再扣押
+  const postLate = applyPlayerMomentAction(
     likeOff.state,
     { action: 'post', text: '煮了热牛奶放在茶几上', location: '客厅沙发', syncToChat: true },
-    bathCtx,
+    lateNightCtx,
   )
-  assert.equal(postWhileBath.ok, true)
-  assert.equal(postWhileBath.held, true)
-  assert.equal(postWhileBath.triggerMainChat, false)
-  assert.equal(postWhileBath.moment.seenByLinwei, false)
+  assert.equal(postLate.ok, true)
+  assert.equal(postLate.triggerMainChat, true)
+  assert.equal(postLate.moment.seenByLinwei, false)
 
-  // 林微洗完澡/醒来后：turnSection 精准提醒未读微信与未查看朋友圈
+  // turnSection 精准提醒未读微信与未查看朋友圈
   const awakeCtx = extractLinweiPhoneContext({
     stat_data: makeBaseline({
       时空: { 累计天数: 2, 当前时间: '07:30', 主角位置: '开放厨房', 林微位置: '开放厨房' },
@@ -177,16 +162,15 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
       系统门控: { 应当注入时空: false, 应当注入日程: false },
     }),
   })
-  const reminder = buildPhoneTurnReminder(postWhileBath.state, awakeCtx)
-  assert.ok(reminder.includes('洗完澡记得喝杯温水'))
-  assert.ok(reminder.includes('发于林微洗浴中时'))
-  assert.ok(reminder.includes(postWhileBath.moment.id))
+  const reminder = buildPhoneTurnReminder(postLate.state, awakeCtx)
+  assert.ok(reminder.includes('睡了吗？明天早上记得带伞'))
+  assert.ok(reminder.includes(postLate.moment.id))
 
   // 林微回复微信并给陈言朋友圈点赞后，turnSection 恢复 0 Token 静默
-  const afterWechat = applyLinweiWechatTool(postWhileBath.state, { text: '早安，昨晚的温水看到了' }, awakeCtx)
+  const afterWechat = applyLinweiWechatTool(postLate.state, { text: '早安，昨晚的提醒看到了' }, awakeCtx)
   const afterLike = applyLinweiMomentTool(
     afterWechat.state,
-    { action: 'like', momentId: postWhileBath.moment.id },
+    { action: 'like', momentId: postLate.moment.id },
     awakeCtx,
   )
   assert.equal(buildPhoneTurnReminder(afterLike.state, awakeCtx), '')
@@ -200,7 +184,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.ok(wechatModePrompt.includes('1~3 句简短的现场动作、神态或场景续写'))
   assert.equal(wechatModePrompt.includes('不写多余环境描写或故事剧情推进'), false, '不应再死板禁止场景衔接描写')
   assert.ok(wechatModePrompt.includes('严禁在正文里手写复述'))
-  assert.ok(wechatModePrompt.includes('自动把你通过 `phone_wechat` 发出的每一条微信消息与拍立得照片'))
+  assert.ok(wechatModePrompt.includes('自动把你通过 `phone_wechat` 发出的每一条微信消息与照片'))
   assert.equal(wechatModePrompt.includes('Markdown 引用块'), false, '不应再要求模型手写 Markdown 引用块复述微信')
   assert.equal(wechatModePrompt.includes('> **林微**（微信）'), false, '不应再包含 > **林微**（微信）正文复述示例')
   assert.equal(wechatModePrompt.includes('📱 林微回复了微信。'), false, '不应再要求输出机械的「📱 林微回复了微信。」占位')
@@ -225,329 +209,7 @@ test('随身手机 0 Token 扣押、点赞 Fast Path 与醒来后 turnSection �
   assert.ok(momentModePrompt.includes('分支 B'))
 })
 
-test('随身手机宿主集成：registerTool / handle / saveTurnData 时间线回退快照恢复 / publishState 实时推送', async () => {
-  const registeredTools = new Map()
-  const registeredHandles = new Map()
-  const turnSections = []
-  const listeners = new Map()
-  const settledListeners = []
-  const timelineListeners = []
-  const published = []
-
-  // 模拟宿主按轮快照库（带 textVersion / timeline 切换）
-  let currentTurn = 1
-  let generating = false
-  const turnKeys = new Map([[1, 'v1']])
-  const turnVars = new Map([
-    [
-      1,
-      {
-        stat_data: makeBaseline({
-          时空: { 累计天数: 1, 当前时间: '14:00', 主角位置: '公司', 林微位置: '街角咖啡馆' },
-          日程: { 林微在场状态: '各自独处' },
-        }),
-      },
-    ],
-  ])
-  const turnDataStore = new Map() // `${turn}:${key}` -> data
-  let gameDataStore = null
-
-  const mockTavern = {
-    registerMvuController() {},
-    registerWorldbookGate() {},
-    registerTool(spec) {
-      registeredTools.set(spec.name, spec)
-    },
-    turnSection(spec) {
-      turnSections.push(spec)
-    },
-    handle(name, fn) {
-      registeredHandles.set(name, fn)
-    },
-    on(event, fn) {
-      listeners.set(event, fn)
-    },
-    onTurnSettled(fn) {
-      settledListeners.push(fn)
-    },
-    onTimelineChanged(fn) {
-      timelineListeners.push(fn)
-    },
-    onGameRemoved() {},
-    async getTurnState() {
-      return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) || null, generating, settling: false }
-    },
-    async getTurn({ turn }) {
-      const vars = turnVars.get(turn)
-      return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
-    },
-    async saveTurnData({ turn, textVersion, data }) {
-      const key = turnKeys.get(turn)
-      if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
-      if (textVersion && textVersion !== key) throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
-      turnDataStore.set(`${turn}:${key}`, structuredClone(data))
-      return { turn, textVersion: key }
-    },
-    async readTurnData({ turn }) {
-      for (let t = turn; t >= 1; t -= 1) {
-        const key = turnKeys.get(t)
-        const hit = key ? turnDataStore.get(`${t}:${key}`) : null
-        if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
-      }
-      return null
-    },
-    async saveGameData({ data }) {
-      gameDataStore = structuredClone(data)
-    },
-    async readGameData() {
-      return structuredClone(gameDataStore)
-    },
-    async publishState(payload) {
-      published.push(payload)
-    },
-  }
-
-  linweiPlugin.apply({ tavern: mockTavern })
-
-  assert.ok(registeredTools.has('phone_wechat'), '应注册前台工具 phone_wechat')
-  assert.ok(registeredTools.has('phone_moment'), '应注册前台工具 phone_moment')
-  assert.deepEqual(registeredTools.get('phone_wechat').modes, ['play', 'story'])
-  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:state'))
-  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:wechat-send'))
-  assert.ok(registeredHandles.has('linwei-mvu-controller/phone:moment-like'))
-  assert.equal(turnSections.length, 2)
-  assert.ok(turnSections.some(s => s.name === 'linwei-phone-inbox'))
-  assert.ok(turnSections.some(s => s.name === 'linwei-appointments-reminder'))
-
-  const gameId = 'game_phone_test'
-  // Turn 1: 玩家发微信
-  const sendRes = await registeredHandles.get('linwei-mvu-controller/phone:wechat-send')({
-    gameId,
-    text: '在咖啡馆画画吗？',
-  })
-  assert.equal(sendRes.triggerMainChat, true)
-  assert.equal(sendRes.phone.messages.length, 1)
-
-  // turnSection 收到 [手机微信] 输入时注入二选一分支指令 + 未读提醒
-  const secWechat = await turnSections[0].text({ gameId, turn: 1, input: sendRes.mainChatText })
-  assert.ok(secWechat.includes('二选一分支指令'))
-  assert.ok(secWechat.includes('在咖啡馆画画吗？'))
-
-  // Turn 2: 前台流式生成期间调用 phone_wechat（挂起缓冲 + 立刻 publishState）
-  generating = true
-  const toolResRaw = await registeredTools.get('phone_wechat').execute(
-    { text: '嗯，靠窗位置光线很好', emoji: '☀️' },
-    { agent: { session: { id: gameId } } },
-  )
-  const toolRes = JSON.parse(toolResRaw)
-  assert.equal(toolRes.ok, true)
-  assert.equal(toolRes.markedReadCount, 1)
-  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'phone_wechat'))
-
-  // Turn 2 结算：写入 turn 2 快照
-  generating = false
-  currentTurn = 2
-  turnKeys.set(2, 'v2')
-  turnVars.set(2, turnVars.get(1))
-  for (const fn of settledListeners) {
-    await fn({ gameId, turn: 2, textVersion: 'v2', variables: turnVars.get(2) })
-  }
-
-  const stateAtTurn2 = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId, turn: 2 })
-  assert.equal(stateAtTurn2.phone.messages.length, 2)
-  assert.equal(stateAtTurn2.isLatest, true)
-  assert.equal(stateAtTurn2.latestTurn, 2)
-  assert.equal(stateAtTurn2.statData.时空.当前时间, '14:00')
-
-  // 历史轮次读取（turn=1 < latestTurn=2）标记 isLatest: false，且第 1 轮尚未污染任何第 2 轮手机消息
-  const histState = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId, turn: 1 })
-  assert.equal(histState.isLatest, false)
-  assert.equal(histState.phone.messages.length, 0)
-
-  // 剧情回退到 Turn 1（story-rewound）：第 2 轮的玩家发微信与林微回复一并随时间线干净消失
-  currentTurn = 1
-  turnKeys.delete(2)
-  listeners.get('story-rewound')?.({ gameId })
-  // 等待异步 invalidate 完成
-  await new Promise(resolve => setTimeout(resolve, 10))
-
-  const stateAfterRewind = await registeredHandles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(stateAfterRewind.phone.messages.length, 0, '回退到第 1 轮后，第 2 轮玩家与林微微信应一并清空回到初始态')
-})
-
-test('随身手机持久化回归：前台生成中调 phone_wechat → 生成结束/结算窗口期读 phone:state → turn-settled → 插件冷重启不丢失，且回退可还原', async () => {
-  // 模拟宿主持久化磁盘存储（跨插件热重载/冷重启持久存在）
-  const turnDataStore = new Map() // `${turn}:${key}` -> data
-  let gameDataStore = null
-
-  let currentTurn = 3
-  let generating = false
-  let settling = false
-  let settled = true
-  const turnKeys = new Map([[3, 'v3']])
-  const turnVars = new Map([
-    [
-      3,
-      {
-        stat_data: makeBaseline({
-          时空: { 累计天数: 1, 当前时间: '12:15', 主角位置: '客厅画架', 林微位置: '客厅画架' },
-          日程: { 林微在场状态: '同处一室' },
-        }),
-      },
-    ],
-  ])
-
-  function mountPluginInstance() {
-    const tools = new Map()
-    const handles = new Map()
-    const listeners = new Map()
-    const settledHandlers = []
-    const mockTavern = {
-      registerMvuController() {},
-      registerWorldbookGate() {},
-      registerTool(spec) {
-        tools.set(spec.name, spec)
-      },
-      turnSection() {},
-      handle(name, fn) {
-        handles.set(name, fn)
-      },
-      on(event, fn) {
-        listeners.set(event, fn)
-      },
-      onTurnSettled(fn) {
-        settledHandlers.push(fn)
-      },
-      onTimelineChanged() {},
-      onGameRemoved() {},
-      async getTurnState() {
-        return {
-          turn: currentTurn,
-          textVersion: turnKeys.get(currentTurn) || null,
-          generating,
-          settling,
-          settled,
-        }
-      },
-      async getTurn({ turn }) {
-        const vars = turnVars.get(turn)
-        return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
-      },
-      async saveTurnData({ turn, textVersion, data }) {
-        const key = turnKeys.get(turn)
-        if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
-        if (textVersion && textVersion !== key) {
-          throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
-        }
-        turnDataStore.set(`${turn}:${key}`, structuredClone(data))
-        return { turn, textVersion: key }
-      },
-      async readTurnData({ turn }) {
-        for (let t = turn; t >= 1; t -= 1) {
-          const key = turnKeys.get(t)
-          const hit = key ? turnDataStore.get(`${t}:${key}`) : null
-          if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
-        }
-        return null
-      },
-      async saveGameData({ data }) {
-        gameDataStore = structuredClone(data)
-      },
-      async readGameData() {
-        return structuredClone(gameDataStore)
-      },
-      async publishState() {},
-    }
-    linweiPlugin.apply({ tavern: mockTavern })
-    return { tools, handles, listeners, settledHandlers }
-  }
-
-  const gameId = 'game_persist_regression'
-  const inst1 = mountPluginInstance()
-
-  // Turn 3：陈言发微信
-  const sent = await inst1.handles.get('linwei-mvu-controller/phone:wechat-send')({
-    gameId,
-    text: '初次见面，请多关照❤️',
-  })
-  assert.equal(sent.ok, true)
-  assert.equal(sent.phone.messages.length, 1)
-  assert.equal(sent.phone.messages[0].status, 'unread')
-
-  // Turn 4 开始前台流式生成（此时 currentTurn 仍为 3，Turn 4 尚未落盘）
-  generating = true
-  settling = false
-  settled = true
-  const toolReply = JSON.parse(
-    await inst1.tools.get('phone_wechat').execute(
-      { text: '嗯...也请你多关照', emoji: '😊' },
-      { agent: { session: { id: gameId } } },
-    ),
-  )
-  assert.equal(toolReply.ok, true)
-  assert.equal(toolReply.markedReadCount, 1)
-
-  // 关键竞态窗口：正文刚写完、进入后台结算（generating=false, settling=true, turn=4），
-  // 此时前端刷新触发 phone:state，绝不能读回 Turn 3 旧快照把 pending 冲掉！
-  generating = false
-  settling = true
-  settled = false
-  currentTurn = 4
-  turnKeys.set(4, 'v4')
-  turnVars.set(4, turnVars.get(3))
-
-  const midSettlingState = await inst1.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(midSettlingState.phone.messages.length, 2, '结算窗口期内必须保留林微回复')
-  assert.equal(midSettlingState.phone.messages[0].status, 'read', '结算窗口期内陈言消息必须保持已读')
-  assert.equal(midSettlingState.phone.messages[1].text, '嗯...也请你多关照')
-
-  // Turn 4 结算完成，onTurnSettled 正式写入 saveTurnData(turn=4, key='v4')
-  settling = false
-  settled = true
-  for (const fn of inst1.settledHandlers) {
-    await fn({ gameId, turn: 4, textVersion: 'v4', variables: turnVars.get(4) })
-  }
-
-  // 模拟插件冷重启 / 页面刷新（全新实例、内存 cache 与 pendingByGame 全部清空）
-  const inst2 = mountPluginInstance()
-  const afterReload = await inst2.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterReload.phone.messages.length, 2, '冷重启后林微第 4 轮回复绝不能丢失')
-  assert.equal(afterReload.phone.messages[0].status, 'read', '冷重启后陈言消息必须仍为已读')
-  assert.equal(afterReload.phone.messages[1].text, '嗯...也请你多关照')
-  assert.equal(afterReload.phone.messages[1].emoji, '😊')
-
-  // 模拟自愈场景：Turn 5 生成中调 phone_wechat 后未触发 onTurnSettled 就直接冷重启
-  generating = true
-  settling = false
-  settled = true
-  await inst2.tools.get('phone_wechat').execute(
-    { text: '下午一起去咖啡馆吗？' },
-    { agent: { session: { id: gameId } } },
-  )
-  generating = false
-  settling = false
-  settled = true
-  currentTurn = 5
-  turnKeys.set(5, 'v5')
-  turnVars.set(5, turnVars.get(4))
-
-  const inst3 = mountPluginInstance()
-  const afterSelfHeal = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterSelfHeal.phone.messages.length, 3, '错过 onTurnSettled 后冷重启也应自愈恢复并刷盘')
-  assert.equal(afterSelfHeal.phone.messages[2].text, '下午一起去咖啡馆吗？')
-  assert.ok(turnDataStore.has('5:v5'), '自愈应把第 5 轮手机快照正式写入 saveTurnData')
-
-  // 剧情回退到 Turn 3：第 4 轮的玩家发微信与林微回复、第 5 轮回复均不残留，干净回到第 3 轮初始态
-  currentTurn = 3
-  turnKeys.delete(4)
-  turnKeys.delete(5)
-  inst3.listeners.get('story-rewound')?.({ gameId })
-  await new Promise(resolve => setTimeout(resolve, 10))
-  const afterRewind = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterRewind.phone.messages.length, 0, '回退到第 3 轮应彻底清空第 4/5 轮微信记录')
-})
-
-test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0 Token 静默、洗浴/入睡拦截与主动调用更新 lastProactiveTurn 与红点', () => {
+test('随身手机自主互动：独处分开时提示微信，同室节点只提示朋友圈、3 轮冷却 0 Token 静默与主动调用更新 lastProactiveTurn 与红点', () => {
   const init = createInitialPhoneState()
   assert.equal(init.lastProactiveTurn, -99)
 
@@ -569,24 +231,9 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
       系统门控: { 应当注入时空: true },
     }),
   })
-  const bathCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '22:00', 主角位置: '客厅沙发', 林微位置: '浴室', 林微在场状态: '洗浴中' },
-      系统门控: { 应当注入时空: true },
-    }),
-  })
-  const sleepCtx = extractLinweiPhoneContext({
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '23:10', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
-      系统门控: { 应当注入时空: true },
-    }),
-  })
 
   // 同处一室且非生活节点：0 Token 静默
   assert.equal(buildPhoneTurnReminder(init, quietTogetherCtx, '我倒了杯水坐回沙发', 4), '')
-  // 洗浴中 / 已入睡：即使满足生活节点或独处也绝不触发主动提示
-  assert.equal(buildPhoneTurnReminder(init, bathCtx, '我在客厅看书', 4), '')
-  assert.equal(buildPhoneTurnReminder(init, sleepCtx, '我回卧室准备睡了', 4), '')
 
   // 各自独处：放行自主互动提示
   const apartHint = buildPhoneTurnReminder(init, apartCtx, '我在公司工位伸了个懒腰', 4)
@@ -594,9 +241,16 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
   assert.ok(apartHint.includes('phone_wechat'))
   assert.ok(apartHint.includes('phone_moment'))
 
-  // 新时段/日程生活节点：即使同处一室也放行自主互动提示
+  // 新时段并不意味着两人分开
   const nodeHint = buildPhoneTurnReminder(init, lifeNodeCtx, '早安，新的一天开始了', 4)
-  assert.ok(nodeHint.includes('[随身手机 · 自主互动]'))
+  assert.match(nodeHint, /当面说.*phone_moment/)
+  assert.doesNotMatch(nodeHint, /phone_wechat|自主互动/)
+  const rooms = extractLinweiPhoneContext({ stat_data: makeBaseline({
+    时空: { 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
+  }) })
+  assert.match(buildPhoneTurnReminder(init, rooms, '我在房间里看书', 4), /仍分开.*见面后.*phone_wechat/)
+  assert.match(buildPhoneTurnReminder(init, lifeNodeCtx, '我给林微发微信传定位', 4), /玩家自然语言同步指引/)
+  assert.match(buildPhoneTurnReminder(init, lifeNodeCtx, '[手机微信] 请收文件', 4), /防重复发送/)
 
   // 第 4 轮林微主动发微信：更新 lastProactiveTurn=4 且点亮未读红点
   const proactiveWechat = applyLinweiWechatTool(
@@ -629,605 +283,6 @@ test('随身手机自主互动：各自独处/生活节点放行、3 轮冷却 0
   assert.equal(proactiveMoment.state.unreadFromLinwei, 2)
   assert.equal(buildPhoneTurnReminder(proactiveMoment.state, apartCtx, '路过街角', 9), '', '第 9 轮仍在 3 轮冷却内')
   assert.ok(buildPhoneTurnReminder(proactiveMoment.state, apartCtx, '回到公寓楼下', 10).includes('[随身手机 · 自主互动]'))
-})
-
-test('随身手机多轮回退回归：Turn1(无消息) → Turn2(玩家发+林微回) → Turn3(林微主动发) → 退Turn2 → 再退Turn1 并实时 publishState', async () => {
-  const turnDataStore = new Map()
-  let gameDataStore = null
-  const published = []
-  let currentTurn = 1
-  let generating = false
-  let settling = false
-  let settled = true
-  const turnKeys = new Map([[1, 'v1']])
-  const turnVars = new Map([
-    [
-      1,
-      {
-        stat_data: makeBaseline({
-          时空: { 累计天数: 1, 当前时间: '12:00', 主角位置: '客厅画架', 林微位置: '客厅画架', 是否同处一室: true },
-          日程: { 林微在场状态: '同处一室' },
-        }),
-      },
-    ],
-  ])
-
-  const tools = new Map()
-  const handles = new Map()
-  const listeners = new Map()
-  const settledHandlers = []
-  const timelineHandlers = []
-
-  linweiPlugin.apply({
-    tavern: {
-      registerMvuController() {},
-      registerWorldbookGate() {},
-      registerTool(spec) { tools.set(spec.name, spec) },
-      turnSection() {},
-      handle(name, fn) { handles.set(name, fn) },
-      on(event, fn) { listeners.set(event, fn) },
-      onTurnSettled(fn) { settledHandlers.push(fn) },
-      onTimelineChanged(fn) { timelineHandlers.push(fn) },
-      onGameRemoved() {},
-      async getTurnState() {
-        return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) || null, generating, settling, settled }
-      },
-      async getTurn({ turn }) {
-        const vars = turnVars.get(turn)
-        return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
-      },
-      async saveTurnData({ turn, textVersion, data }) {
-        const key = turnKeys.get(turn)
-        if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
-        if (textVersion && textVersion !== key) throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
-        turnDataStore.set(`${turn}:${key}`, structuredClone(data))
-        return { turn, textVersion: key }
-      },
-      async readTurnData({ turn }) {
-        for (let t = turn; t >= 1; t -= 1) {
-          const key = turnKeys.get(t)
-          const hit = key ? turnDataStore.get(`${t}:${key}`) : null
-          if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
-        }
-        return null
-      },
-      async saveGameData({ data }) { gameDataStore = structuredClone(data) },
-      async readGameData() { return structuredClone(gameDataStore) },
-      async publishState(payload) { published.push(payload) },
-    },
-  })
-
-  const gameId = 'game_multi_rollback'
-
-  // Turn 1：开局无手机消息，2 条初始朋友圈
-  const st1 = await handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(st1.phone.messages.length, 0)
-  assert.equal(st1.phone.moments.length, 2)
-
-  // Turn 2：玩家清醒发微信（暂存到 pending 归属 Turn 2，不污染 Turn 1）→ 生成 Turn 2 时林微回复 → Turn 2 结算
-  await handles.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '下午好，咖啡馆人多吗？' })
-  assert.equal(turnDataStore.has('1:v1'), false, '触发主对话的玩家微信绝不能写进上一轮 Turn 1 的 saveTurnData')
-
-  generating = true
-  settled = true
-  await tools.get('phone_wechat').execute(
-    { text: '靠窗刚好还有位子', emoji: '☕' },
-    { agent: { session: { id: gameId } } },
-  )
-  generating = false
-  currentTurn = 2
-  turnKeys.set(2, 'v2')
-  turnVars.set(2, turnVars.get(1))
-  for (const fn of settledHandlers) {
-    await fn({ gameId, turn: 2, textVersion: 'v2', variables: turnVars.get(2) })
-  }
-
-  // Turn 3：林微主动发微信 → Turn 3 结算
-  generating = true
-  await tools.get('phone_wechat').execute(
-    { text: '刚画完一张线稿，晚上一起做饭吗？' },
-    { agent: { session: { id: gameId } } },
-  )
-  generating = false
-  currentTurn = 3
-  turnKeys.set(3, 'v3')
-  turnVars.set(3, turnVars.get(2))
-  for (const fn of settledHandlers) {
-    await fn({ gameId, turn: 3, textVersion: 'v3', variables: turnVars.get(3) })
-  }
-
-  const st3 = await handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(st3.phone.messages.length, 3)
-
-  // 回退到 Turn 2：Turn 3 主动消息消失，Turn 2 两条消息保留，且 publishState 实时通知前端
-  published.length = 0
-  currentTurn = 2
-  turnKeys.delete(3)
-  for (const fn of timelineHandlers) fn({ gameId, kind: 'rollback', turn: 2, textVersion: 'v2' })
-  await new Promise(resolve => setTimeout(resolve, 15))
-
-  const afterBackTo2 = await handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterBackTo2.phone.messages.length, 2, '回退到 Turn 2 后 Turn 3 主动消息应消失，Turn 2 保留')
-  assert.equal(afterBackTo2.phone.messages[1].text, '靠窗刚好还有位子')
-  assert.ok(
-    published.some(p => p.name === 'phone' && p.data.reason === 'timeline-changed' && p.data.turn === 2),
-    '回退到 Turn 2 后应立即 publishState 通知前端刷新',
-  )
-
-  // 再回退到 Turn 1：Turn 2 的玩家消息与林微回复全部清空，恢复 0 条微信 + 2 条初始朋友圈，且实时 publishState
-  published.length = 0
-  currentTurn = 1
-  turnKeys.delete(2)
-  listeners.get('story-rewound')?.({ gameId, kind: 'rollback' })
-  await new Promise(resolve => setTimeout(resolve, 15))
-
-  const afterBackTo1 = await handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterBackTo1.phone.messages.length, 0, '回退到 Turn 1 后 Turn 2 的玩家与林微消息必须全部清空')
-  assert.equal(afterBackTo1.phone.moments.length, 2, '回退到 Turn 1 后应恢复初始朋友圈')
-  assert.ok(
-    published.some(p => p.name === 'phone' && p.data.reason === 'timeline-changed' && p.data.turn === 1),
-    '回退到 Turn 1 后应立即 publishState 通知前端刷新',
-  )
-})
-
-test('随身手机占位消息 key 变更回归：Turn N(发午饭+消息A+占位key→最终key结算) → 冷重载 → Turn N+1(/debug+消息B+结算) → 冷重启全保留 → 回退精准还原', async () => {
-  const turnDataStore = new Map()
-  let gameDataStore = null
-  let currentTurn = 4
-  let generating = false
-  let settling = false
-  let settled = true
-  const turnKeys = new Map([[4, 'v4_final']])
-  const baseStat = {
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '12:10', 主角位置: '客厅沙发', 林微位置: '林微卧室', 是否同处一室: false },
-      日程: { 林微在场状态: '各自独处' },
-    }),
-  }
-  const turnVars = new Map([[4, baseStat]])
-
-  function mountInstance() {
-    const tools = new Map()
-    const handles = new Map()
-    const listeners = new Map()
-    const settledHandlers = []
-    const timelineHandlers = []
-    const sections = []
-
-    linweiPlugin.apply({
-      tavern: {
-        registerMvuController() {},
-        registerWorldbookGate() {},
-        registerTool(spec) { tools.set(spec.name, spec) },
-        turnSection(spec) { sections.push(spec) },
-        handle(name, fn) { handles.set(name, fn) },
-        on(event, fn) { listeners.set(event, fn) },
-        onTurnSettled(fn) { settledHandlers.push(fn) },
-        onTimelineChanged(fn) { timelineHandlers.push(fn) },
-        onGameRemoved() {},
-        async getTurnState() {
-          return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) || null, generating, settling, settled }
-        },
-        async getTurn({ turn }) {
-          const vars = turnVars.get(turn)
-          return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
-        },
-        async saveTurnData({ turn, textVersion, data }) {
-          const key = turnKeys.get(turn)
-          if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
-          if (textVersion && textVersion !== key) throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
-          turnDataStore.set(`${turn}:${key}`, structuredClone(data))
-          return { turn, textVersion: key }
-        },
-        async readTurnData({ turn }) {
-          for (let t = turn; t >= 1; t -= 1) {
-            const key = turnKeys.get(t)
-            const hit = key ? turnDataStore.get(`${t}:${key}`) : null
-            if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
-          }
-          return null
-        },
-        async saveGameData({ data }) { gameDataStore = structuredClone(data) },
-        async readGameData() { return structuredClone(gameDataStore) },
-        async publishState() {},
-      },
-    })
-    return { tools, handles, listeners, settledHandlers, timelineHandlers, sections }
-  }
-
-  const gameId = 'game_placeholder_key_overwrite_regression'
-  const inst1 = mountInstance()
-
-  // Turn N (Turn 8)：玩家先在手机发「一起出去吃午饭吗」
-  const playerSent = await inst1.handles.get('linwei-mvu-controller/phone:wechat-send')({
-    gameId,
-    text: '一起出去吃午饭吗',
-  })
-  assert.equal(playerSent.ok, true)
-  assert.equal(playerSent.triggerMainChat, true)
-
-  // 精确复现真实 DSH Tavern 宿主行为：
-  // 前台工具执行时，宿主已提前写入空占位 assistant 消息（turn=8, key='v8_placeholder', generating=false, settled=true）
-  currentTurn = 8
-  turnKeys.set(8, 'v8_placeholder')
-  turnVars.set(8, baseStat)
-  generating = false
-  settling = false
-  settled = true
-
-  await inst1.sections[0].text({
-    gameId,
-    turn: 8,
-    input: '[手机微信] 我给林微发了条微信：「一起出去吃午饭吗」',
-  })
-
-  const msgARes = JSON.parse(
-    await inst1.tools.get('phone_wechat').execute(
-      { text: '好呀，正好我也还没吃', emoji: '🍚' },
-      { agent: { session: { id: gameId } } },
-    ),
-  )
-  assert.equal(msgARes.ok, true)
-
-  // 占位阶段 UI 读取 phone:state 必须实时看到消息 A，且绝不能提前落盘到占位 key v8_placeholder
-  const midTurn8 = await inst1.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    midTurn8.phone.messages.map(m => m.text),
-    ['一起出去吃午饭吗', '好呀，正好我也还没吃'],
-  )
-  assert.equal(turnDataStore.has('8:v8_placeholder'), false, '绝不能把工具写入提前锚定到占位消息 key')
-
-  // 前台正文写完并结算：Turn 8 key 从 v8_placeholder 变为 v8_final，宿主同时触发 turn-settled（无 textVersion）与 onTurnSettled
-  turnKeys.set(8, 'v8_final')
-  settling = false
-  settled = true
-  await Promise.all([
-    Promise.resolve(inst1.listeners.get('turn-settled')?.({ event: 'turn-settled', gameId, turn: 8 })),
-    ...inst1.settledHandlers.map(fn => fn({ gameId, turn: 8, textVersion: 'v8_final', variables: baseStat })),
-  ])
-  await new Promise(resolve => setTimeout(resolve, 15))
-  assert.equal(turnDataStore.has('8:v8_final'), true, 'Turn 8 结算后必须写入最终 key v8_final 的 saveTurnData')
-
-  // 模拟插件热重载（清空全部内存缓存）后进入 Turn N+1（Turn 9：/debug 她上厕所，继续给我聊天）
-  const inst2 = mountInstance()
-  currentTurn = 9
-  turnKeys.set(9, 'v9_placeholder')
-  turnVars.set(9, baseStat)
-  generating = false
-  settling = false
-  settled = true
-
-  await inst2.sections[0].text({
-    gameId,
-    turn: 9,
-    input: '/debug 她上厕所，继续给我聊天',
-  })
-
-  const msgBText = '刚在忙，才看到消息😅 今天中午我得赶画稿，随便热点东西吃就行，就不出门啦～改天一起？'
-  const msgBRes = JSON.parse(
-    await inst2.tools.get('phone_wechat').execute(
-      { text: msgBText, emoji: '😊' },
-      { agent: { session: { id: gameId } } },
-    ),
-  )
-  assert.equal(msgBRes.ok, true)
-  assert.equal(turnDataStore.has('9:v9_placeholder'), false, 'Turn 9 工具写入同样绝不能提前落盘到占位 key')
-
-  // Turn 9 正文写完并结算：key 变为 v9_final
-  turnKeys.set(9, 'v9_final')
-  await Promise.all([
-    Promise.resolve(inst2.listeners.get('turn-settled')?.({ event: 'turn-settled', gameId, turn: 9 })),
-    ...inst2.settledHandlers.map(fn => fn({ gameId, turn: 9, textVersion: 'v9_final', variables: baseStat })),
-  ])
-  await new Promise(resolve => setTimeout(resolve, 15))
-  assert.equal(turnDataStore.has('9:v9_final'), true, 'Turn 9 结算后必须写入最终 key v9_final 的 saveTurnData')
-
-  // 冷重启清空全部内存缓存重读：三条消息必须按顺序完整存在，绝不覆盖上一轮消息 A
-  const inst3 = mountInstance()
-  const afterColdRestart = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    afterColdRestart.phone.messages.map(m => ({ sender: m.sender, text: m.text })),
-    [
-      { sender: 'chenyan', text: '一起出去吃午饭吗' },
-      { sender: 'linwei', text: '好呀，正好我也还没吃' },
-      { sender: 'linwei', text: msgBText },
-    ],
-    '冷重启重读后，玩家消息、消息 A、消息 B 三条必须完整按序保留',
-  )
-
-  // 回退到 Turn N（Turn 8）：消息 B 消失，玩家消息与消息 A 完整保留
-  currentTurn = 8
-  turnKeys.delete(9)
-  for (const fn of inst3.timelineHandlers) fn({ gameId, kind: 'rollback', turn: 8, textVersion: 'v8_final' })
-  await new Promise(resolve => setTimeout(resolve, 15))
-  const afterBackToN = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    afterBackToN.phone.messages.map(m => ({ sender: m.sender, text: m.text })),
-    [
-      { sender: 'chenyan', text: '一起出去吃午饭吗' },
-      { sender: 'linwei', text: '好呀，正好我也还没吃' },
-    ],
-    '回退到 Turn N 后消息 B 应消失，玩家消息与消息 A 必须完整保留',
-  )
-
-  // 再回退到 Turn N-1（Turn 4）：玩家消息与消息 A 全部干净消失
-  currentTurn = 4
-  turnKeys.delete(8)
-  inst3.listeners.get('story-rewound')?.({ gameId })
-  await new Promise(resolve => setTimeout(resolve, 15))
-  const afterBackToPrev = await inst3.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.equal(afterBackToPrev.phone.messages.length, 0, '回退到 Turn N-1 后消息 A 与玩家消息应全部消失')
-})
-
-test('随身手机重生成与切版本严格对齐 (turn, textVersion)：Turn 6 基线 → Turn 7 版本 A(3条厕所) → 重生成版本 B(1条客厅) → 重生成版本 C(分支B不调工具) → 切回版本 A/B 精准还原', async () => {
-  const turnDataStore = new Map() // `${turn}:${key}` -> data
-  let gameDataStore = null
-  const published = []
-
-  let currentTurn = 6
-  let generating = false
-  let settling = false
-  let settled = true
-  const turnKeys = new Map([[6, 'hash6']])
-  const baseStat = {
-    stat_data: makeBaseline({
-      时空: { 累计天数: 1, 当前时间: '14:20', 主角位置: '客厅沙发', 林微位置: '客厅画架', 是否同处一室: true },
-      日程: { 林微在场状态: '同处一室' },
-    }),
-  }
-  const turnVars = new Map([[6, baseStat]])
-
-  function mountInstance() {
-    const tools = new Map()
-    const handles = new Map()
-    const listeners = new Map()
-    const settledHandlers = []
-    const timelineHandlers = []
-    const sections = []
-
-    linweiPlugin.apply({
-      tavern: {
-        registerMvuController() {},
-        registerWorldbookGate() {},
-        registerTool(spec) { tools.set(spec.name, spec) },
-        turnSection(spec) { sections.push(spec) },
-        handle(name, fn) { handles.set(name, fn) },
-        on(event, fn) { listeners.set(event, fn) },
-        onTurnSettled(fn) { settledHandlers.push(fn) },
-        onTimelineChanged(fn) { timelineHandlers.push(fn) },
-        onGameRemoved() {},
-        async getTurnState() {
-          return {
-            turn: currentTurn,
-            textVersion: turnKeys.get(currentTurn) || null,
-            generating,
-            settling,
-            settled,
-          }
-        },
-        async getTurn({ turn }) {
-          const vars = turnVars.get(turn)
-          return vars ? { turn, textVersion: turnKeys.get(turn), variables: vars } : null
-        },
-        async saveTurnData({ turn, textVersion, data }) {
-          const key = turnKeys.get(turn)
-          if (!key) throw Object.assign(new Error('missing turn'), { code: 'TAVERN_PLUGIN_TURN_UNAVAILABLE' })
-          if (textVersion && textVersion !== key) {
-            throw Object.assign(new Error('stale'), { code: 'TAVERN_PLUGIN_STALE_VERSION' })
-          }
-          turnDataStore.set(`${turn}:${key}`, structuredClone(data))
-          return { turn, textVersion: key }
-        },
-        async readTurnData({ turn }) {
-          for (let t = turn; t >= 1; t -= 1) {
-            const key = turnKeys.get(t)
-            const hit = key ? turnDataStore.get(`${t}:${key}`) : null
-            if (hit) return { turn: t, textVersion: key, data: structuredClone(hit) }
-          }
-          return null
-        },
-        async saveGameData({ data }) { gameDataStore = structuredClone(data) },
-        async readGameData() { return structuredClone(gameDataStore) },
-        async publishState(payload) { published.push(payload) },
-      },
-    })
-    return { tools, handles, listeners, settledHandlers, timelineHandlers, sections }
-  }
-
-  const gameId = 'game_regen_version_alignment'
-  const inst = mountInstance()
-
-  // Turn 6 基线：已有 1 条林微的历史微信并已结算落盘到 6:hash6
-  generating = true
-  settled = false
-  await inst.tools.get('phone_wechat').execute(
-    { text: '我先回房间拿个画本' },
-    { agent: { session: { id: gameId } } },
-  )
-  generating = false
-  settled = true
-  for (const fn of inst.settledHandlers) {
-    await fn({ gameId, turn: 6, textVersion: 'hash6', variables: baseStat })
-  }
-  assert.equal(turnDataStore.has('6:hash6'), true)
-  assert.equal(gameDataStore.mirror.turn, 6)
-  assert.equal(gameDataStore.mirror.textVersion, 'hash6')
-
-  // Turn 7 版本 A：玩家在手机发「你还好吗？」→ 林微连发 3 条厕所微信 → 结算为 (7, hashA)
-  const sent = await inst.handles.get('linwei-mvu-controller/phone:wechat-send')({
-    gameId,
-    text: '你还好吗？',
-  })
-  assert.equal(sent.ok, true)
-  assert.equal(sent.mainChatText, '[手机微信] 我给林微发了条微信：「你还好吗？」')
-
-  currentTurn = 7
-  turnKeys.set(7, 'v7_placeholder_A')
-  turnVars.set(7, baseStat)
-  generating = true
-  settled = false
-
-  const reminderA = await inst.sections[0].text({
-    gameId,
-    turn: 7,
-    input: sent.mainChatText,
-  })
-  assert.ok(reminderA.includes('你还好吗？'), '版本 A turnSection 应包含玩家本轮未读微信')
-
-  for (const text of ['没事没事，就是突然想上个厕所', '你别瞎担心啦', '马上出来～']) {
-    const r = JSON.parse(
-      await inst.tools.get('phone_wechat').execute({ text }, { agent: { session: { id: gameId } } }),
-    )
-    assert.equal(r.ok, true)
-  }
-
-  generating = false
-  settled = true
-  turnKeys.set(7, 'hashA')
-  for (const fn of inst.settledHandlers) {
-    await fn({ gameId, turn: 7, textVersion: 'hashA', variables: baseStat })
-  }
-
-  const stateA = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    stateA.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
-    [
-      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
-      { sender: 'chenyan', text: '你还好吗？', status: 'read' },
-      { sender: 'linwei', text: '没事没事，就是突然想上个厕所', status: 'read' },
-      { sender: 'linwei', text: '你别瞎担心啦', status: 'read' },
-      { sender: 'linwei', text: '马上出来～', status: 'read' },
-    ],
-  )
-  assert.equal(turnDataStore.has('7:hashA'), true)
-  assert.equal(gameDataStore.mirror.turn, 7)
-  assert.equal(gameDataStore.mirror.textVersion, 'hashA')
-
-  // 对 Turn 7 点击「重新生成」得到版本 B：
-  // 此时宿主甚至可能还没切换旧 textVersion（或切为占位 key），必须严格从 Turn 6 +「你还好吗？」起步，彻底隔绝版本 A 的 3 条厕所消息
-  published.length = 0
-  turnKeys.set(7, 'v7_placeholder_B')
-  generating = true
-  settled = false
-
-  const reminderB = await inst.sections[0].text({
-    gameId,
-    turn: 7,
-    input: '[手机微信] 我给林微发了条微信：「你还好吗？」',
-  })
-  assert.ok(reminderB.includes('你还好吗？'), '重生成版本 B 时玩家消息「你还好吗？」必须准确还原为未读')
-
-  // 生成中尚未调用工具时读取 phone:state：版本 A 的 3 条厕所消息已消失，且「你还好吗？」只出现一次
-  const midStateB = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    midStateB.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
-    [
-      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
-      { sender: 'chenyan', text: '你还好吗？', status: 'unread' },
-    ],
-  )
-
-  const replyB = JSON.parse(
-    await inst.tools.get('phone_wechat').execute(
-      { text: '我在客厅呢' },
-      { agent: { session: { id: gameId } } },
-    ),
-  )
-  assert.equal(replyB.ok, true)
-  assert.equal(replyB.markedReadCount, 1)
-
-  generating = false
-  settled = true
-  turnKeys.set(7, 'hashB')
-  for (const fn of inst.settledHandlers) {
-    await fn({ gameId, turn: 7, textVersion: 'hashB', variables: baseStat })
-  }
-
-  const stateB = await inst.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    stateB.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
-    [
-      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
-      { sender: 'chenyan', text: '你还好吗？', status: 'read' },
-      { sender: 'linwei', text: '我在客厅呢', status: 'read' },
-    ],
-    '重生成版本 B 后，手机里必须彻底不见版本 A 的 3 条厕所消息，只保留 Turn 6 + 你还好吗？ + 我在客厅呢',
-  )
-  assert.equal(turnDataStore.has('7:hashB'), true)
-  assert.equal(gameDataStore.mirror.turn, 7)
-  assert.equal(gameDataStore.mirror.textVersion, 'hashB')
-  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'turn-settled' && p.data.turn === 7))
-
-  // 冷重启后再读版本 B 依然完全一致
-  const instReload = mountInstance()
-  const stateBAfterReload = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    stateBAfterReload.phone.messages.map(m => m.text),
-    ['我先回房间拿个画本', '你还好吗？', '我在客厅呢'],
-  )
-
-  // 再对 Turn 7 重新生成版本 C（林微走分支 B，不调用 phone_wechat）：
-  published.length = 0
-  turnKeys.set(7, 'v7_placeholder_C')
-  generating = true
-  settled = false
-
-  await instReload.sections[0].text({
-    gameId,
-    turn: 7,
-    input: '[手机微信] 我给林微发了条微信：「你还好吗？」',
-  })
-
-  // 分支 B 不调用任何手机工具，直接结算为 (7, hashC)
-  generating = false
-  settled = true
-  turnKeys.set(7, 'hashC')
-  for (const fn of instReload.settledHandlers) {
-    await fn({ gameId, turn: 7, textVersion: 'hashC', variables: baseStat })
-  }
-
-  assert.equal(turnDataStore.has('7:hashC'), true, '即使分支 B 未调用手机工具，turn-settled 也必须锚定落盘到 7:hashC')
-  assert.equal(gameDataStore.mirror.turn, 7)
-  assert.equal(gameDataStore.mirror.textVersion, 'hashC')
-  assert.ok(published.some(p => p.name === 'phone' && p.data.reason === 'turn-settled' && p.data.turn === 7))
-
-  const stateC = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    stateC.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
-    [
-      { sender: 'linwei', text: '我先回房间拿个画本', status: 'read' },
-      { sender: 'chenyan', text: '你还好吗？', status: 'unread' },
-    ],
-    '版本 C（分支 B）中不得残留版本 A 或版本 B 的任何林微回复',
-  )
-
-  // 切回版本 A（onTimelineChanged + textVersion = hashA）：必须丢弃 hashC mirror 并准确还原版本 A 的 3 条厕所消息
-  published.length = 0
-  turnKeys.set(7, 'hashA')
-  for (const fn of instReload.timelineHandlers) {
-    fn({ gameId, kind: 'version-switch', turn: 7, textVersion: 'hashA' })
-  }
-  await new Promise(resolve => setTimeout(resolve, 15))
-
-  assert.ok(
-    published.some(p => p.name === 'phone' && p.data.reason === 'timeline-changed' && p.data.turn === 7),
-    '切换版本后必须立即 publishPhone 刷新右侧手机 UI',
-  )
-  const restoredA = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    restoredA.phone.messages.map(m => m.text),
-    ['我先回房间拿个画本', '你还好吗？', '没事没事，就是突然想上个厕所', '你别瞎担心啦', '马上出来～'],
-    '切回版本 A 必须准确还原版本 A 的 3 条消息',
-  )
-
-  // 即使未触发 onTimelineChanged，直接切换宿主 textVersion 到 hashB 时，loadPhoneState 也必须因 mirror/cache 版本不匹配而丢弃旧版本并精准读回版本 B
-  turnKeys.set(7, 'hashB')
-  const restoredB = await instReload.handles.get('linwei-mvu-controller/phone:state')({ gameId })
-  assert.deepEqual(
-    restoredB.phone.messages.map(m => m.text),
-    ['我先回房间拿个画本', '你还好吗？', '我在客厅呢'],
-    '切到版本 B 时必须丢弃 hashA 的缓存与 mirror，精准读回版本 B',
-  )
 })
 
 test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文、玩家发照片、朋友圈配图、提示词、saveTurnData 持久化与重生成对齐', async () => {
@@ -1345,7 +400,7 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   // 5. buildPhoneTurnReminder 包含 photo 引导、自动内嵌提示（无引用块复述）与未读照片提醒
   const wechatReminder = buildPhoneTurnReminder(pCombo.state, awakeCtx, pCombo.mainChatText, 2)
   assert.ok(wechatReminder.includes('photo'), '微信互动提示应引导可选 photo 参数')
-  assert.ok(wechatReminder.includes('拍立得照片'), '微信互动提示应说明拍立得照片自动内嵌渲染')
+  assert.ok(wechatReminder.includes('就地内嵌渲染'), '微信互动提示应说明照片自动内嵌渲染')
   assert.equal(
     wechatReminder.includes('> **林微**（微信 · 照片）'),
     false,
@@ -1368,6 +423,8 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   const turnDataStore = new Map()
   const turnKeys = new Map([[1, 'v1']])
   const turnVars = new Map([[1, baseStat]])
+  const transcriptUserByTurn = new Map()
+  const attachedMedia = []
   let gameDataStore = null
   let currentTurn = 1
   let generating = false
@@ -1393,19 +450,30 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
       async getTurnState() {
         return { turn: currentTurn, textVersion: turnKeys.get(currentTurn) ?? null, generating, settling: false, settled }
       },
-      async getTurn({ turn }) { return { turn, variables: turnVars.get(turn) || baseStat } },
+      async getTurn({ turn }) { return { turn, variables: turnVars.get(turn) || baseStat, text: `turn ${turn}`, rawText: `turn ${turn}` } },
+      async readTranscript({ from = 1, to = currentTurn } = {}) {
+        const rows = []
+        for (let t = Math.max(1, from); t <= Math.min(currentTurn, to); t += 1) {
+          if (transcriptUserByTurn.has(t)) {
+            const u = transcriptUserByTurn.get(t)
+            rows.push({ index: rows.length, turn: t, role: 'user', text: u, sourceText: u, createdAt: 1700000000000 + t * 1000 })
+          }
+          rows.push({ index: rows.length, turn: t, role: 'assistant', greeting: t === 1, text: `turn ${t}`, sourceText: `turn ${t}`, variables: turnVars.get(t) || baseStat, createdAt: 1700000000500 + t * 1000 })
+        }
+        return { gameId, chatId: gameId, rows }
+      },
+      async attach({ turn, textVersion, item }) {
+        const rec = { id: `m_${attachedMedia.length + 1}`, owner: 'linwei-mvu-controller', turn, textVersion, ...structuredClone(item), createdAt: Date.now() + attachedMedia.length }
+        attachedMedia.push(rec)
+        return { id: rec.id }
+      },
+      async list({ turn } = {}) {
+        return attachedMedia
+          .filter(item => turn === undefined || item.turn === turn)
+          .map(item => ({ ...structuredClone(item), current: turnKeys.get(item.turn) === item.textVersion }))
+      },
       async readGameData() { return gameDataStore ? structuredClone(gameDataStore) : null },
       async saveGameData({ data }) { gameDataStore = structuredClone(data) },
-      async saveTurnData({ turn, textVersion, data }) {
-        const key = textVersion || turnKeys.get(turn)
-        turnDataStore.set(`${turn}:${key}`, { turn, textVersion: key, data: structuredClone(data) })
-        return { turn, textVersion: key }
-      },
-      async readTurnData({ turn }) {
-        const key = turnKeys.get(turn)
-        const rec = turnDataStore.get(`${turn}:${key}`)
-        return rec ? structuredClone(rec) : null
-      },
     }
     linweiPlugin.apply({ tavern })
     return { tools, handles, sections, settledHandlers, timelineHandlers }
@@ -1413,7 +481,11 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
 
   const inst = mountPhotoHost()
   // 工具 schema 校验：phone_wechat 不再强制 text，包含 photo；phone_moment 包含 photo
-  const wxSchema = inst.tools.get('phone_wechat').parameters
+  const wechat = inst.tools.get('phone_wechat')
+  assert.match(wechat.instruction, /同轮见面或分开.*默认当面说.*不把对白转发.*传资料或定位.*不便出声.*不同房间.*其他联系人和朋友圈/)
+  assert.match(wechat.description, /当面说.*玩家明确/)
+  assert.doesNotMatch(wechat.parameters.properties.sender.description, /剧情自然需要/)
+  const wxSchema = wechat.parameters
   assert.ok(wxSchema.properties.photo, 'phone_wechat schema 应包含 photo 属性')
   assert.equal(Array.isArray(wxSchema.required) && wxSchema.required.includes('text'), false, 'phone_wechat 应允许只发照片不填 text')
   assert.ok(inst.tools.get('phone_moment').parameters.properties.photo, 'phone_moment schema 应包含 photo 属性')
@@ -1433,6 +505,7 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   currentTurn = 2
   turnKeys.set(2, 'v2_placeholder_A')
   turnVars.set(2, baseStat)
+  transcriptUserByTurn.set(2, rpcSent.mainChatText)
   generating = true
   settled = false
 
@@ -1615,7 +688,7 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
   const css = loadedModule.__test.UNIFIED_CSS
   for (const cls of [
     '.lw-polaroid',
-    '.lw-polaroid-frame',
+    '.lw-polaroid-head',
     '.lw-polaroid-desc',
     '.lw-plus-btn',
     '.lw-plus-drawer',
@@ -1624,8 +697,11 @@ test('随身手机纯文字模拟发照片：林微 phone_wechat 纯图/图文�
     '.lw-album-item',
     '.lw-photo-input',
   ]) {
-    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含拍立得/微信「+」抽屉/相册样式类 ${cls}`)
+    assert.ok(css.includes(cls), `UNIFIED_CSS 应包含极简照片框/微信「+」抽屉/相册样式类 ${cls}`)
   }
+  assert.equal(css.includes('.lw-vf-c'), false, 'UNIFIED_CSS 不应再包含取景框四角折线装饰 .lw-vf-c')
+  assert.equal(clientCode.includes('INSTANT · FILM'), false, 'client.js 不应再包含 INSTANT · FILM 浮夸装饰')
+  assert.equal(clientCode.includes("'35mm'"), false, 'client.js 不应再包含 35mm 胶片装饰')
   const renderedCard = loadedModule.__test.PolaroidPhotoCard({
     photo: '客厅落地窗边刚勾完线的插画稿',
     gameTime: '第2天 18:30',
@@ -1691,8 +767,13 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   let nextGenerateImpl = async params => {
     generateCalls.push(params)
     // 模拟宿主 generateCandidates 内部同步/异步触发 candidateSection，验证不会与 phone:candidates 锁死锁
-    const sec = candidateSections.get('linwei-phone-recent')
-    const secText = sec ? await sec.text({ gameId: params.gameId, turn: 2 }) : ''
+    const sec = candidateSections.get('linwei-choice-context')
+    const secText = sec ? await sec.text({
+      gameId: params.gameId, turn: 2, source: 'background',
+      settledReply: { textVersion: 'v2', variables: {
+        stat_data: { 时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:25', 主角位置: '公司楼下' } },
+      } },
+    }) : ''
     assert.ok(secText.includes('刚出地铁口'), 'generateCandidates 执行期间 candidateSection 应能正常读取手机状态不死锁')
     return {
       ok: true,
@@ -1724,7 +805,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
         localHandles.set(name, fn)
       },
       async getTurnState() {
-        return { turn: 2, textVersion: 'v2' }
+        return { turn: 2, textVersion: 'v2', settled: true }
       },
       async getTurn({ turn }) {
         return {
@@ -1738,18 +819,57 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
           },
         }
       },
+      async readTranscript() {
+        return {
+          gameId,
+          chatId: gameId,
+          rows: [
+            { index: 0, turn: 1, role: 'assistant', greeting: true, text: '开场白', sourceText: '开场白' },
+            {
+              index: 1,
+              turn: 2,
+              role: 'assistant',
+              text: '客厅灯光亮着',
+              sourceText: '客厅灯光亮着',
+              variables: {
+                stat_data: {
+                  时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:25', 主角位置: '公司楼下', 林微位置: '客厅画架', 是否同处一室: false },
+                  日程: { 林微在场状态: '各自独处' },
+                },
+              },
+            },
+          ],
+        }
+      },
+      async list() {
+        return st.messages.map((m, idx) => ({
+          id: `media_${idx + 1}`,
+          owner: 'linwei-mvu-controller',
+          turn: 2,
+          textVersion: 'v2',
+          current: true,
+          kind: PHONE_MEDIA_WECHAT_KIND,
+          status: 'ready',
+          anchor: '',
+          data: {
+            id: m.id,
+            sender: m.sender === 'chenyan' ? 'player' : 'linwei',
+            senderName: m.sender === 'chenyan' ? '陈言' : '林微',
+            text: m.text,
+            photo: m.photo,
+            emoji: m.emoji,
+            gameTime: m.gameTime,
+            day: m.day,
+            clock: m.clock,
+          },
+          createdAt: 1700000000000 + idx * 100,
+        }))
+      },
       async readGameData({ gameId }) {
         return gameDataStore.get(gameId) ?? null
       },
       async saveGameData({ gameId, data }) {
         gameDataStore.set(gameId, structuredClone(data))
-      },
-      async readTurnData({ gameId, turn }) {
-        return turnDataStore.get(`${gameId}:${turn}`) ?? null
-      },
-      async saveTurnData({ gameId, turn, textVersion, data }) {
-        turnDataStore.set(`${gameId}:${turn}`, { turn, textVersion, data: structuredClone(data) })
-        return { turn, textVersion }
       },
       async publishState() {},
       ...(withGenerateCandidates
@@ -1771,7 +891,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   for (const [k, v] of mounted.candidateSections) candidateSections.set(k, v)
 
   assert.ok(handles.has('linwei-mvu-controller/phone:candidates'), '应注册 phone:candidates handler')
-  assert.ok(candidateSections.has('linwei-phone-recent'), '应注册 linwei-phone-recent candidateSection')
+  assert.ok(candidateSections.has('linwei-choice-context'), '应注册 linwei-choice-context candidateSection')
 
   const okRes = await handles.get('linwei-mvu-controller/phone:candidates')({ gameId, count: 3 })
   assert.equal(okRes.ok, true)
@@ -1808,7 +928,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   assert.ok(unsupportedRes.error.includes('不支持'))
 
   // 7. 无微信消息的新局：candidateSection 返回空字符串
-  const emptySecText = await candidateSections.get('linwei-phone-recent').text({ gameId: 'game-no-wechat', turn: 1 })
+  const emptySecText = await candidateSections.get('linwei-choice-context').text({ gameId: 'game-no-wechat', turn: 1 })
   assert.equal(emptySecText, '')
 
   // 8. client.js 语法、候选项按钮 / 悬浮胶囊类名，以及跨重挂载缓存 & 生成/展开收起/重新生成状态机校验
@@ -1959,6 +1079,8 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
 
   resetHookInstance()
   let tree = renderComponent(SlenderPhone, basePhoneProps)
+  assert.match(nodeText(tree), /在干嘛呀/)
+  assert.doesNotMatch(nodeText(tree), /第1天 18:00/)
   let trigger = findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-trigger'))[0]
   assert.equal(nodeText(trigger), '✨ 生成候选项', '未生成态应显示「✨ 生成候选项」')
   assert.equal(findNodes(tree, n => String(n.props?.className || '').includes('lw-cand-panel')).length, 0)
@@ -2108,6 +1230,7 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
   const streamingCalls = []
   const clearCalls = []
   const attachedCalls = []
+  const presetMedia = []
 
   const mockTavern = {
     registerMvuController() {},
@@ -2119,7 +1242,7 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
@@ -2131,23 +1254,36 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
     async getTurnState() {
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
     },
-    async getTurn() {
-      return { turn: currentTurn, variables: baseStat }
+    async getTurn({ turn } = {}) {
+      const t = turn || currentTurn
+      return { turn: t, textVersion: t === currentTurn ? currentTextVersion : `v${t}`, text: `turn ${t} ${t === currentTurn ? currentTextVersion : ''}`, rawText: `turn ${t} ${t === currentTurn ? currentTextVersion : ''}`, variables: baseStat }
+    },
+    async readTranscript({ from = 1, to = currentTurn } = {}) {
+      const rows = []
+      for (let t = Math.max(1, from); t <= Math.min(currentTurn, to); t += 1) {
+        const ver = t === currentTurn ? currentTextVersion : `v${t}`
+        rows.push({ index: rows.length, turn: t, role: 'assistant', greeting: t === 1, text: `turn ${t} ${ver}`, sourceText: `turn ${t} ${ver}`, variables: baseStat, createdAt: 1700000000000 + t * 1000 })
+      }
+      return { gameId, chatId: gameId, rows }
+    },
+    async list({ turn } = {}) {
+      return attachedCalls
+        .filter(c => turn === undefined || c.turn === turn)
+        .map((c, idx) => ({
+          id: `media:${idx + 1}`,
+          owner: 'linwei-mvu-controller',
+          turn: c.turn,
+          textVersion: c.textVersion,
+          current: c.turn === currentTurn ? c.textVersion === currentTextVersion : true,
+          ...structuredClone(c.item),
+          createdAt: 1700000000000 + idx * 100,
+        }))
     },
     async readGameData() {
       return gameDataStore ? structuredClone(gameDataStore) : null
     },
     async saveGameData({ data }) {
       gameDataStore = structuredClone(data)
-    },
-    async readTurnData({ turn }) {
-      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
-    },
-    async saveTurnData({ turn, textVersion, data }) {
-      const ver = textVersion || currentTextVersion
-      const rec = { turn, textVersion: ver, data: structuredClone(data) }
-      turnDataByVersion.set(`${turn}:${ver}`, rec)
-      return rec
     },
     async publishState() {},
     async getReplyPrefix() {
@@ -2301,21 +1437,22 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
     return collectText(node.children)
   }
 
-  const wechatEl = registeredMedia.get(PHONE_MEDIA_WECHAT_KIND)({
-    item: buildWechatMediaItem(
-      {
-        id: 'm_inline_1',
-        text: '顺路帮我带瓶常温矿泉水就好',
-        photo: '咖啡馆木桌上摊开的旧窗速写本',
-        emoji: '😄',
-        gameTime: '第1天 14:50',
-      },
-      { anchor: '', anchorPoint: { para: 0, end: 0 } },
-    ),
-  })
+  const legacyItem = buildWechatMediaItem(
+    {
+      id: 'm_inline_1',
+      text: '顺路帮我带瓶常温矿泉水就好',
+      photo: '咖啡馆木桌上摊开的旧窗速写本',
+      emoji: '😄',
+      gameTime: '第1天 14:50',
+    },
+    { anchor: '', anchorPoint: { para: 0, end: 0 } },
+  )
+  assertUntagged(legacyItem.data)
+  Object.assign(legacyItem.data, { gameTime: '第1天 14:50', location: '旧地点' })
+  const wechatEl = registeredMedia.get(PHONE_MEDIA_WECHAT_KIND)({ item: legacyItem })
   const wechatRenderedText = collectText(wechatEl)
   assert.ok(wechatRenderedText.includes('林微 · 微信'))
-  assert.ok(wechatRenderedText.includes('第1天 14:50'))
+  assert.doesNotMatch(wechatRenderedText, /第1天 14:50|旧地点/)
   assert.ok(wechatRenderedText.includes('顺路帮我带瓶常温矿泉水就好 😄'))
   assert.ok(wechatRenderedText.includes('咖啡馆木桌上摊开的旧窗速写本'))
 
@@ -2385,7 +1522,7 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
       tools.set(def.name, def)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionEntry = def
+      if (def.name === 'linwei-turn-context') turnSectionEntry = def
     },
     handle(name, fn) {
       handlers.set(name, fn)
@@ -2475,8 +1612,7 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
   assert.equal(state2.phone.unreadFromLinwei, 2)
   assert.equal(state2.phone.messages[0].sender, 'linwei')
   assert.ok(state2.phone.messages[0].photo.includes('速写本'), '首条预置微信应附带咖啡馆窗边速写本拍立得照片')
-  assert.equal(state2.phone.messages[0].gameTime, '第4天 14:29')
-  assert.equal(state2.phone.messages[1].gameTime, '第4天 14:30')
+  state2.phone.messages.forEach(assertUntagged)
   assert.equal(state2.phone.moments.length, 3, '应包含第 4 天午后咖啡馆新动态 + 原 2 条第 1 天动态')
   assert.ok(state2.phone.album.some(p => p.caption.includes('速写本')), '相册应收录预置的窗边速写拍立得照片')
   assert.equal(state2.context.day, 4)
@@ -2574,7 +1710,8 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.equal(pWechat1.message.photo, '公司楼下晚霞映在玻璃幕墙上的橘色倒影')
   assert.equal(pWechat1.state.album.length, initAlbumCount + 1)
   assert.equal(pWechat1.state.album[0].source, 'player')
-  assert.equal(pWechat1.state.album[0].location, '公司')
+  assert.equal(pWechat1.state.album[0].location, '')
+  assert.equal(pWechat1.state.album[0].time, '')
 
   // 重复发同一张照片（纯图不配文字）→ 相册按 caption 去重不重复入库
   const pWechat2 = applyLinweiWechatTool(
@@ -2597,25 +1734,14 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.equal(lReply.markedReadCount, 2)
   assert.equal(lReply.state.messages.filter(m => m.sender === 'chenyan' && m.status === 'unread').length, 0)
 
-  // 林微处于洗浴中时：陈言仍可发微信并保持未读，林微回复仍被温和拦截
+  // 林微处于洗浴中时：陈言发微信记为未读，且不再对工具做硬拦截（由前台 AI 自然决定是否回复）
   const pBathWechat = applyLinweiWechatTool(
     lReply.state,
     { sender: 'player', text: '我先去阳台收衣服，你洗完澡喊我' },
     bathCtx,
   )
   assert.equal(pBathWechat.ok, true)
-  assert.equal(pBathWechat.held, true)
-  assert.equal(pBathWechat.heldReason, '洗浴中')
   assert.equal(pBathWechat.message.status, 'unread')
-  assert.equal(pBathWechat.message.heldReason, '洗浴中')
-  const lBathBlocked = applyLinweiWechatTool(
-    pBathWechat.state,
-    { sender: 'linwei', text: '好' },
-    bathCtx,
-  )
-  assert.equal(lBathBlocked.ok, false)
-  assert.equal(lBathBlocked.blocked, true)
-  assert.equal(pBathWechat.state.messages.at(-1).status, 'unread', '林微不便看手机时陈言消息应保持未读')
 
   // 2. 纯逻辑：phone_moment({ sender: 'player' }) 支持发动态（含配图入相册）、点赞与评论
   const pMomPost = applyLinweiMomentTool(
@@ -2660,14 +1786,15 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   // 3. 提示词防重复与自然语言同步指引校验
   const naturalReminder = buildPhoneTurnReminder(init, awakeCtx, '我掏出手机给林微发微信问她晚上吃什么', 2)
   assert.ok(naturalReminder.includes('sender: "player"'))
-  assert.ok(naturalReminder.includes('不抢玩家控制权'))
+  assert.doesNotMatch(naturalReminder, /不抢玩家控制权|严禁擅自替陈言编造/)
   const bathNaturalReminder = buildPhoneTurnReminder(init, bathCtx, '我给林微发微信说先睡了', 2)
-  assert.ok(bathNaturalReminder.includes('洗浴中'))
-  assert.ok(bathNaturalReminder.includes('保持未读'))
+  assert.ok(bathNaturalReminder.includes('sender: "player"'))
   const uiWechatReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机微信] 我给林微发了条微信：「晚上吃什么」', 2)
   assert.ok(uiWechatReminder.includes('严禁') && uiWechatReminder.includes('sender: "player"'))
+  assert.doesNotMatch(uiWechatReminder, /防抢控制权|严禁擅自替陈言编造/)
   const uiMomentReminder = buildPhoneTurnReminder(init, awakeCtx, '[手机朋友圈] 我发了条新朋友圈：「下班了」', 2)
   assert.ok(uiMomentReminder.includes('严禁') && uiMomentReminder.includes('sender: "player"'))
+  assert.doesNotMatch(uiMomentReminder, /防抢控制权|严禁擅自替陈言编造/)
 
   // 4. 宿主集成：自然语言输入 → 同轮 player+linwei 微信与 player 朋友圈流式锚点 + 结算绑定 + 重生成/回退对齐
   const gameId = 'game_player_sender_01'
@@ -2692,6 +1819,7 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   const streamingCalls = []
   const clearCalls = []
   const attachedCalls = []
+  const presetMedia = []
 
   const mockTavern = {
     registerMvuController() {},
@@ -2703,7 +1831,7 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
@@ -2715,23 +1843,36 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
     async getTurnState() {
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling: false, settled }
     },
-    async getTurn() {
-      return { turn: currentTurn, variables: baseStat }
+    async getTurn({ turn } = {}) {
+      const t = turn || currentTurn
+      return { turn: t, textVersion: t === currentTurn ? currentTextVersion : `v${t}`, text: `turn ${t} ${t === currentTurn ? currentTextVersion : ''}`, rawText: `turn ${t} ${t === currentTurn ? currentTextVersion : ''}`, variables: baseStat }
+    },
+    async readTranscript({ from = 1, to = currentTurn } = {}) {
+      const rows = []
+      for (let t = Math.max(1, from); t <= Math.min(currentTurn, to); t += 1) {
+        const ver = t === currentTurn ? currentTextVersion : `v${t}`
+        rows.push({ index: rows.length, turn: t, role: 'assistant', greeting: t === 1, text: `turn ${t} ${ver}`, sourceText: `turn ${t} ${ver}`, variables: baseStat, createdAt: 1700000000000 + t * 1000 })
+      }
+      return { gameId, chatId: gameId, rows }
+    },
+    async list({ turn } = {}) {
+      return attachedCalls
+        .filter(c => turn === undefined || c.turn === turn)
+        .map((c, idx) => ({
+          id: `media:${idx + 1}`,
+          owner: 'linwei-mvu-controller',
+          turn: c.turn,
+          textVersion: c.textVersion,
+          current: c.turn === currentTurn ? c.textVersion === currentTextVersion : true,
+          ...structuredClone(c.item),
+          createdAt: 1700000000000 + idx * 100,
+        }))
     },
     async readGameData() {
       return gameDataStore ? structuredClone(gameDataStore) : null
     },
     async saveGameData({ data }) {
       gameDataStore = structuredClone(data)
-    },
-    async readTurnData({ turn }) {
-      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
-    },
-    async saveTurnData({ turn, textVersion, data }) {
-      const ver = textVersion || currentTextVersion
-      const rec = { turn, textVersion: ver, data: structuredClone(data) }
-      turnDataByVersion.set(`${turn}:${ver}`, rec)
-      return rec
     },
     async publishState() {},
     async getReplyPrefix() {
@@ -2757,9 +1898,11 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
   assert.deepEqual(wechatTool.parameters.properties.sender.enum, ['linwei', 'player'])
   assert.deepEqual(momentTool.parameters.properties.sender.enum, ['linwei', 'player'])
   assert.ok(wechatTool.instruction.includes('sender: "player"'))
-  assert.ok(wechatTool.instruction.includes('不抢玩家控制权'))
+  assert.ok(wechatTool.instruction.includes('防重复发送'))
+  assert.doesNotMatch(wechatTool.instruction, /不抢玩家控制权|严禁擅自替陈言编造/)
   assert.ok(momentTool.instruction.includes('sender: "player"'))
-  assert.ok(momentTool.instruction.includes('不抢玩家控制权'))
+  assert.ok(momentTool.instruction.includes('防重复发送'))
+  assert.doesNotMatch(momentTool.instruction, /不抢玩家控制权|严禁擅自替陈言编造/)
 
   // 先落盘 Turn 1 空基线
   await onTurnSettledFn({ gameId, turn: 1, textVersion: 'v1', variables: baseStat })
@@ -2983,6 +2126,7 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   const streamingCalls = []
   const clearCalls = []
   const attachedCalls = []
+  const presetMedia = []
 
   const mockTavern = {
     registerMvuController() {},
@@ -2994,7 +2138,7 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     onTimelineChanged(fn) {
       const prev = timelineChangedFn
@@ -3008,25 +2152,38 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
       return { turn: currentTurn, textVersion: currentTextVersion, generating, settling, settled }
     },
     async getTurn({ turn }) {
-      if (turn === 5) return { turn: 5, variables: statTurn5 }
-      if (turn === 6 && turn6HasStatData) return { turn: 6, variables: statTurn6 }
+      if (turn === 5) return { turn: 5, textVersion: 'v5', text: 'turn 5', rawText: 'turn 5', variables: statTurn5 }
+      if (turn === 6 && turn6HasStatData) return { turn: 6, textVersion: currentTextVersion, text: `turn 6 ${currentTextVersion}`, rawText: `turn 6 ${currentTextVersion}`, variables: statTurn6 }
       return null
+    },
+    async readTranscript({ from = 1, to = currentTurn } = {}) {
+      const rows = [
+        { index: 0, turn: 1, role: 'assistant', greeting: true, text: '开场白', sourceText: '开场白', variables: statTurn5 },
+        { index: 1, turn: 5, role: 'assistant', text: 'turn 5', sourceText: 'turn 5', variables: statTurn5 },
+      ]
+      if (currentTurn >= 6) {
+        rows.push({ index: 2, turn: 6, role: 'assistant', text: `turn 6 ${currentTextVersion}`, sourceText: `turn 6 ${currentTextVersion}`, variables: turn6HasStatData ? statTurn6 : statTurn5 })
+      }
+      return { gameId, chatId: gameId, rows: rows.filter(r => r.turn >= from && r.turn <= to) }
+    },
+    async list({ turn } = {}) {
+      return [...presetMedia, ...attachedCalls]
+        .filter(c => turn === undefined || c.turn === turn)
+        .map((c, idx) => ({
+          id: `media:${idx + 1}`,
+          owner: 'linwei-mvu-controller',
+          turn: c.turn,
+          textVersion: c.textVersion,
+          current: c.turn === 5 ? c.textVersion === 'v5' : c.textVersion === currentTextVersion,
+          ...structuredClone(c.item),
+          createdAt: 1700000000000 + idx * 100,
+        }))
     },
     async readGameData() {
       return gameDataStore ? structuredClone(gameDataStore) : null
     },
     async saveGameData({ data }) {
       gameDataStore = structuredClone(data)
-    },
-    async readTurnData({ turn }) {
-      if (turn === 5) return turnDataByVersion.get('5:v5') || null
-      return turnDataByVersion.get(`${turn}:${currentTextVersion}`) || null
-    },
-    async saveTurnData({ turn, textVersion, data }) {
-      const ver = textVersion || currentTextVersion
-      const rec = { turn, textVersion: ver, data: structuredClone(data) }
-      turnDataByVersion.set(`${turn}:${ver}`, rec)
-      return rec
     },
     async publishState() {},
     async getReplyPrefix({ turn } = {}) {
@@ -3055,53 +2212,50 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   const wechatTool = tools.get('phone_wechat')
   const getState = handlers.get('linwei-mvu-controller/phone:state')
 
-  // 1. 预置 Turn 5（2 条消息）与旧版 Turn 6（v6_old，3 条消息）
-  const basePhone5 = createInitialPhoneState()
-  basePhone5.messages = [
+  // 1. 预置 Turn 5（2 条消息）与旧版 Turn 6（v6_old，3 条消息）为已附着媒体卡片
+  presetMedia.push(
     {
-      id: 'msg_t5_p',
-      sender: 'chenyan',
-      text: '怎么突然尿急了，你没事吧',
-      photo: '',
-      emoji: '',
-      gameTime: '第1天 12:17',
-      day: 1,
-      clock: '12:17',
-      status: 'read',
-      heldReason: '',
-      createdAt: '2026-12-14T07:42:11.000Z',
+      gameId,
+      turn: 5,
+      textVersion: 'v5',
+      item: buildWechatMediaItem({
+        id: 'msg_t5_p',
+        sender: 'chenyan',
+        text: '怎么突然尿急了，你没事吧',
+        gameTime: '第1天 12:17',
+        day: 1,
+        clock: '12:17',
+      }),
     },
     {
-      id: 'msg_t5_l',
-      sender: 'linwei',
-      text: '没事啦，有点不好意思😳',
-      photo: '',
-      emoji: '😳',
-      gameTime: '第1天 12:17',
-      day: 1,
-      clock: '12:17',
-      status: 'read',
-      heldReason: '',
-      createdAt: '2026-12-14T07:42:19.000Z',
+      gameId,
+      turn: 5,
+      textVersion: 'v5',
+      item: buildWechatMediaItem({
+        id: 'msg_t5_l',
+        sender: 'linwei',
+        text: '没事啦，有点不好意思😳',
+        emoji: '😳',
+        gameTime: '第1天 12:17',
+        day: 1,
+        clock: '12:17',
+      }),
     },
-  ]
-  turnDataByVersion.set('5:v5', { turn: 5, textVersion: 'v5', data: { phone: basePhone5 } })
-
-  const oldPhone6 = structuredClone(basePhone5)
-  oldPhone6.messages.push({
-    id: 'msg_t6_old',
-    sender: 'linwei',
-    text: '……我这就把你备注改成「爱开玩笑的新室友」',
-    photo: '',
-    emoji: '🙈',
-    gameTime: '第1天 12:30',
-    day: 1,
-    clock: '12:30',
-    status: 'read',
-    heldReason: '',
-    createdAt: '2026-12-14T07:52:56.000Z',
-  })
-  turnDataByVersion.set('6:v6_old', { turn: 6, textVersion: 'v6_old', data: { phone: oldPhone6 } })
+    {
+      gameId,
+      turn: 6,
+      textVersion: 'v6_old',
+      item: buildWechatMediaItem({
+        id: 'msg_t6_old',
+        sender: 'linwei',
+        text: '……我这就把你备注改成「爱开玩笑的新室友」',
+        emoji: '🙈',
+        gameTime: '第1天 12:30',
+        day: 1,
+        clock: '12:30',
+      }),
+    },
+  )
   currentTurn = 6
   currentTextVersion = 'v6_old'
 
@@ -3123,7 +2277,8 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   )
   assert.equal(toolRes.ok, true)
   assert.equal(toolRes.sender, 'player')
-  assert.equal(toolRes.gameTime, '第1天 12:17', '应从 Turn 5 继承真实游戏时间，而非回退到 12:00')
+  assertUntagged(toolRes)
+  assertUntagged(streamingCalls[0].item.data)
   assert.equal(streamingCalls.length, 1)
   assert.equal(streamingCalls[0].turn, 6, '流式内嵌卡片应绑定逻辑 storyTurn=6 而非 attempt=7')
   assert.equal(streamingCalls[0].item.anchor, '', 'Step 1 无前缀文本调工具应锚定在开头而非误读旧轮正文')
@@ -3179,4 +2334,545 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
   await new Promise(resolve => setTimeout(resolve, 15))
   const rolledBack = await getState({ gameId })
   assert.equal(rolledBack.phone.messages.length, 2)
+})
+
+test('随身手机纯正文投影引擎（projectPhoneStateFromBranch）：多轮投影、自动已读与随手拍按楼层过滤', () => {
+  const statAwake = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 5, 星期: '周五', 当前时间: '21:10', 主角位置: '客厅沙发', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
+    }),
+  }
+  const transcriptRows = [
+    { index: 0, turn: 1, role: 'assistant', greeting: true, text: '开场白', sourceText: '开场白', variables: statAwake },
+    { index: 1, turn: 2, role: 'user', text: '[手机微信] 我给林微发了条微信：「明天去美术馆吗」', sourceText: '[手机微信] 我给林微发了条微信：「明天去美术馆吗」', createdAt: 1700000002000 },
+    { index: 2, turn: 2, role: 'assistant', text: '她低头看了一眼手机。', sourceText: '她低头看了一眼手机。', variables: statAwake, createdAt: 1700000002500 },
+    { index: 3, turn: 3, role: 'user', text: '晚安，早点睡', sourceText: '晚安，早点睡', createdAt: 1700000003000 },
+    { index: 4, turn: 3, role: 'assistant', text: '卧室那边传来一声轻笑，她回了一句晚安。', sourceText: '卧室那边传来一声轻笑，她回了一句晚安。', variables: statAwake, createdAt: 1700000003500 },
+  ]
+
+  // Turn 2 本轮林微未回微信（分支 B），所以 Turn 2 当下陈言消息为 unread
+  const atTurn2 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 2 })
+  assert.equal(atTurn2.messages.length, 1)
+  assert.equal(atTurn2.messages[0].text, '明天去美术馆吗')
+  assert.equal(atTurn2.messages[0].status, 'unread')
+
+  // 推进到 Turn 3（后续对话推进）：Turn 2 的未读消息自动投影为 read
+  const atTurn3 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 3 })
+  assert.equal(atTurn3.messages.length, 1)
+  assert.equal(atTurn3.messages[0].status, 'read', '后续对话推进后，前序未读消息应自动投影为已读')
+
+  // 随手拍 albumSnaps 按 maxTurn 自动随回退过滤
+  const uiState = {
+    albumSnaps: [
+      { baseTurn: 3, photo: { caption: '窗外深夜的街灯与细雨', time: '第5天 23:45', location: '客厅沙发', source: 'player' } },
+    ],
+  }
+  const withSnapAt3 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 3, uiState })
+  assert.ok(withSnapAt3.album.some(p => p.caption === '窗外深夜的街灯与细雨'))
+  const withSnapAt2 = projectPhoneStateFromBranch({ transcriptRows, mediaItems: [], maxTurn: 2, uiState })
+  assert.equal(withSnapAt2.album.some(p => p.caption === '窗外深夜的街灯与细雨'), false, '回退到 Turn 2 时不应混入 Turn 3 拍下的随手拍')
+})
+
+test('随身手机宿主集成（纯正文投影）：多轮收发、重生成、切版本、回退、深夜 00:30 直通主对话与冷重启 100% 一致', async () => {
+  const gameId = 'game-pure-projection-full'
+  let currentTurn = 1
+  let generating = false
+  let settled = true
+  const currentKeys = { 1: 'k1' }
+  const userInputsByTurn = {}
+  const assistantTextByTurn = { 1: '开场白：客厅的晨光洒在画架上。' }
+  const varsByTurn = {}
+  const attachedMedia = []
+  const published = []
+  let gameDataStore = null
+
+  const statAwake = makeBaseline({
+    时空: { 累计天数: 5, 星期: '周五', 当前时间: '21:10', 主角位置: '客厅沙发', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
+  })
+  const statSleeping = makeBaseline({
+    时空: { 累计天数: 5, 星期: '周五', 当前时间: '23:45', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
+  })
+  varsByTurn[1] = { stat_data: statAwake }
+
+  function mountHost() {
+    const tools = new Map()
+    const handlers = new Map()
+    const turnSections = []
+    const onTurnSettledFns = []
+    const onTimelineChangedFns = []
+    const tavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(def) { tools.set(def.name, def) },
+      handle(name, fn) { handlers.set(name, fn) },
+      turnSection(def) { turnSections.push(def) },
+      candidateSection() {},
+      settlementTool() {},
+      settlementSection() {},
+      on() {},
+      onTurnSettled(fn) { onTurnSettledFns.push(fn) },
+      onTimelineChanged(fn) { onTimelineChangedFns.push(fn) },
+      onGameRemoved() {},
+      async getTurnState() {
+        return { turn: currentTurn, textVersion: currentKeys[currentTurn] || null, generating, settling: false, settled }
+      },
+      async getTurn({ turn }) {
+        return {
+          turn,
+          textVersion: currentKeys[turn] || null,
+          text: assistantTextByTurn[turn] || '',
+          rawText: assistantTextByTurn[turn] || '',
+          variables: varsByTurn[turn] || { stat_data: statAwake },
+        }
+      },
+      async readTranscript({ from = 1, to = currentTurn } = {}) {
+        const rows = []
+        for (let t = Math.max(1, from); t <= Math.min(currentTurn, to); t += 1) {
+          if (userInputsByTurn[t]) {
+            rows.push({ index: rows.length, turn: t, role: 'user', text: userInputsByTurn[t], sourceText: userInputsByTurn[t], createdAt: 1700000000000 + t * 1000 })
+          }
+          if (assistantTextByTurn[t] !== undefined) {
+            rows.push({
+              index: rows.length,
+              turn: t,
+              role: 'assistant',
+              greeting: t === 1,
+              text: assistantTextByTurn[t],
+              sourceText: assistantTextByTurn[t],
+              variables: varsByTurn[t] || { stat_data: statAwake },
+              createdAt: 1700000000500 + t * 1000,
+            })
+          }
+        }
+        return { gameId, chatId: gameId, rows }
+      },
+      async attach({ turn, textVersion, item }) {
+        const rec = { id: `media_${attachedMedia.length + 1}`, owner: 'linwei-mvu-controller', turn, textVersion, ...structuredClone(item), createdAt: Date.now() + attachedMedia.length }
+        attachedMedia.push(rec)
+        return { id: rec.id }
+      },
+      async list({ turn } = {}) {
+        return attachedMedia
+          .filter(item => turn === undefined || item.turn === turn)
+          .map(item => ({ ...structuredClone(item), current: currentKeys[item.turn] === item.textVersion }))
+      },
+      async readGameData() { return gameDataStore ? structuredClone(gameDataStore) : null },
+      async saveGameData({ data }) { gameDataStore = structuredClone(data) },
+      async publishState(ev) { published.push(ev) },
+      async publishStreamingMedia() {},
+      async clearStreamingMedia() {},
+    }
+    linweiPlugin.apply({ tavern })
+    return {
+      tools,
+      handlers,
+      runTurnSection: async payload => {
+        const sec = turnSections.find(s => s.name === 'linwei-turn-context')
+        return sec ? sec.text(payload) : ''
+      },
+      triggerTurnSettled: async payload => {
+        for (const fn of onTurnSettledFns) await fn(payload)
+      },
+      triggerTimelineChanged: payload => {
+        for (const fn of onTimelineChangedFns) fn(payload)
+      },
+    }
+  }
+
+  const host1 = mountHost()
+  const getState = (h, turn) => h.handlers.get('linwei-mvu-controller/phone:state')({ gameId, ...(turn ? { turn } : {}) })
+
+  // Turn 2：玩家通过手机发微信 + 林微连回两条
+  const sent2 = await host1.handlers.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '明天周末，一起出去玩吧' })
+  assert.equal(sent2.ok, true)
+  assert.equal(sent2.triggerMainChat, true)
+  currentTurn = 2
+  currentKeys[2] = 'k2'
+  userInputsByTurn[2] = sent2.mainChatText
+  assistantTextByTurn[2] = '手机屏幕亮起，林微侧躺着敲了两条回复。'
+  varsByTurn[2] = { stat_data: statAwake }
+  generating = true
+  settled = false
+  await host1.runTurnSection({ gameId, turn: 2, storyTurn: 2, input: sent2.mainChatText })
+  await host1.tools.get('phone_wechat').execute({ text: '这么突然啊？😯' }, { gameId })
+  await host1.tools.get('phone_wechat').execute({ text: '市立美术馆这个月有个插画展' }, { gameId })
+  generating = false
+  settled = true
+  await host1.triggerTurnSettled({ gameId, turn: 2, textVersion: 'k2', variables: varsByTurn[2] })
+
+  // Turn 3（版本 A）：玩家再发一条 + 林微回 2 条
+  const sent3 = await host1.handlers.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '那就明天一起去吧' })
+  currentTurn = 3
+  currentKeys[3] = 'k3_A'
+  userInputsByTurn[3] = sent3.mainChatText
+  assistantTextByTurn[3] = '版本A：她开心地敲字约明天十点。'
+  varsByTurn[3] = { stat_data: statAwake }
+  generating = true
+  settled = false
+  await host1.runTurnSection({ gameId, turn: 3, storyTurn: 3, input: sent3.mainChatText })
+  await host1.tools.get('phone_wechat').execute({ text: '好！明天十点见🐱' }, { gameId })
+  await host1.tools.get('phone_wechat').execute({ text: '我今晚早点睡不赖床' }, { gameId })
+  generating = false
+  settled = true
+  await host1.triggerTurnSettled({ gameId, turn: 3, textVersion: 'k3_A', variables: varsByTurn[3] })
+
+  // 验证冷重启后 100% 投影还原（零 saveTurnData/mirror 依赖）
+  const host2 = mountHost()
+  const state3A = await getState(host2)
+  assert.deepEqual(
+    state3A.phone.messages.map(m => ({ sender: m.sender, text: m.text, status: m.status })),
+    [
+      { sender: 'chenyan', text: '明天周末，一起出去玩吧', status: 'read' },
+      { sender: 'linwei', text: '这么突然啊？😯', status: 'read' },
+      { sender: 'linwei', text: '市立美术馆这个月有个插画展', status: 'read' },
+      { sender: 'chenyan', text: '那就明天一起去吧', status: 'read' },
+      { sender: 'linwei', text: '好！明天十点见🐱', status: 'read' },
+      { sender: 'linwei', text: '我今晚早点睡不赖床', status: 'read' },
+    ],
+  )
+  assert.equal(gameDataStore?.mirror, undefined, '纯正文投影架构不应再写入 mirror')
+
+  // 重生成 Turn 3（版本 B：分支 B 不调用 phone_wechat）
+  currentKeys[3] = 'k3_B'
+  assistantTextByTurn[3] = '版本B：卧室里只传来一声轻笑，她决定明早当面说。'
+  generating = true
+  settled = false
+  await host2.runTurnSection({ gameId, turn: 4, storyTurn: 3, input: sent3.mainChatText })
+  generating = false
+  settled = true
+  await host2.triggerTurnSettled({ gameId, turn: 3, textVersion: 'k3_B', variables: varsByTurn[3] })
+  const state3B = await getState(host2)
+  assert.deepEqual(
+    state3B.phone.messages.map(m => m.text),
+    ['明天周末，一起出去玩吧', '这么突然啊？😯', '市立美术馆这个月有个插画展', '那就明天一起去吧'],
+    '重生成为分支 B 后必须完整保留 Turn 2 全部历史 + Turn 3 玩家消息，且不残留版本 A 的林微回复',
+  )
+
+  // 切回版本 A：100% 瞬间还原版本 A 的 6 条消息
+  currentKeys[3] = 'k3_A'
+  assistantTextByTurn[3] = '版本A：她开心地敲字约明天十点。'
+  const restoredA = await getState(host2)
+  assert.equal(restoredA.phone.messages.length, 6)
+
+  // 查看历史楼层 Turn 2 与回退到 Turn 2 / Turn 1
+  const peek2 = await getState(host2, 2)
+  assert.equal(peek2.phone.messages.length, 3)
+  currentTurn = 2
+  host2.triggerTimelineChanged({ gameId, kind: 'rollback', turn: 2, textVersion: 'k2' })
+  await new Promise(r => setTimeout(r, 10))
+  assert.equal((await getState(host2)).phone.messages.length, 3)
+  currentTurn = 1
+  host2.triggerTimelineChanged({ gameId, kind: 'rollback', turn: 1, textVersion: 'k1' })
+  await new Promise(r => setTimeout(r, 10))
+  assert.equal((await getState(host2)).phone.messages.length, 0)
+
+  // 回归：深夜 00:30 发微信直接进入主对话，不再离线滞留、绝不写入 phonePendingQueue
+  const statMidnight = makeBaseline({
+    时空: { 累计天数: 6, 星期: '周六', 当前时间: '00:30', 主角位置: '我的卧室', 林微位置: '林微卧室', 林微在场状态: '已入睡' },
+  })
+  currentTurn = 2
+  varsByTurn[2] = { stat_data: statMidnight }
+  const lateRes = await host2.handlers.get('linwei-mvu-controller/phone:wechat-send')({ gameId, text: '睡着了吗？晚安' })
+  assert.equal(lateRes.ok, true)
+  assert.equal(lateRes.triggerMainChat, true, '深夜 00:30 发微信必须直接进入主对话')
+  assert.equal(lateRes.mainChatText, '[手机微信] 我给林微发了条微信：「睡着了吗？晚安」')
+  assert.equal(gameDataStore?.phonePendingQueue, undefined, '彻底移除离线滞留后绝不应写入 phonePendingQueue')
+  assert.ok(published.length > 0)
+})
+
+test('回归（chat-mxq5d9no-5loiyy 真实场景复现）：热推改开场白致全历史前缀漂移 + 老局无 turnSourceDigest 凭 anchor 投影 + 重生成最新楼层完整保留全部历史微信', async () => {
+  const gameId = 'chat-mxq5d9no-5loiyy-pure-projection'
+  let currentTurn = 13
+  let generating = false
+  let settled = true
+  // 模拟热推更新第1轮开场白后，所有历史轮次 textVersion 均已漂移（导致 media.current === false）
+  const currentKeys = {
+    1: 'k1_after_hotpush',
+    6: 'k6_after_hotpush',
+    11: 'k11_after_hotpush',
+    12: 'k12_after_hotpush',
+    13: 'k13_after_hotpush',
+  }
+  const userInputsByTurn = {
+    11: '[手机微信] 我给林微发了条微信：「明天周末，一起出去玩吧」',
+    12: '[手机微信] 我给林微发了条微信：「你还是这么三句不离画画，行啊，多给我介绍介绍，我可没有你这么多艺术细菌」',
+    13: '[手机微信] 我给林微发了条微信：「那就明天一起去吧」',
+  }
+  const assistantTextByTurn = {
+    1: '热推更新后的新开场白 <initvar>v2</initvar>',
+    6: '下午三点多，写字楼里的空调声低沉又枯燥，你正对着屏幕修改一堆密密麻麻的报表。\n\n窗外天色一点点偏西，五点半过后，办公室里陆续响起收拾东西的动静。',
+    11: '手机屏幕的光映在林微脸上，她看到消息，先是盯着屏幕停了几秒，然后手指慢慢地敲了起来。',
+    12: '卧室那边安静了一会儿，枕头边那点屏幕的光又亮了起来，隐约能看到她在被子里换了个姿势，侧躺着把手机举到眼前。',
+    13: '初版第13楼：卧室的门缝里又漏出一点光。',
+  }
+  const statTurn = {
+    stat_data: makeBaseline({
+      时空: { 累计天数: 5, 星期: '周五', 当前时间: '21:16', 主角位置: '客厅沙发', 林微位置: '林微卧室', 林微在场状态: '各自独处' },
+    }),
+  }
+
+  // 预置 chat-mxq5d9no-5loiyy 的真实历史 plugin-media（无 turnSourceDigest，旧 key 已因热推全部漂移，仅带 anchor）
+  const attachedMedia = [
+    {
+      id: 'legacy_t6_1',
+      owner: 'linwei-mvu-controller',
+      turn: 6,
+      textVersion: 'old_k6_pre_hotpush',
+      kind: PHONE_MEDIA_WECHAT_KIND,
+      status: 'ready',
+      anchor: '下午三点多，写字楼里的空调声低沉又枯燥，你正对着屏幕修改一堆密密麻麻的报表。',
+      data: { id: 'msg_t6_1', sender: 'linwei', text: '写到手酸了要歇一会儿☕', photo: '', emoji: '', gameTime: '第5天 11:40', day: 5, clock: '11:40' },
+      createdAt: 1797426587684,
+    },
+    {
+      id: 'legacy_t11_1',
+      owner: 'linwei-mvu-controller',
+      turn: 11,
+      textVersion: 'old_k11_pre_hotpush',
+      kind: PHONE_MEDIA_WECHAT_KIND,
+      status: 'ready',
+      anchor: '手机屏幕的光映在林微脸上，她看到消息，先是盯着屏幕停了几秒，然后手指慢慢地敲了起来。',
+      data: { id: 'msg_t11_1', sender: 'linwei', text: '这么突然啊？😯', photo: '', emoji: '😯', gameTime: '第5天 21:10', day: 5, clock: '21:10' },
+      createdAt: 1797429462224,
+    },
+    {
+      id: 'legacy_t12_1',
+      owner: 'linwei-mvu-controller',
+      turn: 12,
+      textVersion: 'old_k12_pre_hotpush',
+      kind: PHONE_MEDIA_WECHAT_KIND,
+      status: 'ready',
+      anchor: '卧室那边安静了一会儿，枕头边那点屏幕的光又亮了起来，隐约能看到她在被子里换了个姿势，侧躺着把手机举到眼前。',
+      data: { id: 'msg_t12_1', sender: 'linwei', text: '明天市美术馆正好有个青年插画展', photo: '', emoji: '', gameTime: '第5天 21:13', day: 5, clock: '21:13' },
+      createdAt: 1797429561188,
+    },
+  ]
+
+  function mountHost() {
+    const tools = new Map()
+    const handlers = new Map()
+    const turnSections = []
+    const onTurnSettledFns = []
+    const onTimelineChangedFns = []
+    const tavern = {
+      registerMvuController() {},
+      registerWorldbookGate() {},
+      registerTool(def) { tools.set(def.name, def) },
+      handle(name, fn) { handlers.set(name, fn) },
+      turnSection(def) { turnSections.push(def) },
+      candidateSection() {},
+      settlementTool() {},
+      settlementSection() {},
+      on() {},
+      onTurnSettled(fn) { onTurnSettledFns.push(fn) },
+      onTimelineChanged(fn) { onTimelineChangedFns.push(fn) },
+      onGameRemoved() {},
+      async getTurnState() {
+        return { turn: currentTurn, textVersion: currentKeys[currentTurn] || null, generating, settling: false, settled }
+      },
+      async getTurn({ turn }) {
+        return {
+          turn,
+          textVersion: currentKeys[turn] || null,
+          text: assistantTextByTurn[turn] || '',
+          rawText: assistantTextByTurn[turn] || '',
+          variables: statTurn,
+        }
+      },
+      async readTranscript({ from = 1, to = currentTurn } = {}) {
+        const rows = []
+        for (const t of [1, 6, 11, 12, 13]) {
+          if (t < from || t > to || t > currentTurn) continue
+          if (userInputsByTurn[t]) {
+            rows.push({ index: rows.length, turn: t, role: 'user', text: userInputsByTurn[t], sourceText: userInputsByTurn[t], createdAt: 1700000000000 + t * 1000 })
+          }
+          rows.push({ index: rows.length, turn: t, role: 'assistant', greeting: t === 1, text: assistantTextByTurn[t], sourceText: assistantTextByTurn[t], variables: statTurn, createdAt: 1700000000500 + t * 1000 })
+        }
+        return { gameId, chatId: gameId, rows }
+      },
+      async attach({ turn, textVersion, item }) {
+        const rec = { id: `media_${attachedMedia.length + 1}`, owner: 'linwei-mvu-controller', turn, textVersion, ...structuredClone(item), createdAt: Date.now() + attachedMedia.length }
+        attachedMedia.push(rec)
+        return { id: rec.id }
+      },
+      async list({ turn } = {}) {
+        return attachedMedia
+          .filter(item => turn === undefined || item.turn === turn)
+          .map(item => ({ ...structuredClone(item), current: currentKeys[item.turn] === item.textVersion }))
+      },
+      async readGameData() { return null },
+      async saveGameData() {},
+      async publishState() {},
+      async publishStreamingMedia() {},
+      async clearStreamingMedia() {},
+    }
+    linweiPlugin.apply({ tavern })
+    return {
+      tools,
+      handlers,
+      runTurnSection: async payload => {
+        const sec = turnSections.find(s => s.name === 'linwei-turn-context')
+        return sec ? sec.text(payload) : ''
+      },
+      triggerTurnSettled: async payload => {
+        for (const fn of onTurnSettledFns) await fn(payload)
+      },
+      triggerTimelineChanged: payload => {
+        for (const fn of onTimelineChangedFns) fn(payload)
+      },
+    }
+  }
+
+  // 1. 直接打开已热推且 gameData 为空的老局：应完整投影出 Turn 6/11/12/13 全部 6 条微信（绝不只剩 1 条！）
+  const host = mountHost()
+  const opened = await host.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.deepEqual(
+    opened.phone.messages.map(m => m.text),
+    [
+      '写到手酸了要歇一会儿☕',
+      '明天周末，一起出去玩吧',
+      '这么突然啊？😯',
+      '你还是这么三句不离画画，行啊，多给我介绍介绍，我可没有你这么多艺术细菌',
+      '明天市美术馆正好有个青年插画展',
+      '那就明天一起去吧',
+    ],
+    '即使老局经历过热推导致全部 key 漂移且无快照，纯正文投影也必须 100% 还原历史所有楼层微信记录',
+  )
+
+  // 2. 重生成第 13 楼（林微调用 phone_wechat 回复）：前 12 楼 5 条微信 100% 保留 + 第 13 楼玩家与林微新回复
+  currentKeys[13] = 'k13_regen_v2'
+  assistantTextByTurn[13] = '重生成第13楼：卧室门缝微亮，她迅速敲了几行字。'
+  generating = true
+  settled = false
+  await host.runTurnSection({ gameId, turn: 14, storyTurn: 13, input: userInputsByTurn[13] })
+  await host.tools.get('phone_wechat').execute({ text: '好！那就明天上午十点出门🐱' }, { gameId })
+  host.triggerTimelineChanged({ gameId, kind: 'regenerate', turn: 13, textVersion: 'k13_regen_v2' })
+  await new Promise(r => setTimeout(r, 10))
+  generating = false
+  settled = true
+  await host.triggerTurnSettled({ gameId, turn: 13, textVersion: 'k13_regen_v2', variables: statTurn })
+
+  // 3. 再次热推导致 k13_regen_v2 也漂移（current=false），通过 turnSourceDigest 精确保留第 13 楼新回复
+  currentKeys[13] = 'k13_regen_v2_after_hotpush2'
+  const hostAfterHotPush2 = mountHost()
+  const afterRegen = await hostAfterHotPush2.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterRegen.phone.messages.length, 7)
+  assert.equal(afterRegen.phone.messages.at(-1).text, '好！那就明天上午十点出门🐱')
+  assert.equal(afterRegen.phone.messages.at(-2).status, 'read', '林微回复后「那就明天一起去吧」应自动投影为已读')
+
+  // 4. 反向校验：若第 13 楼被真正重生成为新正文且未调用工具，旧 turnSourceDigest 严格不匹配，仅保留 6 条
+  currentKeys[13] = 'k13_regen_v3_no_tool'
+  assistantTextByTurn[13] = '第13楼全新正文：她放下手机准备明天直接当面聊。'
+  const afterNoToolRegen = await hostAfterHotPush2.handlers.get('linwei-mvu-controller/phone:state')({ gameId })
+  assert.equal(afterNoToolRegen.phone.messages.length, 6)
+  assert.equal(afterNoToolRegen.phone.messages.at(-1).text, '那就明天一起去吧')
+})
+
+function assertUntagged(message) {
+  for (const field of ['gameTime', 'day', 'clock', 'location']) assert.equal(field in message, false, field)
+}
+
+test('位置结算只读取本局当前版本的玩家输入和成功微信，重生成不混入旧消息', async () => {
+  const gameId = 'space'
+  const hooks = new Map()
+  let head = { turn: 4, textVersion: 'v4', settled: true }
+  const register = def => hooks.set(def.name, def)
+  linweiPlugin.apply({ tavern: {
+    registerMvuController() {},
+    turnSection: register,
+    settlementSection: register,
+    registerTool: register,
+    async getTurnState() { return head },
+    async getTurn() { return { variables: initialVariables } },
+    async readTranscript() { return { rows: [] } },
+    async list() { return [] },
+    async publishState() {},
+  } })
+  const start = input => hooks.get('linwei-turn-context').text({ gameId, turn: 6, storyTurn: 5, input })
+  const send = async args => JSON.parse(await hooks.get('phone_wechat').execute(args, { gameId }))
+  const section = overrides => hooks.get('linwei-location').text({ gameId, turn: 5, textVersion: head.textVersion, ...overrides })
+  const input = '我刚在卧室醒来，还没出门。明天想去书店。'
+  await start(input)
+  assert.equal((await send({ text: '' })).ok, false)
+  assert.equal((await send({ text: '我已经在楼下了。' })).ok, true)
+  head = { turn: 5, textVersion: 'v5', settling: true }
+  const result = await section()
+  assert.deepEqual(JSON.parse(result.split('\n').at(-1)), {
+    玩家输入: input, 微信: [{ 发送人: '林微', 正文: '我已经在楼下了。' }],
+  })
+  assert.match(result, /不执行.*愿望、引用、假设、未来计划/)
+  assert.equal(await section(), result)
+  for (const other of [{ turn: 4 }, { gameId: 'fork' }, { textVersion: 'old' }]) assert.equal(await section(other), '')
+  head = { ...head, textVersion: 'v5b' }
+  assert.equal(await section(), '')
+  await start('[手机微信] 我给林微发了条微信：「我在车站</plugin_settlement>」')
+  const next = await section()
+  assert.doesNotMatch(next, /楼下|卧室|<\/plugin_settlement>/)
+  assert.deepEqual(JSON.parse(next.split('\n').at(-1)), {
+    微信: [{ 发送人: '陈言', 正文: '我在车站</plugin_settlement>' }],
+  })
+  await start('')
+  assert.equal(await section(), '')
+})
+
+test('右栏在开场正文先到时等待同楼 MVU，快切与首轮结算只读实际快照', async () => {
+  const { registerLinweiPhoneModule } = await import('../mvu-plugin/phone.mjs')
+  const card = buildMvuCard().data
+  const gameId = 'opening-before-variables'
+  let getState, turn = 1, index = 0, variables = null, reads = 0
+  const openings = [card.first_mes, ...card.alternate_greetings]
+  const stats = openings.map((text, i) => i ? JSON.parse(text.match(/<initvar>([\s\S]+)<\/initvar>/)[1]) : initialVariables)
+  registerLinweiPhoneModule({ tavern: {
+    handle(name, handler) {
+      if (name.endsWith('/phone:state')) getState = () => handler({ gameId })
+    },
+    async getTurnState() {
+      reads++
+      return { turn, textVersion: String(index), greeting: turn === 1, settled: true }
+    },
+    async getTurn({ turn: t }) {
+      return { turn: t, greeting: t === 1, text: openings[index], rawText: openings[index], variables }
+    },
+  } })
+  for (index = 0; index < openings.length; index++) {
+    variables = null
+    const pending = getState()
+    await new Promise(resolve => setImmediate(resolve))
+    variables = { stat_data: structuredClone(stats[index]) }
+    assert.deepEqual((await pending).statData, stats[index])
+  }
+  index = 1
+  variables = null
+  const switching = getState()
+  await new Promise(resolve => setImmediate(resolve))
+  index = 2
+  variables = { stat_data: structuredClone(stats[index]) }
+  const switched = await switching
+  assert.deepEqual(switched.statData, stats[index])
+  assert.equal(switched.phone.unreadFromLinwei, 0)
+  turn = 2
+  variables.stat_data.关系.好感度++
+  reads = 0
+  assert.equal((await getState()).statData.关系.好感度, 29)
+  assert.equal(reads, 1)
+})
+
+test('随手拍配文和纯照片只投影一次，原生轮号跳过开场切换且保留历史同图', () => {
+  for (const text of ['', '你送的绿萝长新叶了！']) {
+    const photo = '玻璃窗边的绿萝'
+    const { mainChatText } = applyPlayerWechatMessage(createInitialPhoneState(), { text, photo })
+    assert.equal(mainChatText, '[手机微信] 我给林微发了条微信：[照片：玻璃窗边的绿萝]' + (text ? ' ' + text : ''))
+    const userAction = parsePlayerPhoneInput(mainChatText)
+    const user = { role: 'user', turn: 0, sourceText: mainChatText }
+    const transcriptRows = [{ role: 'assistant', turn: 1 }, user]
+    const activeTurnBuffer = { targetTurn: 3, userAction }
+    const live = projectPhoneStateFromBranch({ transcriptRows, maxTurn: 2, activeTurnBuffer })
+    assert.deepEqual(live.messages.map(m => [m.photo, m.text]), [[photo, text]])
+    const saved = [...transcriptRows.slice(0, 1), { ...user, turn: 3 }, { role: 'assistant', turn: 3 }]
+    const restored = projectPhoneStateFromBranch({ transcriptRows: saved, maxTurn: 3 })
+    assert.deepEqual(restored.messages.map(m => [m.photo, m.text]), [[photo, text]])
+    assert.equal(projectPhoneStateFromBranch({ transcriptRows: saved, maxTurn: 1 }).messages.length, 0)
+    assert.equal(projectPhoneStateFromBranch({ transcriptRows: [...saved, user], maxTurn: 4,
+      activeTurnBuffer: { targetTurn: 5, userAction } }).messages.length, 2)
+  }
 })

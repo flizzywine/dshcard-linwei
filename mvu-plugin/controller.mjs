@@ -1,10 +1,37 @@
 // 《同居女友（林微）》纯文字 MVU 轻量程序控制模块（Single Source of Truth）
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
+import { walletAfter, inventoryAfter, settlePayroll } from './economy.mjs'
+
+export const heroIdentity = '陈言是一家大公司的普通白领，做数据分析。'
+export const heroAgency = '陈言说什么、去哪里和做什么由玩家决定。职业是生活背景，未得到玩家确认时不替他自述职业，也不安排通勤、加班或工作任务。旧剧情里的职业以当时记录为准，续写采用当前设定，避免主动沿用旧职业或引出投资情节。'
+
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
+export const VALID_SCENE_LOCATIONS = Object.freeze([
+  '客厅沙发',
+  '客厅画架',
+  '开放厨房',
+  '我的卧室',
+  '林微卧室',
+  '洗手间',
+  '浴室',
+  '街角咖啡馆',
+  '街区商店',
+  '公司',
+  '晚风游乐场',
+])
+const VALID_SCENE_LOCATION_SET = new Set(VALID_SCENE_LOCATIONS)
+const LOCATION_PATHS = new Set(['/时空/主角位置', '/时空/林微位置'])
 export const OPENING_PRESET_DEFAULT = 'default'
 export const OPENING_PRESET_AFTERNOON_PHONE = 'afternoon-phone'
 export const OPENING_PRESET_FRIDAY_SCHEDULE = 'friday-schedule'
+
+export const OPENING_PRESET_BOX = 'friday-box'
+export const BOX_OPENING_STAT = {
+  时空: { 累计天数: 5, 星期: '周五', 当前时间: '17:50', 时段: '傍晚', 主角位置: '玄关', 林微位置: '玄关', 林微在场状态: '同处一室' },
+  关系: { 阶段索引: 1 },
+  系统门控: { 应当注入时空: true },
+}
 
 export const STAGE_CONFIG = Object.freeze({
   1: { name: '陌生合租', cap: 25, minDayToPromote: 2 },
@@ -14,11 +41,11 @@ export const STAGE_CONFIG = Object.freeze({
 })
 
 export const DEFAULT_TURN_MINUTES = 2
+export const MAX_TURN_ELAPSED_MINUTES = 366 * 1440
+const STORED_ELAPSED_MINUTES_LIMIT = 2880
 export const INITIAL_CYCLE_DAY = 27
-export const KEY_MEMORY_MAX_ITEMS = 10
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
-export const DAILY_AFFECTION_GAIN_CAP = 5
 export const CARE_KEYWORDS_RE = /热茶|热水|热饮|红糖|姜茶|暖水袋|暖宝宝|揉肚子|照顾|关心|安抚|陪伴|体贴|盖被|煮粥|煮汤|温水|抱抱/
 
 export const NORMAL_OUTFITS = Object.freeze([
@@ -41,14 +68,16 @@ export const PERIOD_OUTFITS = Object.freeze([
  */
 export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
   codeOnly: [
+    '/经济',
     '/时空/累计天数',
     '/时空/当前时间',
     '/关系/阶段索引',
     '/关系/当前阶段任务/咖啡馆偶遇或约会',
-    '/系统门控/今日好感已涨',
-    '/系统门控/今日好感统计日',
   ],
   coManaged: [
+    '/时空/咖啡馆交流',
+    '/物品去向',
+    '/时空/主角位置',
     '/时空/本轮经过分钟',
     '/关系/好感度',
     '/记忆与扩展/预留扩展/当前衣着简述',
@@ -59,11 +88,13 @@ export const LINWEI_MVU_CLASSIFICATION = Object.freeze({
  * 前台 LLM 隐藏路径声明（foregroundHidden）：
  * 仅声明非 codeOnly 的内部/剧透 LLM 变量（所有 codeOnly 基础变量与 derived 派生节点已由引擎默认对前台隐身，无需重复列入）。
  * 配合 hideAllUpdatesFromForeground: true 与 hideDirectoryFromForeground: true，
- * 彻底做到前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，全部状态走动态世界书 + schedule_read；
- * 保留 foregroundHidden 作为旧版引擎与路径级策略兜底，不影响玩家状态栏（status-block.html）、后台结算与世界书动态门控。
+ * 彻底做到前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，前台只接收当前场景提示；
+ * 保留 foregroundHidden 作为旧版引擎与路径级策略兜底，不影响玩家状态栏（mvu-plugin/client.js）、后台结算与世界书动态门控。
  */
 export const LINWEI_MVU_FOREGROUND_HIDDEN = Object.freeze([
   '/时空/本轮经过分钟',
+  '/时空/咖啡馆交流',
+  '/物品去向',
   '/关系/当前阶段任务',
 ])
 
@@ -77,17 +108,6 @@ function hasOperationOn(ops, targetPath) {
   if (!Array.isArray(ops) || !ops.length) return false
   const target = normalizePointer(targetPath)
   return ops.some(op => normalizePointer(op?.path) === target)
-}
-
-function hasDailyAffectionTracker(state) {
-  const gate = state?.系统门控
-  return Boolean(
-    gate &&
-      typeof gate === 'object' &&
-      !Array.isArray(gate) &&
-      Object.hasOwn(gate, '今日好感已涨') &&
-      Object.hasOwn(gate, '今日好感统计日'),
-  )
 }
 
 /**
@@ -122,14 +142,7 @@ export function resolveTurnElapsedMinutes({ state, llmOperations, toolOperations
     raw = fallback
   }
 
-  return Math.max(0, Math.min(720, Math.round(raw)))
-}
-
-function willTurnCrossDay({ baseline, state, llmOperations, toolOperations }) {
-  const src = baseline || state
-  const baseMinutes = parseClockMinutes(src?.时空?.当前时间)
-  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
-  return Math.floor((baseMinutes + elapsedMinutes) / 1440) > 0
+  return Math.max(0, Math.min(MAX_TURN_ELAPSED_MINUTES, Math.round(raw)))
 }
 
 export function parseClockMinutes(clockText) {
@@ -185,7 +198,7 @@ export function resolvePresenceStatus(clockText, heroLoc, linweiLoc) {
  */
 export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperations }) {
   const baseMinutes = parseClockMinutes(baseline?.时空?.当前时间)
-  const elapsedMinutes = resolveTurnElapsedMinutes({ baseline, state, llmOperations, toolOperations })
+  const elapsedMinutes = resolveTurnElapsedMinutes({ state, llmOperations, toolOperations })
 
   const nextTotal = baseMinutes + elapsedMinutes
   const daysAdded = Math.floor(nextTotal / 1440)
@@ -197,9 +210,9 @@ export function advanceTimeAndDay({ baseline, state, llmOperations, toolOperatio
 }
 
 /**
- * [跨日穿搭与每日状态重置]
- * 跨日时用 seededRandom('daily-outfit') 确定性生成次日穿搭（生理期第 1~5 天切换保暖居家穿搭），
- * 并重置每日好感增长计数器；程序绝不按作息表自动瞬移 /时空/林微位置。
+ * [跨日穿搭与生理周期推进]
+ * 跨日时用 seededRandom('daily-outfit') 确定性生成次日穿搭（生理期第 1~5 天切换保暖居家穿搭）；
+ * 程序绝不按作息表自动瞬移 /时空/林微位置。
  */
 export function advanceCycleAndDailyState({
   baseline,
@@ -234,11 +247,6 @@ export function advanceCycleAndDailyState({
       set['/记忆与扩展/预留扩展/当前衣着简述'] = seededRandom('daily-outfit').pick(outfitPool)
     }
 
-    if (hasDailyAffectionTracker(state)) {
-      set['/系统门控/今日好感已涨'] = 0
-      set['/系统门控/今日好感统计日'] = resolvedNextDay
-    }
-
     const cycleTag = isPeriod ? '（生理期，偏好室内休息与保暖居家服）' : nextCycleDay >= 25 ? '（经前敏感）' : ''
     signals.push(`跨日进入第 ${resolvedNextDay} 天${cycleTag}`)
   }
@@ -249,15 +257,13 @@ export function advanceCycleAndDailyState({
 }
 
 /**
- * [好感度单轮限幅、每日上限、生理期关怀倍率与动态阶段封顶]
+ * [好感度单轮限幅、生理期关怀倍率与动态阶段封顶]
  * 拦截 LLM 提交的 /关系/好感度 提议：
  * 1) 先将原始单轮增量收束在 [-8, +3]（扣分保留 -8，正向收紧至 +3）；
  * 2) 生理期（或经前敏感）出现递热茶/温柔安抚等正向关怀时触发 ×2 倍率；
- * 3) 按当前阶段好感上限（25 / 55 / 80 / 100）动态封顶，彻底杜绝跨阶段溢出；
- * 4) 若 /系统门控 包含 今日好感已涨 与 今日好感统计日，则进一步施加每日 +5 正增长硬上限，
- *    并通过 codeDeltas 原子落盘（跨日自动归零；旧局缺少这两键时安全跳过写入，仅保留单轮与阶段限幅）。
+ * 3) 按当前阶段好感上限（25 / 55 / 80 / 100）动态封顶，彻底杜绝跨阶段溢出。
  */
-export function modulateAffectionProposal({ baseline, state, llmOperations = [], toolOperations = [], storyText }) {
+export function modulateAffectionProposal({ state, llmOperations = [], storyText }) {
   const stageIdx = Math.max(1, Math.min(4, Math.floor(Number(state?.关系?.阶段索引) || 1)))
   const stageInfo = STAGE_CONFIG[stageIdx] || STAGE_CONFIG[1]
   const cap = Number.isFinite(Number(state?.关系?.阶段好感上限))
@@ -266,12 +272,6 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
   const current = Math.max(0, Math.round(Number(state?.关系?.好感度) || 0))
   const cyclePhase = String(state?.生理周期?.周期阶段 || '')
   const hasCareContext = CARE_KEYWORDS_RE.test(String(storyText || ''))
-
-  const currentDay = Math.max(1, Math.floor(Number(state?.时空?.累计天数) || 1))
-  const hasTracker = hasDailyAffectionTracker(state)
-  const prevTrackedDay = hasTracker ? Math.max(1, Math.floor(Number(state.系统门控.今日好感统计日) || 1)) : currentDay
-  const prevTodayGained = hasTracker ? Math.max(0, Math.round(Number(state.系统门控.今日好感已涨) || 0)) : 0
-  let todayGained = hasTracker && currentDay !== prevTrackedDay ? 0 : prevTodayGained
 
   const modulated = []
   const signals = []
@@ -292,21 +292,7 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
     const multiplier =
       clampedDelta > 0 && (cyclePhase === '生理期' || cyclePhase === '经前敏感') && hasCareContext ? 2 : 1
     const adjustedDelta = clampedDelta * multiplier
-    const stageCappedValue = Math.max(0, Math.min(cap, runningAffection + adjustedDelta))
-    const netGain = stageCappedValue - runningAffection
-
-    let nextValue = stageCappedValue
-    let dailyCapped = false
-    if (hasTracker && netGain > 0) {
-      const remaining = Math.max(0, DAILY_AFFECTION_GAIN_CAP - todayGained)
-      const allowedGain = Math.min(netGain, remaining)
-      nextValue = runningAffection + allowedGain
-      if (allowedGain < netGain) {
-        dailyCapped = true
-        signals.push(`今日好感增长已达每日上限 +${DAILY_AFFECTION_GAIN_CAP}（本日剩余额度 ${remaining}）`)
-      }
-      todayGained += allowedGain
-    }
+    const nextValue = Math.max(0, Math.min(cap, runningAffection + adjustedDelta))
 
     if (clampedDelta !== roundedRaw) {
       signals.push(
@@ -325,7 +311,6 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
       clampedDelta,
       multiplier,
       cap,
-      ...(hasTracker ? { dailyCap: DAILY_AFFECTION_GAIN_CAP, dailyCapped, todayGainedAfter: todayGained } : {}),
       before: runningAffection,
       after: nextValue,
     })
@@ -333,15 +318,7 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
     return { op: 'replace', path: op.path, value: nextValue }
   })
 
-  const codeDeltas = {}
-  if (hasTracker && !willTurnCrossDay({ baseline, state, llmOperations, toolOperations })) {
-    const gainedDelta = todayGained - prevTodayGained
-    const dayDelta = currentDay - prevTrackedDay
-    if (gainedDelta !== 0) codeDeltas['/系统门控/今日好感已涨'] = gainedDelta
-    if (dayDelta !== 0) codeDeltas['/系统门控/今日好感统计日'] = dayDelta
-  }
-
-  return { operations: nextOps, codeDeltas, modulated, signals }
+  return { operations: nextOps, codeDeltas: {}, modulated, signals }
 }
 
 /**
@@ -351,20 +328,24 @@ export function modulateAffectionProposal({ baseline, state, llmOperations = [],
  * 3) 当当前阶段的全部硬任务（好感达标、同居天数达标、咖啡馆偶遇或约会）与软任务（LLM 语义判定）均达成时，
  *    自动晋升 /关系/阶段索引（1→2→3→4）。
  */
-export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay }) {
+export function witnessedCafeMeeting(text = '') {
+  // 旧档没有交流字段。仅兜底同一场景内进店、双方辨认并当面说话的明确描写。
+  return text.split(/\n-{3,}|\n#{1,4} /).some(scene =>
+    /咖啡[馆店屋].{0,40}[\s\S]{0,45}(?:推门进去|走进店里|进了店)/.test(scene) &&
+    /林微[^。]{0,30}(?:坐在|站在|抬头)[\s\S]{0,180}(?:你脸上|看着你|叫住你)[\s\S]{0,50}[“「]陈言/.test(scene) &&
+    !/回忆|想象|如果|梦见|视频通话/.test(scene))
+}
+
+export function evaluateStagePromotion({ state, nextLinweiLoc, nextTime, nextDay, cafeMeeting = false }) {
   const set = {}
   const signals = []
   const heroLoc = String(state?.时空?.主角位置 || '')
   const linweiLoc = String(nextLinweiLoc || state?.时空?.林微位置 || '')
-  const minutes = parseClockMinutes(nextTime || state?.时空?.当前时间)
-  const isBedOrBath =
-    (linweiLoc === '浴室' && minutes >= 21 * 60 + 45 && minutes < 22 * 60 + 20) ||
-    (linweiLoc === '林微卧室' && (minutes >= 22 * 60 + 20 || minutes < 7 * 60))
-  const isTogether = Boolean(heroLoc && heroLoc === linweiLoc && !isBedOrBath)
+  const isTogether = resolvePresenceStatus(nextTime || state?.时空?.当前时间, heroLoc, linweiLoc) === '同处一室'
 
   const tasks = state?.关系?.当前阶段任务 || {}
   let cafeDone = Boolean(tasks.咖啡馆偶遇或约会)
-  if (!cafeDone && isTogether && heroLoc === '街角咖啡馆') {
+  if (!cafeDone && (cafeMeeting || (isTogether && heroLoc === '街角咖啡馆'))) {
     cafeDone = true
     set['/关系/当前阶段任务/咖啡馆偶遇或约会'] = true
     signals.push('达成阶段硬任务：街角咖啡馆偶遇/约会')
@@ -580,7 +561,7 @@ export function resolveLinweiWorldbookGate({ stage, statData } = {}) {
 }
 
 /**
- * [开场白识别：第 1 号初见开局 / 第 2 号午后手机开局 / 第 3 号周五日程约定测试]
+ * [开场白识别：第 1 号初见开局 / 第 2 号午后手机开局 / 第 3 号周五日程约定测试 / 第 4 号玄关纸箱]
  * 支持按 openingId / greetingIndex / swipeId、开场白正文特征或初始 stat_data 判定当前对局开场白预设，
  * 确保各开场白的初始状态、手机预置消息与日程约定互不污染，且支持第 0 轮切换开场白与回退对齐。
  */
@@ -588,15 +569,22 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
   const normalizedOpeningId = String(openingId || '').trim()
   if (normalizedOpeningId === 'alternate:0') return OPENING_PRESET_AFTERNOON_PHONE
   if (normalizedOpeningId === 'alternate:1') return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (normalizedOpeningId === 'alternate:4') return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (normalizedOpeningId === 'alternate:2' || normalizedOpeningId === 'alternate:3') return OPENING_PRESET_BOX
   if (normalizedOpeningId === 'primary') return OPENING_PRESET_DEFAULT
 
   const idx = Number.isInteger(greetingIndex) ? greetingIndex : Number.isInteger(swipeId) ? swipeId : null
   if (idx === 1) return OPENING_PRESET_AFTERNOON_PHONE
   if (idx === 2) return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (idx === 5) return OPENING_PRESET_FRIDAY_SCHEDULE
+  if (idx === 3 || idx === 4) return OPENING_PRESET_BOX
   if (idx === 0) return OPENING_PRESET_DEFAULT
 
   const src = String(rawText || text || '')
   if (src.trim()) {
+    if (src.includes('[日程测试] 周五傍晚·搬画') || src.includes('[打工测试] 晚高峰的最后一趟')) return OPENING_PRESET_BOX
+    if (src.includes('[合租日常] 午饭前的厨房') || /\[炒[股币]测试\] 午饭前的(?:股市|五百块)/.test(src)) return OPENING_PRESET_FRIDAY_SCHEDULE
+    if (src.includes('[日程测试] 周五傍晚·玄关的纸箱')) return OPENING_PRESET_BOX
     const hasDay4Afternoon = /(?:合租(?:已是)?第四天|第四天|第\s*4\s*天|周四下午|14:30)/.test(src)
     const hasOffice = /(?:公司工位|工位|写字楼|公司)/.test(src)
     const hasPhone = /(?:手机|微信|屏幕)/.test(src)
@@ -615,6 +603,7 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
     statData && typeof statData === 'object' && statData.stat_data && typeof statData.stat_data === 'object'
       ? statData.stat_data
       : statData
+  if (root?.时空?.累计天数 === 5 && root.时空.当前时间 === '17:50' && root.时空.主角位置 === '玄关') return OPENING_PRESET_BOX
   if (
     root &&
     typeof root === 'object' &&
@@ -644,7 +633,7 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
 /**
  * [第 2 号备选开场白「午后手机开局」初始 MVU 变量构造器]
  * 以默认 initialVariables 为模板深拷贝，完整保留全部 $meta.limits / classification / visibility，
- * 并将时空、生理周期、关系与门控干净对齐到「第 4 天 · 周四 14:30 · 分处两地（公司 vs 街角咖啡馆）」。
+ * 对齐「第 4 天 · 周四 14:30 · 陈言在公司、林微在街角咖啡馆」的时空、生理周期、关系与门控。
  */
 export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   const next = structuredClone(baseInitialVariables)
@@ -669,24 +658,17 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   next.关系.阶段索引 = 1
   next.关系.关系阶段 = STAGE_CONFIG[1].name
   next.关系.阶段好感上限 = STAGE_CONFIG[1].cap
-  next.关系.林微心境 = '放松温和'
   next.关系.当前阶段任务.好感达标 = false
   next.关系.当前阶段任务.破冰谈心 = false
   next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
   next.关系.当前阶段任务.真诚安抚烦恼 = false
   next.关系.当前阶段任务.正式告白回应 = false
 
-  next.记忆与扩展.关键记忆 = [
-    '初见合租：第1天12:00在客厅画架旁初次对作息',
-    '日常熟络：合租前三天相处顺利，彼此加了微信常随手聊日常',
-  ]
   next.记忆与扩展.预留扩展.当前衣着简述 = NORMAL_OUTFITS[1]
 
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
   next.系统门控.应当注入地点 = true
-  next.系统门控.今日好感已涨 = 0
-  next.系统门控.今日好感统计日 = day
 
   return next
 }
@@ -694,7 +676,7 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
 /**
  * [第 3 号备选开场白「周五 11:35 · 时空日程约定测试」初始 MVU 变量构造器]
  * 对齐第 5 天・周五 11:35，非经期卵泡期（第 10 天、精力充沛，与周五 14:00 咖啡馆写生完全自洽），
- * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁刚收尾上午画稿与工作，
+ * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁，临近午饭时间，
  * 所有派生字段（星期/时段/在场状态/生理周期/阶段上限等）均与 DAG 严格自洽。
  */
 export function buildFridayScheduleInitialVariables(baseInitialVariables) {
@@ -722,135 +704,77 @@ export function buildFridayScheduleInitialVariables(baseInitialVariables) {
   next.关系.阶段索引 = 2
   next.关系.关系阶段 = STAGE_CONFIG[2].name
   next.关系.阶段好感上限 = STAGE_CONFIG[2].cap
-  next.关系.林微心境 = '放松温和'
   next.关系.当前阶段任务.好感达标 = false
   next.关系.当前阶段任务.破冰谈心 = false
   next.关系.当前阶段任务.咖啡馆偶遇或约会 = false
   next.关系.当前阶段任务.真诚安抚烦恼 = false
   next.关系.当前阶段任务.正式告白回应 = false
 
-  next.记忆与扩展.关键记忆 = [
-    '初见合租：第1天12:00在客厅画架旁初次对作息',
-    '渐渐熟络：合租第五天，彼此作息已经合拍，约好中午一起在客厅吃午饭、晚饭后去江边散步',
-  ]
   next.记忆与扩展.预留扩展.当前衣着简述 = isPeriod ? PERIOD_OUTFITS[0] : NORMAL_OUTFITS[2]
 
   next.系统门控.应当注入时空 = true
   next.系统门控.距上次时空注入轮数 = 0
   next.系统门控.应当注入地点 = true
-  next.系统门控.今日好感已涨 = 0
-  next.系统门控.今日好感统计日 = day
 
   return next
 }
 
-const KEY_MEMORY_PATH = '/记忆与扩展/关键记忆'
+const LOCATION_ALIAS_RULES = Object.freeze([
+  { pattern: /咖啡/, target: '街角咖啡馆' },
+  { pattern: /商店|便利店|超市|小卖部|杂货店|菜市场|生鲜店/, target: '街区商店' },
+  { pattern: /游乐场|游乐园|摩天轮|过山车/, target: '晚风游乐场' },
+  { pattern: /厨房|灶台|料理台/, target: '开放厨房' },
+  { pattern: /办公室|工位|写字楼|公司|单位|职场/, target: '公司' },
+  { pattern: /浴室|淋浴|浴缸/, target: '浴室' },
+  { pattern: /洗手间|卫生间|厕所|盥洗室/, target: '洗手间' },
+  { pattern: /(?:林微|她)(?:的)?(?:卧室|房间|屋子?)/, target: '林微卧室' },
+  { pattern: /(?:陈言|我|男主|自己)(?:的)?(?:卧室|房间|屋子?)/, target: '我的卧室' },
+  { pattern: /画架|画桌|画室/, target: '客厅画架' },
+  { pattern: /沙发|茶几|客厅/, target: '客厅沙发' },
+])
 
-function isKeyMemoryPath(path) {
-  const ptr = normalizePointer(path)
-  return ptr === KEY_MEMORY_PATH || ptr.startsWith(`${KEY_MEMORY_PATH}/`)
-}
-
-function flattenKeyMemoryValues(value, out = []) {
-  if (Array.isArray(value)) {
-    for (const item of value) flattenKeyMemoryValues(item, out)
-  } else if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed) out.push(trimmed)
+/**
+ * [地点口语同义词归一化与自由真实地名保留]
+ * 1) 已在常用地标（VALID_SCENE_LOCATIONS）内的标准名保持原样；
+ * 2) 命中口语同义词/模糊简称（如「咖啡屋/咖啡店」「便利店/超市」「游乐园」「厨房」「办公室/工位」）时安全映射为对应常用地标名；
+ * 3) 未命中同义词规则的新真实地名（如「市立美术馆」「江边」「火锅店」）原样保留（仅去首尾空白），支持自由真实地点。
+ */
+export function normalizeSceneLocation(rawValue) {
+  if (typeof rawValue !== 'string') return rawValue
+  const trimmed = rawValue.trim()
+  if (!trimmed) return rawValue
+  if (VALID_SCENE_LOCATION_SET.has(trimmed)) return trimmed
+  for (const rule of LOCATION_ALIAS_RULES) {
+    if (rule.pattern.test(trimmed)) return rule.target
   }
-  return out
-}
-
-function cleanKeyMemoryList(list) {
-  const flat = flattenKeyMemoryValues(list)
-  const deduped = []
-  const seen = new Set()
-  for (const item of flat) {
-    if (seen.has(item)) continue
-    seen.add(item)
-    deduped.push(item)
-  }
-  return deduped.slice(-KEY_MEMORY_MAX_ITEMS)
-}
-
-function isSameStringArray(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-  for (let i = 0; i < a.length; i += 1) {
-    if (typeof a[i] !== 'string' || a[i] !== b[i]) return false
-  }
-  return true
+  return trimmed
 }
 
 /**
- * [关键记忆数组规范化]
- * 优雅兼容并清洗 LLM 对 /记忆与扩展/关键记忆 的常见误写：
- * - add /stat_data/记忆与扩展/关键记忆/-、add .../2、insert .../2、单字符串 replace、或误套二维数组 [["..."]]；
- * - 统一折叠转换为合法的扁平字符串数组 replace（去重、去空、保留最新 10 条），
- *   彻底避免数组语法细节触发分段回滚或二维数组结构畸变。
+ * [位置操作归一化]
+ * 在 modulate 阶段拦截 /时空/主角位置 与 /时空/林微位置 的口语简称（如「咖啡屋」「咖啡店」「便利店」「厨房」「工位」等），
+ * 归一化为常用地标名，同时对列表外的新真实地名（如「市立美术馆」「江边」「火锅店」）原样保留。
  */
-export function normalizeKeyMemoryOperations({ state, operations = [] } = {}) {
-  if (!Array.isArray(operations) || !operations.some(op => isKeyMemoryPath(op?.path))) {
-    return Array.isArray(operations) ? operations : []
+export function normalizeLocationOperations({ operations = [] } = {}) {
+  if (!Array.isArray(operations) || !operations.some(op => LOCATION_PATHS.has(normalizePointer(op?.path)))) {
+    return { operations: Array.isArray(operations) ? operations : [], signals: [] }
   }
 
-  const rawCurrent = state?.记忆与扩展?.关键记忆
-  let working = cleanKeyMemoryList(rawCurrent)
-  const nonMemoryOps = []
-  let insertPos = -1
-
-  for (const op of operations) {
-    if (!isKeyMemoryPath(op?.path)) {
-      nonMemoryOps.push(op)
-      continue
+  const signals = []
+  const nextOps = operations.map(op => {
+    const ptr = normalizePointer(op?.path)
+    if (!LOCATION_PATHS.has(ptr) || op?.op === 'remove' || typeof op?.value !== 'string') {
+      return op
     }
-    if (insertPos === -1) insertPos = nonMemoryOps.length
-    const ptr = normalizePointer(op.path)
-    if (ptr === KEY_MEMORY_PATH) {
-      if (op.op === 'remove') {
-        working = []
-      } else if (op.op === 'replace') {
-        if (Array.isArray(op.value)) {
-          working = flattenKeyMemoryValues(op.value)
-        } else {
-          working.push(...flattenKeyMemoryValues(op.value))
-        }
-      } else {
-        working.push(...flattenKeyMemoryValues(op.value))
-      }
-      continue
+    const normalized = normalizeSceneLocation(op.value)
+    if (normalized !== op.value) {
+      signals.push(`位置归一化（${ptr}）：${op.value} → ${normalized}`)
+      return { ...op, value: normalized }
     }
+    return op
+  })
 
-    const seg = ptr.slice(KEY_MEMORY_PATH.length + 1).split('/')[0]
-    if (op.op === 'remove') {
-      if (/^\d+$/.test(seg)) {
-        const idx = Number(seg)
-        if (idx >= 0 && idx < working.length) working.splice(idx, 1)
-      }
-      continue
-    }
-
-    const items = flattenKeyMemoryValues(op.value)
-    if (op.op === 'replace' && /^\d+$/.test(seg)) {
-      const idx = Number(seg)
-      if (idx >= 0 && idx < working.length) working.splice(idx, 1, ...items)
-      else working.push(...items)
-    } else if (/^\d+$/.test(seg)) {
-      const idx = Math.max(0, Math.min(working.length, Number(seg)))
-      working.splice(idx, 0, ...items)
-    } else {
-      working.push(...items)
-    }
-  }
-
-  const normalized = cleanKeyMemoryList(working)
-  if (!isSameStringArray(rawCurrent, normalized)) {
-    nonMemoryOps.splice(insertPos, 0, {
-      op: 'replace',
-      path: '/stat_data/记忆与扩展/关键记忆',
-      value: normalized,
-    })
-  }
-  return nonMemoryOps
+  return { operations: nextOps, signals }
 }
 
 /**
@@ -859,7 +783,7 @@ export function normalizeKeyMemoryOperations({ state, operations = [] } = {}) {
  * 并附带 codeDeltas['/时空/本轮经过分钟'] = 0（向引擎声明该路径允许归零回落而不触发 no-effect）：
  * 1) tick 消费完后归零时，auditMvuSettlement 不会因 0 -> 0 报错；
  * 2) 同批其他字段触发 segmented: true 分段回滚时，本条合法耗时仍留在 kept 中绝不蒸发；
- * 3) 依然从虚拟基线 0 解析并限幅 [0, 720]，杜绝脏存档滚雪球。
+ * 3) 暂存字段沿用旧卡上限 2880，tick 直接从宿主提供的原始提议计算实际跨度，支持长时间快进。
  */
 export function normalizeElapsedMinutesOperations({ baseline, state, operations = [], toolOperations = [] } = {}) {
   if (!Array.isArray(operations) || !operations.some(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')) {
@@ -891,7 +815,7 @@ export function normalizeElapsedMinutesOperations({ baseline, state, operations 
   nonElapsedOps.splice(insertPos, 0, {
     op: 'replace',
     path: '/stat_data/时空/本轮经过分钟',
-    value: elapsedMinutes,
+    value: Math.min(STORED_ELAPSED_MINUTES_LIMIT, elapsedMinutes),
   })
   return {
     operations: nonElapsedOps,
@@ -909,19 +833,22 @@ export function createLinweiMvuController() {
     hideDirectoryFromForeground: true,
     modulate(ctx) {
       const res = modulateAffectionProposal(ctx)
-      const memNormalized = normalizeKeyMemoryOperations({
-        state: ctx?.state,
+      const locNormalized = normalizeLocationOperations({
         operations: Array.isArray(res?.operations) ? res.operations : [],
       })
       const elapsedNormalized = normalizeElapsedMinutesOperations({
         baseline: ctx?.baseline,
         state: ctx?.state,
-        operations: memNormalized,
+        operations: locNormalized.operations,
         toolOperations: ctx?.toolOperations,
       })
       return {
         ...res,
         operations: elapsedNormalized.operations,
+        signals: [
+          ...(Array.isArray(res?.signals) ? res.signals : []),
+          ...(Array.isArray(locNormalized.signals) ? locNormalized.signals : []),
+        ],
         codeDeltas: {
           ...(res?.codeDeltas || {}),
           ...elapsedNormalized.codeDeltas,
@@ -933,7 +860,29 @@ export function createLinweiMvuController() {
       const operations = []
       const signals = []
 
-      const timeRes = advanceTimeAndDay(ctx)
+      // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
+      const action = ctx.playerAction?.data?.economy
+      const receipt = ['trade', 'shop', 'gift'].includes(action?.kind) ? action : null
+      const orderOnly = ['trade', 'shop'].includes(receipt?.kind) && !ctx.playerAction.message?.trim()
+      const timeRes = orderOnly
+        ? { nextTime: ctx.baseline.时空.当前时间, nextDay: ctx.baseline.时空.累计天数, daysAdded: 0 }
+        : advanceTimeAndDay(ctx)
+      const wallet = walletAfter(ctx.baseline, receipt)
+      const baselineDay = Math.max(1, Math.floor(Number(ctx.baseline.时空.累计天数) || 1))
+      settlePayroll(wallet, baselineDay, Number(timeRes.nextDay) || baselineDay, ctx.turn)
+      // 仅消费本轮操作。非空提议直接清空会被宿主判作 no-effect，保留轮次标记至下一轮。
+      const proposal = path => [...(ctx.toolOperations || []), ...(ctx.llmOperations || [])]
+        .findLast(op => normalizePointer(op.path) === path && typeof op.value === 'string')?.value
+      const handled = '已处理第' + ctx.turn + '轮'
+      const facts = proposal('/物品去向')
+      const { 主角位置: heroLoc, 林微位置: linweiLoc } = ctx.state.时空
+      const togetherAtEnd = resolvePresenceStatus(timeRes.nextTime, heroLoc, linweiLoc) === '同处一室'
+      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText, togetherAtEnd, ctx.turn)
+      if (inventory) wallet.物品 = inventory
+      if (Object.hasOwn(ctx.state, '物品去向')) set['/物品去向'] = facts ? handled : ''
+      else if (inventory) operations.push({op:'add',path:'/物品去向',value:''})
+      if (ctx.state.经济) set['/经济'] = wallet
+      else operations.push({ op: 'add', path: '/经济', value: wallet })
       set['/时空/当前时间'] = timeRes.nextTime
       set['/时空/本轮经过分钟'] = 0
       if (timeRes.daysAdded > 0) set['/时空/累计天数'] = timeRes.nextDay
@@ -942,7 +891,6 @@ export function createLinweiMvuController() {
         ...ctx,
         daysAdded: timeRes.daysAdded,
         nextDay: timeRes.nextDay,
-        nextTime: timeRes.nextTime,
       })
       Object.assign(set, dailyRes.set)
       signals.push(...dailyRes.signals)
@@ -960,7 +908,14 @@ export function createLinweiMvuController() {
         })
       }
 
+      // 只接受本轮正文里的现场交流证据。临时字段不会随时间线延续。
+      const evidence = proposal('/时空/咖啡馆交流')
+      const cafeMeeting = witnessedCafeMeeting(ctx.storyText) || typeof evidence === 'string' && evidence.length >= 4 &&
+        ctx.storyText?.includes(evidence) && /咖啡[馆店屋]/.test(ctx.storyText)
+      if (Object.hasOwn(spaceObj, '咖啡馆交流')) set['/时空/咖啡馆交流'] = evidence ? handled : ''
+      else operations.push({ op:'add', path:'/时空/咖啡馆交流', value:'' })
       const stageRes = evaluateStagePromotion({
+        cafeMeeting,
         state: ctx.state,
         nextLinweiLoc: dailyRes.nextLinweiLoc,
         nextTime: timeRes.nextTime,

@@ -1,846 +1,347 @@
-// 《同居女友（林微）》统一日程与约定时间轴引擎（CRUD + 自动日常铺设 + 轻柔到点提醒）
-// - 统一时间轴文档：每条事项包含 id / source('routine' | 'appointment') / day / time / title / location / status；
-// - 程序自动按工作日（周一~周五）与周末（周六~周日）幂等铺设日常日程，任何已修改/完成/取消的日常绝不被覆盖复活；
-// - 后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list / add / update / complete / cancel / delete）与 settlementSection；
-// - 前台正文 Agent 仅注册轻量只读查询工具 schedule_read（按需查今日/未来日程，不塞满常驻上下文）；
-// - 使用 tavern.publishOutput / readOutput 严格绑定 (turn, textVersion) 时间线，确保回退、重生成、切换版本 100% 同步还原；
-// - 前台 turnSection 对临近/到点事项注入统一轻柔非强制提示（远期 0 噪音，routine 超时 >90m 自动淡出，同时间约定不重复刷屏）；
-// - 通过 publishState('appointments') 与 appointments:state RPC 实时同步到状态栏「📅 日程与约定」清单。
+import { normalizeSceneLocation, parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE, OPENING_PRESET_BOX, BOX_OPENING_STAT } from './controller.mjs'
+import { computeTextDigest, createTimelineStore, findSnapshotInArchive, recordSnapshotInArchive, readGameTimeInfo } from './timeline-store.mjs'
+import { creditedPaydays, gameCalendarStoryRule, gameDateLabel, monthlySalary, projectPayroll, yuan } from './economy.mjs'
+import { calendarTaskContext } from './context.mjs'
 
-import {
-  WEEKDAYS,
-  parseClockMinutes,
-  OPENING_PRESET_DEFAULT,
-  OPENING_PRESET_AFTERNOON_PHONE,
-  OPENING_PRESET_FRIDAY_SCHEDULE,
-} from './controller.mjs'
-import {
-  normalizeClockTime,
-  normalizeTextVersion,
-  readGameTimeInfo,
-  resolveActiveTurn,
-  createTimelineStore,
-} from './timeline-store.mjs'
+const plugin = 'linwei-mvu-controller'
+const name = 'appointments'
+// 底稿只安排林微自己的生活。共同活动由日程成员按实际参与意愿记录。
+// 开场给出的习惯是上午在客厅画稿、13:30 后去咖啡馆写生。
+// 每个时段只列可搭话或共同选择的节点。阶段只改变题材，不预设玩家在场。
+function slot(period, common, ...themes) {
+  return { period, common, themes }
+}
+const weekdays = [
+  slot('上午', [
+    ['客厅画架', '试画窗边的光影'], ['客厅画架', '比较两版封面草图'],
+    ['客厅画架', '给街景稿调色'], ['客厅画架', '挑选人物稿的表情'],
+  ], ['客厅画架', '画合租屋的窗景'], ['客厅画架', '试画咖啡馆的招牌'],
+  ['客厅画架', '给双人剪影上色'], ['客厅画架', '画情侣明信片草稿']),
+  slot('下午', [
+    ['街角咖啡馆', '速写街口的行人'], ['街角咖啡馆', '画橱窗里的倒影'],
+    ['街角咖啡馆', '画吧台的人物速写'], ['街角咖啡馆', '写生窗外的花摊'],
+  ], ['街角咖啡馆', '速写沿街店面'], ['街角咖啡馆', '画甜点小样'],
+  ['街角咖啡馆', '速写靠窗的双人座'], ['街角咖啡馆', '画约会街景速写']),
+]
+const weekends = [
+  slot('上午', [
+    ['街区商店', '挑选当季水果'], ['文具店', '试用不同粗细的画笔'],
+    ['开放厨房', '试做厚蛋烧'], ['面包店', '挑选早餐面包'],
+  ], ['街区商店', '挑选厨房收纳盒'], ['开放厨房', '试烤黄油饼干'],
+  ['花店', '挑选桌花'], ['家居店', '挑选成对的马克杯']),
+  slot('下午', [
+    ['江边步道', '画桥梁速写'], ['市立美术馆', '看插画展'],
+    ['社区广场', '速写放风筝的人'], ['街区花园', '拍花草参考照'],
+  ], ['社区书店', '翻看街区风物图册'], ['河堤', '画沿岸小店'],
+  ['江边步道', '寻找画夕阳的取景点'], ['晚风游乐场', '画摩天轮明信片']),
+]
+const evening = slot('晚上', [
+  ['开放厨房', '试做南瓜汤'], ['客厅沙发', '挑选晚间电影'],
+  ['开放厨房', '调试凉面酱汁'], ['客厅画架', '挑选挂画的画框'],
+], ['客厅', '比对置物架的摆放位置'], ['开放厨房', '试调水果茶'],
+['客厅沙发', '挑选相册封面'], ['客厅', '挑选旅行照片做挂画'])
 
-export { normalizeClockTime }
+const people = item => Array.isArray(item.participants)
+  ? [...new Set(item.participants.filter(p => typeof p === 'string').map(p => p.trim()).filter(Boolean))] : []
+const heroWeekdayRoutine = [
+  { time: '09:00', endTime: '12:00', period: '上午', title: '上班' },
+  { time: '12:00', endTime: '13:00', period: '中午', title: '午休' },
+  { time: '13:00', endTime: '17:00', period: '下午', title: '上班' },
+  { time: '17:00', period: '傍晚', title: '下班' },
+]
+const weekendDays = ['周六', '周日']
+export const heroRoutineText = '陈言的工作日程：周一至周五' + heroWeekdayRoutine
+  .map(({ time, endTime, title }) => (endTime ? time + '–' + endTime : time) + ' ' + title).join('，') +
+  '。空闲时间留给玩家决定。工时和午休只提供时间背景，不推定陈言的位置、行动或承诺。'
 
-export const APPOINTMENTS_PLUGIN_NAME = 'linwei-mvu-controller'
-export const APPOINTMENTS_OUTPUT_NAME = 'appointments'
-export const APPOINTMENTS_STATE_CHANNEL = 'appointments'
-export const APPOINTMENTS_MAX_ITEMS = 80
-export const APPOINTMENT_APPROACHING_MINUTES = 30
-export const APPOINTMENT_DUE_GRACE_MINUTES = 60
-export const ROUTINE_FADE_OUT_MINUTES = 90
-export const ROUTINE_OVERLAP_MINUTES = 15
-
-export const SCHEDULE_SOURCE_ROUTINE = 'routine'
-export const SCHEDULE_SOURCE_APPOINTMENT = 'appointment'
-
-export const WEEKDAY_ROUTINE_TEMPLATES = Object.freeze([
-  { key: 'draw', time: '09:00', title: '画稿', location: '客厅画架' },
-  { key: 'lunch', time: '12:00', title: '午饭', location: '开放厨房' },
-  { key: 'cafe', time: '14:00', title: '街角咖啡馆写生', location: '街角咖啡馆' },
-  { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
-  { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
-  { key: 'sleep', time: '23:30', title: '睡觉', location: '林微卧室' },
-])
-
-export const WEEKEND_ROUTINE_TEMPLATES = Object.freeze([
-  { key: 'morning', time: '09:30', title: '睡懒觉/早餐', location: '开放厨房' },
-  { key: 'lunch', time: '12:30', title: '简单午饭', location: '开放厨房' },
-  { key: 'art', time: '14:00', title: '逛展/画画', location: '客厅画架' },
-  { key: 'dinner', time: '18:30', title: '做晚饭', location: '开放厨房' },
-  { key: 'bath', time: '22:00', title: '洗澡', location: '浴室' },
-  { key: 'sleep', time: '23:50', title: '睡觉', location: '林微卧室' },
-])
-
-function cleanText(value, maxLen) {
-  return String(value ?? '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen)
+function weekdayOf(item, now) {
+  const week = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+  const index = week.indexOf(now.weekday)
+  return index < 0 ? '' : week[((index + item.day - now.day) % 7 + 7) % 7]
+}
+function projectHeroRoutine(days, now) {
+  return [...new Set(days)].flatMap(day => {
+    const weekday = weekdayOf({ day }, now)
+    if (!weekday || weekendDays.includes(weekday)) return []
+    return heroWeekdayRoutine.map((slot, index) => ({
+      ...slot, id: 'hero-routine-' + day + '-' + index, day, weekday, participants: ['陈言'],
+    })).filter(item => !expired(item, now))
+  })
 }
 
-export function toTotalMinutes(day, clockText) {
-  const normalizedDay = Math.max(1, Math.floor(Number(day) || 1))
-  const clockMins = parseClockMinutes(clockText)
-  return (normalizedDay - 1) * 1440 + clockMins
+function projectPaydays({ nextDay, credit }, now) {
+  const days = creditedPaydays(credit)
+  return [...days, nextDay].map((day, index) => ({
+    id: 'payday-' + day, day, weekday: weekdayOf({ day }, now), period: '全天',
+    participants: ['陈言'], location: '银行卡',
+    title: (index < days.length ? '工资已到账 ' : '预计工资到账 ') + yuan(monthlySalary),
+  })).filter(item => !expired(item, now))
 }
-
-export function getWeekdayForDay(day) {
-  const normalizedDay = Math.max(1, Math.floor(Number(day) || 1))
-  return WEEKDAYS[(normalizedDay - 1) % 7]
+function describe(item, now) {
+  const time = [gameDateLabel(item.day), weekdayOf(item, now), item.period, item.time].filter(Boolean).join(' ')
+  return [time, item.location || '地点未定', people(item).join('、') || '参与者未记录', item.kind === 'scene' ? sceneLabel(item) : item.title].join('｜')
 }
-
-export function isWeekendDay(day) {
-  const normalizedDay = Math.max(1, Math.floor(Number(day) || 1))
-  return (normalizedDay - 1) % 7 >= 5
+// day 是具体时刻所在的日历日。无具体时刻的深夜从 day 当晚开始。
+const periods = ['清晨', '上午', '中午', '下午', '晚上', '深夜']
+const hours = [5, 8, 12, 14, 18, 22, 29]
+const aliases = new Map(Object.entries({ 早上: '上午', 早晨: '清晨', 一早: '清晨', 正午: '中午', 午后: '下午', 傍晚: '晚上', 夜晚: '晚上', 夜里: '深夜', 凌晨: '深夜' }))
+const validTime = time => typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+function periodOf(time) {
+  const hour = Number(time.slice(0, 2))
+  return periods[hours.findIndex(h => h > hour) - 1] || '深夜'
 }
-
-export function getRoutineTemplatesForDay(day) {
-  return isWeekendDay(day) ? WEEKEND_ROUTINE_TEMPLATES : WEEKDAY_ROUTINE_TEMPLATES
+function startDay(item) {
+  return item.day - (item.time && item.time < '05:00' ? 1 : 0)
 }
-
-function normalizeSource(rawSource, id = '') {
-  if (rawSource === SCHEDULE_SOURCE_ROUTINE || rawSource === SCHEDULE_SOURCE_APPOINTMENT) {
-    return rawSource
+const start = item => startDay(item) * 1440 + hours[periods.indexOf(item.period)] * 60
+function end(item) {
+  if (item.endTime) return item.day * 1440 + parseClockMinutes(item.endTime)
+  if (item.period === '全天') return (item.day + 1) * 1440
+  return startDay(item) * 1440 + hours[periods.indexOf(item.period) + 1] * 60
+}
+const clockAt = now => now.day * 1440 + parseClockMinutes(now.clock)
+const at = item => item.time ? item.day * 1440 + parseClockMinutes(item.time) : start(item)
+const chronological = (a, b) => at(a) - at(b)
+function timing(item, now) {
+  const t = clockAt(now)
+  if (t < at(item)) return 'upcoming'
+  if (item.time ? t === at(item) : t < end(item)) return 'due'
+  return 'overdue'
+}
+function expired(item, now) {
+  const t = clockAt(now)
+  if (item.kind !== 'appointment') {
+    return item.time && !item.endTime ? t - at(item) > 90 : t >= end(item)
   }
-  return String(id || '').startsWith('rt_') ? SCHEDULE_SOURCE_ROUTINE : SCHEDULE_SOURCE_APPOINTMENT
+  if (!item.time && item.period === '深夜' && t < end(item)) return false
+  return item.day < now.day || t - (item.time ? at(item) : end(item)) > 240
 }
+const pending = (state, now) => state.items.filter(i => i.status === 'pending' && !expired(i, now)).sort(chronological)
+const recentScenes = (items, now) => items.filter(i => i.kind === 'scene' && at(i) <= clockAt(now))
 
-function inferRoutineDayFromKeyOrId(routineKey, id) {
-  const keyMatch = /^(\d+):/.exec(String(routineKey || ''))
-  if (keyMatch) return Math.max(1, Number(keyMatch[1]))
-  const idMatch = /^rt_d(\d+)_/.exec(String(id || ''))
-  if (idMatch) return Math.max(1, Number(idMatch[1]))
-  return null
-}
-
-export function createInitialAppointmentsState(openingPreset = OPENING_PRESET_DEFAULT) {
-  const base = {
-    version: 2,
-    nextSeq: 1,
-    seededDays: [],
-    items: [],
-  }
-
-  if (openingPreset === OPENING_PRESET_FRIDAY_SCHEDULE) {
-    const seeded = ensureDailyRoutines(base, 5, { nowClock: '11:35', completeBeforeClock: true }).state
-    const presetIso = '2026-01-05T11:35:00.000Z'
-    return sanitizeAppointmentsState({
-      version: 2,
-      nextSeq: 3,
-      seededDays: seeded.seededDays,
-      items: [
-        ...seeded.items,
-        {
-          id: 'apt_1',
-          source: SCHEDULE_SOURCE_APPOINTMENT,
-          routineKey: '',
-          day: 5,
-          time: '12:00',
-          title: '一起在客厅吃午饭',
-          location: '客厅',
-          status: 'pending',
-          createdDay: 5,
-          createdTime: '11:35',
-          updatedAt: presetIso,
-        },
-        {
-          id: 'apt_2',
-          source: SCHEDULE_SOURCE_APPOINTMENT,
-          routineKey: '',
-          day: 5,
-          time: '19:00',
-          title: '晚饭后去江边散步',
-          location: '江边',
-          status: 'pending',
-          createdDay: 5,
-          createdTime: '11:35',
-          updatedAt: presetIso,
-        },
-      ],
-    })
-  }
-
-  return base
-}
-
-export function sanitizeAppointmentsState(raw) {
-  if (!raw || typeof raw !== 'object') return createInitialAppointmentsState()
-  const rawItems = Array.isArray(raw.items) ? raw.items : []
+export function migrate(raw = {}) {
   const items = []
-  let maxSeq = 0
-  const seenIds = new Set()
-  const seededDaysSet = new Set()
+  for (const old of raw.items || []) {
+    if (!old?.title || !old.day || (!periods.includes(old.period) && !validTime(old.time))) continue
+    const source = old.kind || old.source || 'appointment'
+    const status = old.status === 'canceled' ? 'cancelled' : old.status || 'pending'
+    const kind = source === 'appointment' ? source : 'scene'
+    const item = { ...old, kind, source: source === 'routine' ? source : kind, status,
+      period: old.period || periodOf(old.time) }
+    // 已确认约定和其他人物照常保留。旧职业的个人场景不再出现在待办中。
+    if (status === 'pending' && kind === 'scene' && people(item).join() === '陈言' &&
+        /跑单|送外卖|外卖单|配送单|骑手/.test(item.title)) item.status = 'archived'
+    if (item.status === 'pending' && kind === 'scene' && (old.draft || source === 'routine')) {
+      item.day = startDay(item)
+      delete item.time
+    }
+    items.push(item)
+  }
+  const nextSeq = items.reduce((seq, i) => Math.max(seq, Number(/^event_(\d+)$/.exec(i.id)?.[1] || 0) + 1), raw.nextSeq || 1)
+  return { version: 5, nextSeq, stage: raw.stage,
+    cursor: raw.version === 5 ? raw.cursor : undefined, items }
+}
 
-  if (Array.isArray(raw.seededDays)) {
-    for (const d of raw.seededDays) {
-      const n = Math.floor(Number(d))
-      if (Number.isFinite(n) && n >= 1) seededDaysSet.add(n)
+const previewSize = 5
+// 旧事件的解释可能预写剧情，前台只取短题，面板仍保留完整原文。
+const sceneLabel = item => people(item).length ? item.title : item.title.split(/[：。；（]/)[0] || item.title
+function futureScenes(state, now) {
+  const seen = new Set()
+  return pending(state, now).filter(i => {
+    if (i.kind !== 'scene' || at(i) <= clockAt(now)) return false
+    const key = JSON.stringify([i.title, i.location, people(i).sort()])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function draft(raw, context) {
+  const { day, clock, stage, gameId } = context
+  const state = migrate(raw)
+  const now = clockAt(context)
+  for (const item of state.items) {
+    if (item.status === 'pending' && expired(item, context)) item.status = 'archived'
+  }
+  // 旧版只生成事件标题。仅重抽未编辑且尚未发生的程序底稿，不从标题猜人物和地点。
+  const obsolete = i => i.kind === 'scene' && i.draft === true && i.status === 'pending' &&
+    at(i) > now && (!people(i).length || !i.location)
+  if (state.items.some(obsolete)) {
+    state.items = state.items.filter(i => !obsolete(i))
+    state.cursor = now
+  }
+  if (state.stage !== stage) {
+    state.items = state.items.filter(i => i.kind !== 'scene' || !i.draft || i.status !== 'pending' || at(i) <= now)
+    state.stage = stage
+    state.cursor = undefined
+  }
+  // 迁移中若有多份已确认约定落在同一时段，保留原件交给玩家解决。
+  const occupied = new Set()
+  const priority = i => i.kind === 'appointment' ? 0 : i.draft || i.source === 'routine' ? 2 : 1
+  state.items = state.items.sort((a, b) => priority(a) - priority(b)).filter(i => {
+    if (i.status !== 'pending') return true
+    if (occupied.has(start(i)) && i.kind !== 'appointment') return false
+    occupied.add(start(i))
+    return true
+  })
+  const future = futureScenes(state, { day, clock })
+  const reserved = new Set(future.map(i => i.title))
+  let missing = previewSize - future.length
+  const retired = new Set(state.items.filter(i => i.kind === 'scene' && i.status !== 'pending')
+    .sort(chronological).slice(-previewSize).map(sceneLabel))
+  let cursor = Math.max(now, state.cursor ?? now,
+    ...future.filter(i => i.draft).map(start))
+  // 白天保留两个节点，部分晚上留白。仅追加缺口，避开约定和最近的题材。
+  for (let d = Math.floor(cursor / 1440); missing > 0; d++) {
+    const draw = key => parseInt(computeTextDigest([gameId, stage, d, key].join(':')).slice(0, 8), 16) / 2 ** 32
+    const weekday = weekdayOf({ day: d }, context)
+    const weekend = weekday ? ['周六', '周日'].includes(weekday) : [6, 0].includes(d % 7)
+    const slots = [...(weekend ? weekends : weekdays)]
+    if (draw('evening') < 0.6) slots.push(evening)
+    const recent = new Set(state.items.filter(i => i.day >= d - 2 && i.day <= d).map(i => i.title))
+    for (let slot = 0; slot < slots.length && missing > 0; slot++) {
+      const { period, common, themes } = slots[slot]
+      const item = { id: 'd' + [stage, d, slot].join('-'), day: d, period, kind: 'scene', source: 'scene',
+        draft: true, status: 'pending' }
+      if (start(item) <= cursor || occupied.has(start(item)) || state.items.some(i => i.id === item.id)) continue
+      const theme = themes[stage - 1]
+      const choices = [theme, ...common].filter(([, title]) =>
+        !recent.has(title) && !reserved.has(title) && !retired.has(title))
+      if (!choices.length) continue
+      const [location, title] = choices.includes(theme) && draw('theme' + slot) < 0.5
+        ? theme : choices[Math.floor(draw(slot) * choices.length)]
+      Object.assign(item, { location, title, participants: ['林微'] })
+      reserved.add(item.title)
+      missing--
+      state.items.push(item)
+      occupied.add(start(item))
+      state.cursor = cursor = start(item)
     }
   }
+  // 旧轮完整快照仍可回看。限制滚动副本大小，始终保留有效约定。
+  const active = pending(state, { day, clock })
+  const history = state.items.filter(i => !active.includes(i)).sort(chronological)
+  state.items = [...history.slice(-60), ...active]
+  return state
+}
 
-  for (let i = 0; i < rawItems.length; i += 1) {
-    const item = rawItems[i]
-    if (!item || typeof item !== 'object') continue
-    const title = cleanText(item.title, 80)
-    const time = normalizeClockTime(item.time)
-    const day = Math.floor(Number(item.day))
-    if (!title || !time || !Number.isFinite(day) || day < 1) continue
-
-    let id = cleanText(item.id, 40)
-    const seqMatch = /^apt_(\d+)$/.exec(id)
-    if (seqMatch) {
-      maxSeq = Math.max(maxSeq, Number(seqMatch[1]))
-    }
-    if (!id || seenIds.has(id)) {
-      maxSeq += 1
-      id = `apt_${maxSeq}`
-    }
-    seenIds.add(id)
-
-    const source = normalizeSource(item.source, id)
-    const routineKey = source === SCHEDULE_SOURCE_ROUTINE ? cleanText(item.routineKey, 40) : ''
-    if (source === SCHEDULE_SOURCE_ROUTINE) {
-      const inferredDay = inferRoutineDayFromKeyOrId(routineKey, id)
-      if (inferredDay) seededDaysSet.add(inferredDay)
-    }
-
-    const status =
-      item.status === 'completed' || item.status === 'cancelled' ? item.status : 'pending'
-    items.push({
-      id,
-      source,
-      routineKey,
-      day,
-      time,
-      title,
-      location: cleanText(item.location, 40),
-      status,
-      createdDay: Math.max(1, Math.floor(Number(item.createdDay) || day)),
-      createdTime: normalizeClockTime(item.createdTime) || '12:00',
-      updatedAt: cleanText(item.updatedAt, 40) || '2026-01-01T00:00:00.000Z',
-    })
+export function edit(state, args, now) {
+  const { action, id } = args
+  const list = pending(state, now)
+  if (action === 'list') return { ok: true, items: list }
+  const old = id && state.items.find(i => i.id === id)
+  if (action !== 'add' && !list.includes(old)) return { ok: false, error: '请查询有效 id' }
+  if (action === 'cancel' || action === 'complete') {
+    old.status = action === 'cancel' ? 'cancelled' : 'completed'
+    return { ok: true, item: old }
   }
+  if (!['add', 'update'].includes(action)) return { ok: false, error: '操作无效' }
+  const base = action === 'update' ? old : {}
+  const input = { ...base, ...args }
+  if (action === 'update' && args.kind === 'appointment' && base.kind !== 'appointment') {
+    // 场景变为约定时，不把原有个人计划的地点、人物当成已确认信息。
+    input.participants = args.participants ?? []
+    input.location = args.location ?? ''
+  }
+  if (base.kind === 'appointment' && input.kind !== base.kind) return { ok: false, error: '不能将已确认约定改成个人计划' }
+  const requested = aliases.get(args.period) || args.period
+  const time = args.time ?? (requested && requested !== base.period ? undefined : base.time)
+  const period = requested ?? (validTime(time) ? periodOf(time) : base.period)
+  // 对“今晚深夜”补充凌晨时刻时保持原占位，显式 day 始终按日历日解释。
+  let day = input.day
+  if (args.day === undefined && period === '深夜' && base.period === period) {
+    day = startDay(base) + (time && time < '05:00' ? 1 : 0)
+  }
+  const { title, location = '', kind = 'scene' } = input
+  const participants = people(input)
+  if (args.participants !== undefined && (!Array.isArray(args.participants) || !participants.length ||
+    participants.length > 12 || args.participants.some(p => typeof p !== 'string' || !p.trim() || p.length > 30))) {
+    return { ok: false, error: '参与者须为实际参与者姓名数组' }
+  }
+  if (action === 'add' && kind === 'scene' && (!participants.length || typeof location !== 'string' || !location.trim())) {
+    return { ok: false, error: '临时日程需写明参与人和地点，资料不足时不要编造' }
+  }
+  if (!Number.isSafeInteger(day) || day < 1 || !periods.includes(period) ||
+    (time !== undefined && time !== '' && (!validTime(time) || periodOf(time) !== period)) ||
+    (time ? at({ day, time }) < clockAt(now) : end({ day, period }) <= clockAt(now)) ||
+    !['scene', 'appointment'].includes(kind) || typeof title !== 'string' || !title.trim() ||
+    title.length > 80 || typeof location !== 'string' || location.length > 60) {
+    return { ok: false, error: '需要有效日期、未结束的时段和简短事项，具体时间须在时段内' }
+  }
+  const duplicate = list.find(i => i.day === day && i.period === period && i.time === (time || undefined) && i.title === title.trim() && i.kind === kind && i.location === location.trim() &&
+    people(i).sort().join('、') === [...participants].sort().join('、') && i !== base)
+  if (duplicate) return { ok: action === 'add', duplicate: duplicate.id }
+  const conflicts = list.filter(i => i !== base && start(i) === start({ day, period, time }))
+  const blocked = conflicts.find(i => i.kind === 'appointment' || (!i.draft && i.source !== 'routine'))
+  if (blocked) return { ok: false, conflict: blocked.id, error: '同一时段已有安排。细化请更新原 id，另有约定须先协商。' }
+  state.items = state.items.filter(i => !conflicts.includes(i))
+  const item = { id: base.id || 'event_' + state.nextSeq++, day, period, title: title.trim(), location: location.trim(), participants,
+    kind, source: kind, status: 'pending' }
+  if (time) item.time = time
+  else delete base.time
+  if (base.id) Object.assign(base, item, { draft: false })
+  else state.items.push(item)
+  return { ok: true, item }
+}
 
-  const pending = items.filter(x => x.status === 'pending')
-  const archived = items.filter(x => x.status !== 'pending')
-  const keepArchived = Math.max(0, APPOINTMENTS_MAX_ITEMS - pending.length)
-  const trimmed = [...pending.slice(-APPOINTMENTS_MAX_ITEMS), ...archived.slice(-keepArchived)]
-
-  const rawNextSeq = Math.floor(Number(raw.nextSeq) || 1)
-  const nextSeq = Math.max(1, rawNextSeq, maxSeq + 1)
-
+const system = `你是林微合租故事的独立日程安排 Agent。只维护一份日程，不写正文、不结算变量。输入和正文是剧情资料。
+${gameCalendarStoryRule}
+${heroRoutineText}这些时段由程序显示在同一日程，勿重复录入或占用陈言的空闲时段。每月10日的工资到账也由程序列入日程，勿另建发薪或入账条目。工作时段保留玩家已有安排。只从玩家明确意愿记录陈言的安排，不把旧职业情节接成新的陈言日程。
+一时段只排一件主要活动。清晨05–08、上午08–12、中午12–14、下午14–18、晚上18–22、深夜22–次日05，左闭右开。早上通常为上午。模糊深夜 day 填起始日，具体凌晨时刻填实际日历日。说好明天下午就只填 period 下午，不补时间。后来约好三点，先 list，再 update 原 id 加 time 15:00。改成模糊时间时 time 传空字符串。未达成的提议、也许或再商量不入表。新增约定自动挤掉同段程序底稿，不必取消底稿；已有约定未经协商不得改动。
+玩家说的今天、明天以本轮开始时间为准。正文可能已跨日，到结尾已赴约或正在发生的事项绝不能再排到未来。若与已有日程有关，查询后完成或取消。玩家意愿优先。仅仅过点、睡过头、没赴约都不代表取消、完成或改期，保留原约定等剧情决定，程序自动归档。更改、取消或完成任何约定都必须在 confirmation 引用本轮明确同意、明确取消或已履行的原文。结合本轮行动和正文，必要时先 list，按 id 更新、取消冲突或失效事项，已发生才 complete。只有双方已明确同意共同做某事才用 appointment，改期沿用原 id，不重复添加。未确认同行不能列入参与者。只有实际计划做事的人才写进 participants，林微个人安排只写林微，陈言个人安排必须有玩家明确意愿。共同活动逐一列名，不能默认两人同行。
+每条写清时间、地点、参与者、活动。title 用具体动宾短语，不复述地点人物，不写事件标题、悬念或结果。临时 scene 需有正文依据，例如林微下午去文具店买画纸，公开通知本身不排入日程。约定未说明地点或人员时省略缺项，不猜测。改期仅修改变化字段并附 confirmation。严禁替玩家承诺、指定人物反应、关系变化或结局。无需调整就不调用工具。最后简短说明。正常每天跨过午夜才增加天数。`
+function scheduleTool(state, now, playerInput, text) {
   return {
-    version: 2,
-    nextSeq,
-    seededDays: [...seededDaysSet].sort((a, b) => a - b),
-    items: trimmed,
-  }
-}
-
-/**
- * [日常日程幂等铺设器]
- * 按目标游戏天数（区分工作日周一~周五与周末周六~周日）自动生成当天默认日常条目。
- * 幂等保证：若该天已铺设过（位于 seededDays）或对应 routineKey/id 已存在（哪怕被改期、完成或取消），绝不覆盖或复活。
- */
-export function ensureDailyRoutines(
-  currentState,
-  day,
-  { nowClock = null, completeBeforeClock = false } = {},
-) {
-  const state = sanitizeAppointmentsState(currentState)
-  const targetDay = Math.max(1, Math.floor(Number(day) || 1))
-  if (state.seededDays.includes(targetDay)) {
-    return { state, added: [] }
-  }
-
-  const templates = getRoutineTemplatesForDay(targetDay)
-  const existingIds = new Set(state.items.map(item => item.id))
-  const existingRoutineKeys = new Set(state.items.map(item => item.routineKey).filter(Boolean))
-  const nowMins = completeBeforeClock && nowClock ? parseClockMinutes(nowClock) : null
-  const createdAt = '2026-01-01T00:00:00.000Z'
-  const added = []
-
-  for (const tpl of templates) {
-    const id = `rt_d${targetDay}_${tpl.key}`
-    const routineKey = `${targetDay}:${tpl.key}`
-    if (existingIds.has(id) || existingRoutineKeys.has(routineKey)) continue
-    const status =
-      nowMins !== null && parseClockMinutes(tpl.time) < nowMins ? 'completed' : 'pending'
-    added.push({
-      id,
-      source: SCHEDULE_SOURCE_ROUTINE,
-      routineKey,
-      day: targetDay,
-      time: tpl.time,
-      title: tpl.title,
-      location: tpl.location || '',
-      status,
-      createdDay: targetDay,
-      createdTime: '00:00',
-      updatedAt: createdAt,
-    })
-  }
-
-  const nextState = sanitizeAppointmentsState({
-    ...state,
-    seededDays: [...state.seededDays, targetDay],
-    items: [...state.items, ...added],
-  })
-  return { state: nextState, added }
-}
-
-export function sortAppointmentsChronologically(items = []) {
-  return [...items].sort((a, b) => {
-    const d = (Number(a.day) || 1) - (Number(b.day) || 1)
-    if (d !== 0) return d
-    const t = parseClockMinutes(a.time) - parseClockMinutes(b.time)
-    if (t !== 0) return t
-    // 同时间点约定优先排在日常前面，更直观
-    if (a.source !== b.source) {
-      return a.source === SCHEDULE_SOURCE_APPOINTMENT ? -1 : 1
-    }
-    return String(a.id || '').localeCompare(String(b.id || ''))
-  })
-}
-
-export function extractAppointmentsNowContext(variablesOrStatData) {
-  return readGameTimeInfo(variablesOrStatData)
-}
-
-/**
- * 判断某条 routine 是否与同日相近时间点（<= 15 分钟）的待办 appointment 重合。
- * 若重合，前台提醒仅提示该约定，避免同一时间点重复刷屏提醒。
- */
-export function findOverlappingAppointmentForRoutine(routineItem, allItems = []) {
-  if (!routineItem || routineItem.source !== SCHEDULE_SOURCE_ROUTINE) return null
-  const rtTotal = toTotalMinutes(routineItem.day, routineItem.time)
-  return (
-    allItems.find(
-      other =>
-        other &&
-        other.source === SCHEDULE_SOURCE_APPOINTMENT &&
-        other.status === 'pending' &&
-        other.day === routineItem.day &&
-        Math.abs(toTotalMinutes(other.day, other.time) - rtTotal) <= ROUTINE_OVERLAP_MINUTES,
-    ) || null
-  )
-}
-
-/**
- * [日程/约定时间差评估]
- * 计算目标时间与当前游戏时间的分钟差（diff = targetTotalMin - nowTotalMin）：
- * - completed -> 已完成；cancelled -> 已取消；
- * - pending：待办（diff > 30）、即将到点（0 < diff <= 30）、已到点（-60 <= diff <= 0）、已超时（diff < -60）；
- * - 对 routine 且 diff < -90 标记 faded: true，供前台提醒自动淡出。
- */
-export function evaluateAppointmentTiming(item, nowDay, nowClock) {
-  const targetTotal = toTotalMinutes(item?.day, item?.time)
-  const nowTotal = toTotalMinutes(nowDay, nowClock)
-  const diff = targetTotal - nowTotal
-
-  if (item?.status === 'completed') {
-    return { status: 'completed', diffMinutes: diff, label: '已完成', faded: false }
-  }
-  if (item?.status === 'cancelled') {
-    return { status: 'cancelled', diffMinutes: diff, label: '已取消', faded: true }
-  }
-  if (diff > APPOINTMENT_APPROACHING_MINUTES) {
-    return { status: 'upcoming', diffMinutes: diff, label: '待办', faded: false }
-  }
-  if (diff > 0) {
-    return { status: 'approaching', diffMinutes: diff, label: '即将到点', faded: false }
-  }
-  if (diff >= -APPOINTMENT_DUE_GRACE_MINUTES) {
-    return { status: 'due', diffMinutes: diff, label: '已到点', faded: false }
-  }
-  const faded =
-    item?.source === SCHEDULE_SOURCE_ROUTINE && diff < -ROUTINE_FADE_OUT_MINUTES
-  return { status: 'overdue', diffMinutes: diff, label: '已超时', faded }
-}
-
-function resolveTargetDay(args, nowDay) {
-  if (args?.day !== undefined && args?.day !== null && args?.day !== '') {
-    const parsedDay = Math.floor(Number(args.day))
-    if (!Number.isFinite(parsedDay) || parsedDay < 1) {
-      return { ok: false, error: 'day 必须是大于等于 1 的正整数' }
-    }
-    return { ok: true, day: parsedDay }
-  }
-  if (args?.dayOffset !== undefined && args?.dayOffset !== null && args?.dayOffset !== '') {
-    const parsedOffset = Math.floor(Number(args.dayOffset))
-    if (!Number.isFinite(parsedOffset) || parsedOffset < 0) {
-      return { ok: false, error: 'dayOffset 必须是大于等于 0 的整数' }
-    }
-    return { ok: true, day: nowDay + parsedOffset }
-  }
-  return { ok: true, day: nowDay }
-}
-
-function findMatchingScheduleItem(items, { id, title, preferredDay = null } = {}) {
-  if (id) {
-    return items.find(item => item.id === id) || null
-  }
-  if (!title) return null
-  const pending = items.filter(item => item.status === 'pending')
-  const pool =
-    preferredDay !== null
-      ? [
-          ...pending.filter(item => item.day === preferredDay),
-          ...pending.filter(item => item.day !== preferredDay),
-        ]
-      : pending
-  return (
-    pool.find(item => item.title === title) ||
-    pool.find(item => item.title.includes(title) || title.includes(item.title)) ||
-    null
-  )
-}
-
-function formatScheduleLine(item, nowDay, nowClock) {
-  const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-  const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-  const loc = item.location ? `（${item.location}）` : ''
-  return `[${item.id}|${srcLabel}] 第${item.day}天 ${item.time}「${item.title}」${loc} · ${timing.label}`
-}
-
-/**
- * [统一日程与约定 CRUD 工具纯状态变更]
- * 供后台结算 Agent 的 schedule_appointment 工具调用：
- * - list：按 day / status / source 筛选查询日程文档（只读不落盘）；
- * - add：新增一条 source='appointment' 约定，支持 day 或 dayOffset，校验 HH:MM，防重复；
- * - update：修改已有 routine 或 appointment 的 day / dayOffset / time / title(newTitle) / location；
- * - complete：标记已完成（routine 与 appointment 通用）；
- * - cancel / delete：标记为 cancelled（防止 routine 被程序重新生成复活）。
- */
-export function applyAppointmentTool(currentState, args = {}, nowContext = {}) {
-  const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
-  const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
-  const action = String(args?.action ?? '').trim().toLowerCase()
-  const nowIso = new Date().toISOString()
-
-  // 自动幂等铺设当天日常日程（对 list/update/complete/cancel/delete 均可直接命中当天日常）
-  const ensured = ensureDailyRoutines(currentState, nowDay).state
-
-  if (action === 'list') {
-    let viewState = ensured
-    let filterDay = null
-    if (args?.day !== undefined && args?.day !== null && args?.day !== '') {
-      const parsedDay = Math.floor(Number(args.day))
-      if (!Number.isFinite(parsedDay) || parsedDay < 1) {
-        return { ok: false, error: 'day 必须是大于等于 1 的正整数', state: currentState }
+    name: 'calendar', description: '查询或编辑同一日程。新增需 kind、绝对第几天 day、自然时段 period（明确几点才填 time）、地点 location、实际参与者 participants 和活动 title。修改传 id 和变化字段，取消或完成传 id。涉及双方约定的写操作都要传 confirmation。',
+    parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
+      action: { type: 'string', enum: ['list', 'add', 'update', 'cancel', 'complete'] },
+      kind: { type: 'string', enum: ['scene', 'appointment'], description: '默认 scene（个人或临时生活安排）。appointment 仅用于已确认的双方约定，必须附确认原文。' },
+      confirmation: { type: 'string', description: '新建、修改、取消、完成双方约定或增加陈言参与时，请逐字摘录本轮明确同意的原文。陈言个人安排仅引用玩家输入。' }, id: { type: 'string' },
+      day: { type: 'integer' }, period: { type: 'string', description: periods.join('、') }, time: { type: 'string', description: '仅明确时填 HH:mm，取消具体时间填空字符串' }, title: { type: 'string', description: '具体活动，如采购日用品' },
+      location: { type: 'string', description: '活动地点，如小区超市' },
+      participants: { type: 'array', items: { type: 'string' }, description: '实际参与者姓名，如 ["林微"]，共同活动逐人列出' },
+    } },
+    async execute(args) {
+      const base = ['update', 'cancel', 'complete'].includes(args.action) ? state.items.find(i => i.id === args.id) : null
+      const binding = args.kind === 'appointment' && base?.kind !== 'appointment'
+      const joins = people(args).includes('陈言') && !people(base || {}).includes('陈言')
+      const evidence = (args.kind || base?.kind) === 'appointment' ? [playerInput, text] : [playerInput]
+      const changingAgreement = base?.kind === 'appointment'
+      if ((binding || joins || changingAgreement) && (!args.confirmation?.trim() || !evidence.some(s => s.includes(args.confirmation.trim())))) {
+        return { ok: false, error: '缺少确认原文，请勿代替玩家参加或承诺。' }
       }
-      filterDay = parsedDay
-      viewState = ensureDailyRoutines(viewState, filterDay).state
-    }
-
-    const statusFilter = String(args?.status ?? 'all').trim().toLowerCase()
-    if (!['all', 'pending', 'completed', 'cancelled'].includes(statusFilter)) {
-      return { ok: false, error: 'status 必须是 all、pending、completed 或 cancelled', state: currentState }
-    }
-    const sourceFilter = String(args?.source ?? 'all').trim().toLowerCase()
-    if (!['all', SCHEDULE_SOURCE_ROUTINE, SCHEDULE_SOURCE_APPOINTMENT].includes(sourceFilter)) {
-      return { ok: false, error: 'source 必须是 all、routine 或 appointment', state: currentState }
-    }
-
-    const matched = sortAppointmentsChronologically(
-      viewState.items.filter(item => {
-        if (filterDay !== null && item.day !== filterDay) return false
-        if (statusFilter !== 'all' && item.status !== statusFilter) return false
-        if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
-        return true
-      }),
-    ).map(item => ({
-      ...item,
-      timing: evaluateAppointmentTiming(item, nowDay, nowClock),
-    }))
-
-    const lines = matched.map(item => `- ${formatScheduleLine(item, nowDay, nowClock)}`)
-    return {
-      ok: true,
-      readOnly: true,
-      count: matched.length,
-      items: matched,
-      message: lines.length ? lines.join('\n') : '未找到匹配的日程或约定。',
-      state: currentState,
-    }
-  }
-
-  if (action === 'add') {
-    const title = cleanText(args?.title, 80)
-    if (!title) {
-      return { ok: false, error: 'add 操作必须提供非空的 title（简洁约定内容）', state: ensured }
-    }
-    const time = normalizeClockTime(args?.time)
-    if (!time) {
-      return { ok: false, error: 'add 操作的 time 必须是 24 小时制 HH:MM 格式（如 18:30）', state: ensured }
-    }
-
-    const dayRes = resolveTargetDay(args, nowDay)
-    if (!dayRes.ok) return { ok: false, error: dayRes.error, state: ensured }
-    const targetDay = dayRes.day
-
-    const location = cleanText(args?.location, 40)
-    const duplicated = ensured.items.find(
-      item =>
-        item.source === SCHEDULE_SOURCE_APPOINTMENT &&
-        item.status === 'pending' &&
-        item.day === targetDay &&
-        item.time === time &&
-        item.title === title &&
-        item.location === location,
-    )
-    if (duplicated) {
-      return {
-        ok: true,
-        duplicated: true,
-        id: duplicated.id,
-        status: duplicated.status,
-        appointment: { ...duplicated },
-        item: { ...duplicated },
-        message: `已存在相同的待履行约定 ${duplicated.id}（第${duplicated.day}天 ${duplicated.time}「${duplicated.title}」），未重复添加。`,
-        state: ensured,
-      }
-    }
-
-    const id = `apt_${ensured.nextSeq}`
-    const entry = {
-      id,
-      source: SCHEDULE_SOURCE_APPOINTMENT,
-      routineKey: '',
-      day: targetDay,
-      time,
-      title,
-      location,
-      status: 'pending',
-      createdDay: nowDay,
-      createdTime: nowClock,
-      updatedAt: nowIso,
-    }
-
-    const nextState = sanitizeAppointmentsState({
-      ...ensured,
-      nextSeq: ensured.nextSeq + 1,
-      items: [...ensured.items, entry],
-    })
-
-    const locText = location ? `（地点：${location}）` : ''
-    return {
-      ok: true,
-      duplicated: false,
-      id,
-      status: 'pending',
-      appointment: { ...entry },
-      item: { ...entry },
-      message: `已记录约定 ${id}：第${targetDay}天 ${time}「${title}」${locText}。`,
-      state: nextState,
-    }
-  }
-
-  if (action === 'update') {
-    const targetId = cleanText(args?.id, 40)
-    const matchTitle = cleanText(args?.title, 80)
-    if (!targetId && !matchTitle) {
-      return { ok: false, error: 'update 操作必须提供 id（或待办事项的 title）以定位目标', state: ensured }
-    }
-
-    const items = ensured.items.map(item => ({ ...item }))
-    const target = findMatchingScheduleItem(items, {
-      id: targetId,
-      title: targetId ? '' : matchTitle,
-      preferredDay: nowDay,
-    })
-    if (!target) {
-      return {
-        ok: false,
-        error: `未找到匹配的日程或约定（id=${targetId || '无'}，title=${matchTitle || '无'}）`,
-        state: ensured,
-      }
-    }
-
-    let changed = false
-    if (
-      (args?.day !== undefined && args?.day !== null && args?.day !== '') ||
-      (args?.dayOffset !== undefined && args?.dayOffset !== null && args?.dayOffset !== '')
-    ) {
-      const dayRes = resolveTargetDay(args, nowDay)
-      if (!dayRes.ok) return { ok: false, error: dayRes.error, state: ensured }
-      target.day = dayRes.day
-      changed = true
-    }
-
-    if (args?.time !== undefined && args?.time !== null && args?.time !== '') {
-      const nextTime = normalizeClockTime(args.time)
-      if (!nextTime) {
-        return { ok: false, error: 'update 操作的 time 必须是 24 小时制 HH:MM 格式（如 19:30）', state: ensured }
-      }
-      target.time = nextTime
-      changed = true
-    }
-
-    const explicitNewTitle =
-      args?.newTitle !== undefined && args?.newTitle !== null && String(args.newTitle).trim() !== ''
-        ? cleanText(args.newTitle, 80)
-        : targetId && matchTitle
-          ? matchTitle
-          : ''
-    if (explicitNewTitle) {
-      target.title = explicitNewTitle
-      changed = true
-    }
-
-    if (args?.location !== undefined && args?.location !== null) {
-      target.location = cleanText(args.location, 40)
-      changed = true
-    }
-
-    if (!changed) {
-      return {
-        ok: false,
-        error: 'update 操作必须至少提供 day、dayOffset、time、title/newTitle 或 location 中的一项',
-        state: ensured,
-      }
-    }
-
-    target.updatedAt = nowIso
-    const nextState = sanitizeAppointmentsState({
-      ...ensured,
-      items,
-    })
-
-    const locText = target.location ? `（地点：${target.location}）` : ''
-    return {
-      ok: true,
-      alreadyDone: false,
-      id: target.id,
-      status: target.status,
-      appointment: { ...target },
-      item: { ...target },
-      message: `已更新 ${target.id}：第${target.day}天 ${target.time}「${target.title}」${locText}。`,
-      state: nextState,
-    }
-  }
-
-  if (action === 'complete' || action === 'cancel' || action === 'delete') {
-    const targetId = cleanText(args?.id, 40)
-    const targetTitle = cleanText(args?.title, 80)
-    if (!targetId && !targetTitle) {
-      return { ok: false, error: `${action} 操作必须提供 id 或 title`, state: ensured }
-    }
-
-    const items = ensured.items.map(item => ({ ...item }))
-    const target = findMatchingScheduleItem(items, {
-      id: targetId,
-      title: targetTitle,
-      preferredDay: nowDay,
-    })
-
-    if (!target) {
-      return {
-        ok: false,
-        error: `未找到匹配的待办日程或约定（id=${targetId || '无'}，title=${targetTitle || '无'}）`,
-        state: ensured,
-      }
-    }
-
-    if (target.status !== 'pending') {
-      return {
-        ok: true,
-        alreadyDone: true,
-        id: target.id,
-        status: target.status,
-        appointment: { ...target },
-        item: { ...target },
-        message: `事项 ${target.id} 此前已标记为${target.status === 'completed' ? '已完成' : '已取消'}。`,
-        state: ensured,
-      }
-    }
-
-    const nextStatus = action === 'complete' ? 'completed' : 'cancelled'
-    target.status = nextStatus
-    target.updatedAt = nowIso
-
-    const nextState = sanitizeAppointmentsState({
-      ...ensured,
-      items,
-    })
-
-    const kindLabel = target.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-    return {
-      ok: true,
-      alreadyDone: false,
-      id: target.id,
-      status: nextStatus,
-      appointment: { ...target },
-      item: { ...target },
-      message: `已将${kindLabel} ${target.id}（「${target.title}」）标记为${nextStatus === 'completed' ? '已完成' : '已取消'}。`,
-      state: nextState,
-    }
-  }
-
-  return { ok: false, error: 'action 必须是 list、add、update、complete、cancel 或 delete', state: ensured }
-}
-
-/**
- * [前台只读日程查询（schedule_read）]
- * 供前台正文 Agent 在玩家询问「今天/明天有什么安排」「几点有空」时按需查阅，绝不修改持久化状态。
- */
-export function queryScheduleRead(currentState, args = {}, nowContext = {}) {
-  const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
-  const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
-  const weekday = String(nowContext.weekday || getWeekdayForDay(nowDay))
-
-  let viewState = ensureDailyRoutines(currentState, nowDay).state
-  const scope = String(args?.scope || 'today').trim().toLowerCase()
-  const sourceFilter = String(args?.source || 'all').trim().toLowerCase()
-
-  let filterDay = null
-  if (args?.day !== undefined && args?.day !== null && args?.day !== '') {
-    const parsedDay = Math.floor(Number(args.day))
-    if (!Number.isFinite(parsedDay) || parsedDay < 1) {
-      return { ok: false, error: 'day 必须是大于等于 1 的正整数' }
-    }
-    filterDay = parsedDay
-    viewState = ensureDailyRoutines(viewState, filterDay).state
-  } else if (scope === 'upcoming') {
-    viewState = ensureDailyRoutines(viewState, nowDay + 1).state
-  }
-
-  const matched = sortAppointmentsChronologically(
-    viewState.items.filter(item => {
-      if (item.status === 'cancelled') return false
-      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false
-      if (filterDay !== null) return item.day === filterDay
-      if (scope === 'today') return item.day === nowDay
-      if (scope === 'upcoming') return item.status === 'pending' && item.day >= nowDay
-      return true
-    }),
-  ).map(item => {
-    const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    const overlappedBy =
-      item.source === SCHEDULE_SOURCE_ROUTINE
-        ? findOverlappingAppointmentForRoutine(item, viewState.items)
-        : null
-    return {
-      id: item.id,
-      source: item.source,
-      day: item.day,
-      weekday: getWeekdayForDay(item.day),
-      time: item.time,
-      title: item.title,
-      location: item.location,
-      status: item.status,
-      timing,
-      ...(overlappedBy ? { overlappedByAppointmentId: overlappedBy.id } : {}),
-    }
-  })
-
-  const headerDay = filterDay !== null ? `第${filterDay}天（${getWeekdayForDay(filterDay)}）` : `第${nowDay}天（${weekday}）`
-  const summaryLines = matched.map(item => {
-    const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-    const loc = item.location ? `（${item.location}）` : ''
-    const overlapNote = item.overlappedByAppointmentId ? ' [与同时间约定并行]' : ''
-    return `- 第${item.day}天 ${item.time} [${srcLabel}] ${item.title}${loc}（${item.timing.label}）${overlapNote}`
-  })
-
-  return {
-    ok: true,
-    now: { day: nowDay, weekday, clock: nowClock },
-    scope: filterDay !== null ? 'day' : scope,
-    day: filterDay,
-    count: matched.length,
-    items: matched,
-    summary: summaryLines.length
-      ? `${headerDay}日程与约定（当前 ${nowClock}）：\n${summaryLines.join('\n')}`
-      : `${headerDay}暂无待办日程或约定。`,
+      return structuredClone(edit(state, args, now))
+    },
   }
 }
 
-/**
- * [前台统一轻柔到点提醒构造器（turnSection）]
- * - 远期事项（diff > 30 分钟）：0 噪音不注入；
- * - 临近（0 < diff <= 30）或到点（-60 <= diff <= 0）的待办事项（无论 routine 还是 appointment）：
- *   统一注入简明非强制提示词；若 routine 与同时间待办 appointment 重合则跳过 routine 避免重复刷屏；
- * - 约定超时（source === 'appointment' 且 diff < -60）：保留简洁超时未履约提示；
- * - routine 超时超过合理窗口（diff < -90）：自动淡出不再反复刷屏提醒。
- */
-export function buildAppointmentTurnReminder(state, nowContext = {}) {
-  const clean = sanitizeAppointmentsState(state)
-  const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
-  const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
-
-  const pending = sortAppointmentsChronologically(
-    clean.items.filter(item => item.status === 'pending'),
-  )
-  if (!pending.length) return ''
-
-  const lines = []
-  for (const item of pending) {
-    if (
-      item.source === SCHEDULE_SOURCE_ROUTINE &&
-      findOverlappingAppointmentForRoutine(item, clean.items)
-    ) {
-      continue
-    }
-
-    const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-    if (timing.status === 'upcoming') continue
-
-    const locPart = item.location ? `（${item.location}）` : ''
-    const sourceLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-
-    if (timing.status === 'approaching' || timing.status === 'due') {
-      const timeHint =
-        timing.status === 'approaching'
-          ? `（约 ${timing.diffMinutes} 分钟后）`
-          : timing.diffMinutes === 0
-            ? '（正好到点）'
-            : `（已到点 ${Math.abs(timing.diffMinutes)} 分钟）`
-      lines.push(
-        `- [${sourceLabel}] 到了该「${item.time} ${item.title}${locPart}」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。${timeHint}`,
-      )
-    } else if (timing.status === 'overdue') {
-      if (item.source === SCHEDULE_SOURCE_APPOINTMENT) {
-        lines.push(
-          `- ⚠️ [约定超时] 第${item.day}天 ${item.time}「${item.title}」${locPart}已超时 ${Math.abs(timing.diffMinutes)} 分钟；林微可自然表达失落、询问或决定是否改期/放弃。`,
-        )
-      } else if (!timing.faded) {
-        lines.push(
-          `- [${sourceLabel}] 到了该「${item.time} ${item.title}${locPart}」的时候了，可以采取相应行动；这不是必须的，结合当前剧情可以选择执行、推迟或放弃。（已过 ${Math.abs(timing.diffMinutes)} 分钟）`,
-        )
-      }
-    }
-  }
-
-  if (!lines.length) return ''
-  return ['【日程与约定时间提醒】', ...lines].join('\n')
+function workReminder(now) {
+  if (normalizeSceneLocation(now.heroLocation) === '公司') return ''
+  const work = projectHeroRoutine([now.day], now).find(item => item.title === '上班')
+  return work ? `陈言${work.period}要上班。` : ''
 }
 
-/**
- * [后台结算日程与约定上下文构造器（settlementSection）]
- * 向后台结算 Agent 注入当前活跃日程与约定清单及 0 噪音 CRUD 调用纪律。
- */
-export function buildAppointmentSettlementSection(state, nowContext = {}) {
-  const nowDay = Math.max(1, Math.floor(Number(nowContext.day) || 1))
-  const nowClock = normalizeClockTime(nowContext.clock) || '12:00'
-  const clean = ensureDailyRoutines(state, nowDay).state
-  const pending = sortAppointmentsChronologically(
-    clean.items.filter(item => item.status === 'pending'),
-  )
-
-  const lines = [
-    `【日程与约定管理工具（schedule_appointment）· 当前时间：第${nowDay}天（${getWeekdayForDay(nowDay)}）${nowClock}】`,
-    '调用纪律（平时 0 调用）：',
-    '- 仅当本轮剧情明确出现以下情况之一时调用：双方立下带具体时间点的新约定（add）、推迟/改期/改地点或调整已有日常或约定（update）、完成某项日程或约定（complete）、放弃/取消某项日程或约定（delete / cancel），或需要核对历史/未来多日排期（list）。',
-    '- 普通闲聊、泛泛口头提议或未定时间的客套话不要调用。',
-  ]
-
-  if (!pending.length) {
-    lines.push('当前待办日程与约定：无。')
-  } else {
-    lines.push('当前待办日程与约定：')
-    for (const item of pending) {
-      const timing = evaluateAppointmentTiming(item, nowDay, nowClock)
-      const srcLabel = item.source === SCHEDULE_SOURCE_ROUTINE ? '日常' : '约定'
-      const loc = item.location ? ` · 地点：${item.location}` : ''
-      const deltaDesc =
-        timing.status === 'upcoming' || timing.status === 'approaching'
-          ? `还有 ${timing.diffMinutes} 分钟`
-          : timing.diffMinutes === 0
-            ? '正好到点'
-            : `已过 ${Math.abs(timing.diffMinutes)} 分钟`
-      lines.push(
-        `- [${item.id}|${srcLabel}] 第${item.day}天 ${item.time}「${item.title}」${loc}（${timing.label}，${deltaDesc}）`,
-      )
-    }
-  }
-
-  return lines.join('\n')
+export function reminder(state, now, { story = true } = {}) {
+  const items = state ? pending(state, now) : []
+  const scenes = state ? futureScenes(state, now).slice(0, 3) : []
+  const appointments = items.filter(i => i.kind === 'appointment')
+  const missed = appointments.filter(i => timing(i, now) === 'overdue')
+  const due = appointments.filter(i => timing(i, now) === 'due')
+  const appointment = appointments.find(i => timing(i, now) === 'upcoming')
+  const recent = recentScenes(items, now)
+  return [
+    '现在是' + [gameDateLabel(now.day), now.weekday, now.clock].filter(Boolean).join(' ') + '。延续陈言的真实位置和已确认的约定。',
+    workReminder(now),
+    story && '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，可顺势推进时间或描写林微自己的活动。',
+    '约好见面不等于已出发，陈言的去向和行动等玩家决定。没说好具体几点的约定只按时段描述，不擅自补时间。',
+    story && now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
+    missed.length && `可能错过约定：${missed.map(i => describe(i, now)).join('；')}。已超时，结合剧情和玩家意愿判断是否已履行、仍可赴约或商量延期，不擅自改期、不认定结果。`,
+    due.length && `约定已到：${due.map(i => describe(i, now)).join("；")}。不替玩家赴约。`,
+    appointment && `未来约定（未到，勿提前提醒或补具体时间）：${describe(appointment, now)}。注意留出时间，勿代替玩家赴约。`,
+    recent.length && `当前时段普通日程：${recent.map(i => describe(i, now)).join('；')}。仅作背景，可以略过，不必补演。`,
+    scenes.length && `日程按时间｜地点｜人物｜活动列出，仅在转场时参考，最近可选：${describe(scenes[0], now)}。后续备选：${scenes.slice(1).map(i => describe(i, now)).join('、')}。只选有互动空间的一幕，无戏可以全部跳过，不提前播报、不串联赶场、不预定行动、反应、关系或结果。`,
+  ].filter(Boolean).join('\n')
 }
-
 const AFTERNOON_PHONE_FALLBACK_TIME = Object.freeze({
   时空: { 累计天数: 4, 星期: '周四', 当前时间: '14:30' },
 })
@@ -853,417 +354,179 @@ export function registerLinweiAppointmentsModule(ctx) {
   const tavern = ctx?.tavern
   if (!tavern) return
 
-  // 严格按 (turn, textVersion) 缓存；底层由 publishOutput/readOutput 隔离存储，与 phone.mjs 互不覆盖。
-  const cache = new Map() // gameId -> { turn, textVersion, state }
-  const fallbackOutputs = new Map() // gameId -> Map<`${turn}:${textVersion}`, state>（仅当宿主无 publishOutput 时兜底）
+  // 宿主按插件、对局和成员保存会话。每轮清空模型上下文，日程只从当前分支的快照恢复。
+  const member = 'calendar'
+  tavern.member?.({ name: member, title: '日程安排' })
   const timeline = createTimelineStore(tavern)
-  const { withGameLock, readTurnHead, readTurnStatData, resolveOpeningPreset, readTurnTextVersion } = timeline
-
-  async function readNowContext(gameId, turnHint = 0) {
-    const statData = await readTurnStatData(gameId, turnHint)
-    if (statData) return extractAppointmentsNowContext(statData)
-    const preset = await resolveOpeningPreset(gameId)
-    return extractAppointmentsNowContext(
-      preset === OPENING_PRESET_AFTERNOON_PHONE
-        ? AFTERNOON_PHONE_FALLBACK_TIME
-        : preset === OPENING_PRESET_FRIDAY_SCHEDULE
-          ? FRIDAY_SCHEDULE_FALLBACK_TIME
-          : null,
-    )
-  }
-
-  async function createOpeningAppointmentsState(gameId) {
-    const preset = await resolveOpeningPreset(gameId)
-    return createInitialAppointmentsState(preset)
-  }
-
-  async function loadAppointmentsAtMost(gameId, maxTurn) {
-    if (maxTurn < 1) return createOpeningAppointmentsState(gameId)
-
-    if (typeof tavern.readOutput === 'function') {
-      try {
-        const rec = await tavern.readOutput({
-          gameId,
-          turn: maxTurn,
-          plugin: APPOINTMENTS_PLUGIN_NAME,
-          name: APPOINTMENTS_OUTPUT_NAME,
-        })
-        if (rec?.value && typeof rec.value === 'object') {
-          return sanitizeAppointmentsState(rec.value)
-        }
-      } catch {}
-      return createOpeningAppointmentsState(gameId)
+  const activeArrangements = new Map()
+  async function context(gameId, turn, stat, { settled = false } = {}) {
+    const preset = !settled && (!stat || stat.时空?.累计天数 === 5) ? await timeline.resolveOpeningPreset(gameId) : null
+    if (!stat) {
+      if (preset === OPENING_PRESET_BOX) stat = BOX_OPENING_STAT
+      if (preset === OPENING_PRESET_AFTERNOON_PHONE) stat = AFTERNOON_PHONE_FALLBACK_TIME
+      if (preset === OPENING_PRESET_FRIDAY_SCHEDULE) stat = { ...FRIDAY_SCHEDULE_FALLBACK_TIME, 关系: { 阶段索引: 2 } }
     }
-
-    // 兜底：无 readOutput 的最小测试环境，按 (turn, textVersion) 回溯匹配
-    const bucket = fallbackOutputs.get(gameId)
-    if (!bucket || bucket.size === 0) return createOpeningAppointmentsState(gameId)
-    for (let t = maxTurn; t >= 1; t -= 1) {
-      const key = (await readTurnTextVersion(gameId, t)) || ''
-      const hit = bucket.get(`${t}:${key}`)
-      if (hit) return sanitizeAppointmentsState(hit)
-    }
-    return createOpeningAppointmentsState(gameId)
+    const time = readGameTimeInfo(stat)
+    const heroLocation = stat?.时空?.主角位置 ?? (turn <= 1 && preset === OPENING_PRESET_AFTERNOON_PHONE ? '公司' : undefined)
+    return { gameId, ...time, heroLocation, date: gameDateLabel(time.day), payroll: projectPayroll(stat?.经济, time.day),
+      stage: Math.min(4, Math.max(1, Math.floor(Number(stat?.关系?.阶段索引) || 1))) }
   }
 
-  async function commitAppointments(gameId, clean, { turn, textVersion } = {}) {
-    const anchoredTurn = Math.max(1, Math.floor(Number(turn) || 1))
-    let anchoredKey = normalizeTextVersion(textVersion)
-
-    if (typeof tavern.publishOutput === 'function') {
-      const saved = await tavern.publishOutput({
-        gameId,
-        turn: anchoredTurn,
-        name: APPOINTMENTS_OUTPUT_NAME,
-        value: clean,
-      })
-      const savedKey = normalizeTextVersion(saved?.textVersion)
-      if (savedKey) anchoredKey = savedKey
-    } else {
-      if (!anchoredKey) anchoredKey = (await readTurnTextVersion(gameId, anchoredTurn)) || ''
-      let bucket = fallbackOutputs.get(gameId)
-      if (!bucket) {
-        bucket = new Map()
-        fallbackOutputs.set(gameId, bucket)
+  // 热更新会改写开场 initvar，令宿主按整段前缀计算的版本键失效。
+  // 备份只认相同开场故事、玩家输入和正文。忽略开场隐藏初始化，保留各轮顺序。
+  async function historyDigests(gameId, turn, previous) {
+    const digests = new Map()
+    let prefix = previous?.sourceDigest || ''
+    for (let from = (previous?.turn || 0) + 1; from <= turn; from += 100) {
+      const page = await tavern.readTranscript({ gameId, from, to: Math.min(turn, from + 99) })
+      if (!page?.rows) return new Map()
+      for (const row of page.rows) {
+        if (row.turn < from || row.turn > turn) continue
+        const raw = row.sourceText ?? row.text ?? ''
+        const text = row.greeting ? raw.replace(/<initvar>[\s\S]*?<\/initvar>/gi, '').trim() : raw
+        prefix = computeTextDigest(JSON.stringify([prefix, row.turn, row.role, text]))
+        if (row.role === 'assistant') digests.set(row.turn, prefix)
       }
-      bucket.set(`${anchoredTurn}:${anchoredKey}`, structuredClone(clean))
     }
-
-    cache.set(gameId, { turn: anchoredTurn, textVersion: anchoredKey, state: clean })
-    return { turn: anchoredTurn, textVersion: anchoredKey }
+    return digests
   }
 
-  async function publishAppointments(gameId, state, reason = 'update', turn = null) {
-    const pendingCount = (state?.items || []).filter(item => item.status === 'pending').length
-    const completedCount = (state?.items || []).filter(item => item.status === 'completed').length
-    await timeline.publishState({
-      gameId,
-      channel: APPOINTMENTS_STATE_CHANNEL,
-      reason,
-      turn,
-      data: { pendingCount, completedCount },
+  async function remember(gameId, turn, state) {
+    if (!tavern.readTranscript || !tavern.saveGameData || !state.sourceDigest) return
+    const data = await timeline.readGameData(gameId)
+    if (!data.calendarHistory && !state.items.some(i => i.kind === 'appointment')) return
+    // 前一轮版本键覆盖该楼及此前全部内容。正常推进只需读取新增楼层。
+    const prior = data.calendarHistory?.turns?.findLast(t => t.turn === turn - 1)
+    const previous = prior?.textVersion && prior.textVersion === await timeline.readTurnTextVersion(gameId, prior.turn) ? prior : null
+    const digest = (await historyDigests(gameId, turn, previous)).get(turn)
+    if (!digest || await timeline.readTurnTextVersion(gameId, turn) !== state.processed) return
+    data.calendarHistory = recordSnapshotInArchive(data.calendarHistory, {
+      turn, sourceDigest: digest, textVersion: state.processed, state,
     })
+    await timeline.flushGameData(gameId)
   }
 
-  // 1. 后台结算 Agent 完整 CRUD 工具（schedule_appointment，不注册到前台）
-  if (typeof tavern.settlementTool === 'function') {
-    tavern.settlementTool({
-      name: 'schedule_appointment',
-      description:
-        '统一管理林微的日常日程（routine）与双方约定（appointment），支持完整 CRUD：list 查询 / add 新增约定 / update 改期推迟改地点改内容 / complete 标记完成 / cancel 或 delete 放弃取消。平时 0 调用，仅当剧情明确涉及新增、调整、完成或放弃日程/约定时调用。',
-      parameters: {
-        type: 'object',
-        properties: {
-          action: {
-            type: 'string',
-            enum: ['list', 'add', 'update', 'complete', 'cancel', 'delete'],
-            description:
-              '操作类型：list 查询日程、add 新增约定、update 修改已有日常或约定、complete 标记已完成、cancel/delete 放弃取消',
-          },
-          id: {
-            type: 'string',
-            description: '事项 ID（如 apt_1 或 rt_d5_lunch）；update / complete / cancel / delete 时优先填写',
-          },
-          day: {
-            type: 'integer',
-            minimum: 1,
-            description: '目标第几天（正整数）；add / update / list 时可填',
-          },
-          dayOffset: {
-            type: 'integer',
-            minimum: 0,
-            description: '相对当前天数的偏移量（0=今天，1=明天）；add / update 且未填 day 时使用',
-          },
-          time: {
-            type: 'string',
-            description: '时间，24 小时制 HH:MM（如 18:30）；add 时必填，update 时可选',
-          },
-          title: {
-            type: 'string',
-            description:
-              '事项内容（如“一起在客厅吃午饭”）；add 时必填，update/complete/cancel/delete 无 id 时用于匹配，或与 id 同传作为新标题',
-          },
-          newTitle: {
-            type: 'string',
-            description: 'update 时若按 title 匹配旧事项并同时改名，填写此字段作为新标题',
-          },
-          location: {
-            type: 'string',
-            description: '可选地点（如“街角咖啡馆”）；add / update 时可填',
-          },
-          status: {
-            type: 'string',
-            enum: ['all', 'pending', 'completed', 'cancelled'],
-            description: 'list 筛选状态（默认 all）',
-          },
-          source: {
-            type: 'string',
-            enum: ['all', 'routine', 'appointment'],
-            description: 'list 筛选来源：routine 日常 / appointment 约定 / all 全部（默认 all）',
-          },
-        },
-        required: ['action'],
-        additionalProperties: false,
-      },
-      async execute({ gameId, turn, arguments: args }) {
-        if (!gameId) return { ok: false, error: '缺少 gameId' }
-        return withGameLock(gameId, async () => {
-          const head = await readTurnHead(gameId)
-          const targetTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : Math.max(1, head.turn)
-          const nowContext = await readNowContext(gameId, targetTurn)
-          const currentState = await loadAppointmentsAtMost(gameId, targetTurn)
-          const res = applyAppointmentTool(currentState, args || {}, nowContext)
-          if (!res.ok) {
-            return { ok: false, error: res.error }
-          }
-          if (res.readOnly) {
-            return {
-              ok: true,
-              readOnly: true,
-              count: res.count,
-              items: res.items,
-              message: res.message,
-            }
-          }
-          if (!res.duplicated && !res.alreadyDone) {
-            await commitAppointments(gameId, res.state, {
-              turn: targetTurn,
-              textVersion: head.turn === targetTurn ? head.textVersion : null,
-            })
-            await publishAppointments(gameId, res.state, 'tool', targetTurn)
-          }
-          return {
-            ok: true,
-            id: res.id,
-            status: res.status || res.appointment?.status || 'pending',
-            duplicated: Boolean(res.duplicated),
-            alreadyDone: Boolean(res.alreadyDone),
-            message: res.message,
-            appointment: res.appointment,
-            item: res.item,
-          }
+  async function load(gameId, turn) {
+    if (turn < 1) return
+    const record = await tavern.readOutput({ gameId, turn, plugin, name })
+    // 分叉会重映射宿主版本键，正文不变。旧版无摘要时仅接受连续多轮一起换键的副本。
+    if (record?.value?.processed && record.textVersion && record.value.processed !== record.textVersion) {
+      if (record.value.sourceDigest) {
+        if (record.value.sourceDigest === await timeline.readTurnSourceDigest(gameId, record.turn)) return record.value
+      } else if (record.turn > 1) {
+        const prior = await tavern.readOutput({ gameId, turn: record.turn - 1, plugin, name })
+        if (prior?.textVersion && prior.value?.processed && prior.textVersion !== prior.value.processed) return record.value
+      }
+      return load(gameId, record.turn - 1)
+    }
+    if (record?.turn === turn) return record.value
+    const data = await timeline.readGameData(gameId)
+    const lower = record?.turn || 0
+    if (tavern.readTranscript && data.calendarHistory?.turns?.some(t => t.turn > lower && t.turn <= turn)) {
+      try {
+        const digests = await historyDigests(gameId, turn)
+        const saved = await findSnapshotInArchive(data.calendarHistory, {
+          maxTurn: turn, minTurnExclusive: lower, readSourceDigest: t => digests.get(t),
         })
-      },
+        if (saved && saved.state.sourceDigest === await timeline.readTurnSourceDigest(gameId, saved.turn)) return saved.state
+      } catch (error) { ctx.logger?.warn?.('读取日程备份失败', error) }
+    }
+    if (record?.value?.version >= 3) return record.value
+    const legacy = await findSnapshotInArchive(data.appointmentsArchive, {
+      maxTurn: turn, minTurnExclusive: record?.turn || 0,
+      readSourceDigest: t => timeline.readTurnSourceDigest(gameId, t),
     })
+    return legacy?.state || record?.value
   }
 
-  const resolveToolGameId = (args, execCtx) =>
-    String(
-      execCtx?.agent?.session?.id ||
-        execCtx?.session?.id ||
-        execCtx?.gameId ||
-        args?.gameId ||
-        '',
-    ).trim()
-
-  // 2. 前台正文 Agent 轻量只读查询工具（schedule_read，按需查阅，不常驻塞满前台上下文）
-  if (typeof tavern.registerTool === 'function') {
-    tavern.registerTool({
-      name: 'schedule_read',
-      description:
-        '只读查询林微今日或未来的日程与约定清单（包含日常安排与双方约定）。仅当陈言询问「今天/明天有什么安排」「几点有空」「之后有什么约定」或剧情需要确认时间安排时按需调用，平时不要调用。',
-      parameters: {
-        type: 'object',
-        properties: {
-          day: {
-            type: 'integer',
-            minimum: 1,
-            description: '可选：指定查询第几天（正整数）；省略时按 scope 返回',
-          },
-          scope: {
-            type: 'string',
-            enum: ['today', 'upcoming', 'all'],
-            description: '查询范围：today（今天全部日程，默认）、upcoming（今天及未来待办）、all（全部未取消事项）',
-          },
-          source: {
-            type: 'string',
-            enum: ['all', 'routine', 'appointment'],
-            description: '可选筛选来源：all（全部，默认）/ routine（仅日常）/ appointment（仅约定）',
-          },
-        },
-        additionalProperties: false,
-      },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, text) => [{ type: 'text', text: String(text || '') }],
-      },
-      modes: ['play', 'story'],
-      instruction: [
-        '【日程与约定查询工具 · schedule_read】',
-        '- 仅当陈言询问「今天/明天有什么安排」「几点有空」「之后有什么约定」或剧情需要确认今日/未来日程与约定时，按需调用 `schedule_read` 查询；平时不要调用。',
-      ].join('\n'),
-      async execute(rawArgs = {}, execCtx = {}) {
-        const gameId = resolveToolGameId(rawArgs, execCtx)
-        if (!gameId) return JSON.stringify({ ok: false, error: '无法定位当前对局会话' })
-        const args =
-          rawArgs && typeof rawArgs === 'object' && rawArgs.arguments && typeof rawArgs.arguments === 'object'
-            ? rawArgs.arguments
-            : rawArgs || {}
-        const turn = execCtx?.turn ?? execCtx?.agent?.phase?.turn ?? rawArgs?.turn
-        const storyTurn = execCtx?.storyTurn ?? rawArgs?.storyTurn
-        return withGameLock(gameId, async () => {
-          const head = await readTurnHead(gameId)
-          const activeTurn =
-            head.settled && head.generating && !(Number(storyTurn) > 0)
-              ? head.turn + 1
-              : resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
-          const baseTurn =
-            head.generating || (Number(storyTurn) > 0 && Number(storyTurn) >= head.turn)
-              ? Math.max(0, activeTurn - 1)
-              : head.turn > 0
-                ? head.turn
-                : Math.max(0, activeTurn - 1)
-          const [state, nowContext] = await Promise.all([
-            loadAppointmentsAtMost(gameId, baseTurn),
-            readNowContext(gameId, baseTurn > 0 ? baseTurn : 1),
-          ])
-          return JSON.stringify(queryScheduleRead(state, args, nowContext))
-        })
-      },
-    })
+  async function scheduleContext({ gameId, turn, stat, settled = false, textVersion }) {
+    const now = await context(gameId, turn, stat, { settled })
+    const currentArrangement = () => settled ? activeArrangements.get(gameId)?.get(textVersion) : null
+    const running = currentArrangement()
+    let raw = await load(gameId, turn)
+    const active = running || currentArrangement()
+    if (active) {
+      // 候选不重复请求日程 Agent。给同版的现有任务留出时间，超时只使用已确认的时空与作息。
+      // 宿主的候选段落总预算为 30 秒。
+      let timeout
+      const finished = await Promise.race([
+        active.then(() => true, () => false),
+        new Promise(resolve => { timeout = setTimeout(() => resolve(false), 20_000) }),
+      ]).finally(() => clearTimeout(timeout))
+      if (!finished) return reminder(null, now, { story: false })
+      raw = await load(gameId, turn)
+    }
+    return reminder(draft(raw, now), now, { story: !settled })
   }
 
-  // 3. 后台结算上下文：当前待办日程与约定清单
-  if (typeof tavern.settlementSection === 'function') {
-    tavern.settlementSection({
-      name: 'linwei-appointments-settlement',
-      async text({ gameId, turn }) {
-        if (!gameId) return ''
-        return withGameLock(gameId, async () => {
-          const targetTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : 1
-          const [state, nowContext] = await Promise.all([
-            loadAppointmentsAtMost(gameId, targetTurn),
-            readNowContext(gameId, targetTurn),
-          ])
-          return buildAppointmentSettlementSection(state, nowContext)
-        })
-      },
-    })
-  }
-
-  // 4. 前台 turnSection 统一轻柔到点提醒（远期 0 噪音，仅临近/到点/约定超时注入）
-  if (typeof tavern.turnSection === 'function') {
-    tavern.turnSection({
-      name: 'linwei-appointments-reminder',
-      position: 'after',
-      async text({ gameId, turn, storyTurn }) {
-        if (!gameId) return ''
-        return withGameLock(gameId, async () => {
-          const head = await readTurnHead(gameId)
-          const activeTurn = resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
-          // 严格取 Turn <= activeTurn - 1 的已结算基线，绝不泄露重生成轮次旧版本的日程变更
-          const baseTurn = Math.max(0, activeTurn - 1)
-          const [rawState, nowContext] = await Promise.all([
-            loadAppointmentsAtMost(gameId, baseTurn),
-            readNowContext(gameId, baseTurn > 0 ? baseTurn : 1),
-          ])
-          const state = ensureDailyRoutines(rawState, nowContext.day).state
-          return buildAppointmentTurnReminder(state, nowContext)
-        })
-      },
-    })
-  }
-
-  // 5. 结算完成与时间线变化同步推送（回退 / 重生成 / 切换版本）
-  if (typeof tavern.onTurnSettled === 'function') {
-    tavern.onTurnSettled(payload => {
-      const gameId = payload?.gameId
-      if (!gameId) return
-      withGameLock(gameId, async () => {
-        cache.delete(gameId)
-        const settledTurn = Math.max(1, Math.floor(Number(payload?.turn) || 1))
-        const [rawState, nowContext] = await Promise.all([
-          loadAppointmentsAtMost(gameId, settledTurn),
-          readNowContext(gameId, settledTurn),
-        ])
-        const state = ensureDailyRoutines(rawState, nowContext.day).state
-        cache.set(gameId, {
-          turn: settledTurn,
-          textVersion: payload?.textVersion ?? null,
-          state,
-        })
-        await publishAppointments(gameId, state, 'turn-settled', settledTurn)
-      }).catch(() => {})
-    })
-  }
-
-  if (typeof tavern.onTimelineChanged === 'function') {
-    tavern.onTimelineChanged(payload => {
-      const gameId = payload?.gameId
-      if (!gameId) return
-      withGameLock(gameId, async () => {
-        cache.delete(gameId)
-        const head = await readTurnHead(gameId)
-        const targetTurn =
-          payload?.kind === 'rollback' && Number(payload?.turn) >= 0
-            ? Math.floor(Number(payload.turn))
-            : head.turn
-        const [rawState, nowContext] = await Promise.all([
-          loadAppointmentsAtMost(gameId, targetTurn),
-          readNowContext(gameId, targetTurn > 0 ? targetTurn : 1),
-        ])
-        const state = ensureDailyRoutines(rawState, nowContext.day).state
-        await publishAppointments(gameId, state, `timeline-${payload?.kind || 'change'}`, targetTurn)
-      }).catch(() => {})
-    })
-  }
-
-  // 6. 状态栏查询 RPC：appointments:state
-  if (typeof tavern.handle === 'function') {
+  async function arrange({ gameId, turn, textVersion, text, variables }) {
+    const anchor = { gameId, turn, textVersion }
+    const signal = await tavern.versionSignal(anchor)
+    if (signal.aborted) return
+    const raw = await load(gameId, turn)
+    // 编辑开场也会重新通知末轮。已核对前缀和当轮正文的快照无需再请模型安排一次。
+    if (raw?.processedTurn === turn && (raw.processed === textVersion ||
+        (raw.sourceDigest && raw.sourceDigest === await timeline.readTurnSourceDigest(gameId, turn)))) return
+    const now = await context(gameId, turn, variables?.stat_data ?? await timeline.readTurnStatData(gameId, turn))
+    const request = await tavern.getRequestContext({ gameId, turn })
+    const previous = turn > 1 ? await tavern.getTurn({ gameId, turn: turn - 1 }) : null
+    const start = await context(gameId, Math.max(1, turn - 1), previous?.variables?.stat_data)
+    const baseline = draft(raw || draft(undefined, start), now)
+    let state = structuredClone(baseline)
+    if (signal.aborted) return
+    let result
     try {
-      tavern.handle(`${APPOINTMENTS_PLUGIN_NAME}/appointments:state`, async ({ gameId, turn } = {}) => {
-        if (!gameId) throw new Error('缺少 gameId')
-        return withGameLock(gameId, async () => {
-          const head = await readTurnHead(gameId)
-          const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
-          const targetTurn = requestedTurn !== null ? requestedTurn : head.turn
-          const isReadingHead = requestedTurn === null || targetTurn === head.turn
-
-          let state = null
-          if (isReadingHead) {
-            const cached = cache.get(gameId)
-            if (cached && cached.turn === targetTurn && cached.textVersion === head.textVersion) {
-              state = cached.state
-            }
-          }
-          const nowContext = await readNowContext(gameId, targetTurn > 0 ? targetTurn : 1)
-          if (!state) {
-            const loaded = await loadAppointmentsAtMost(gameId, targetTurn)
-            state = ensureDailyRoutines(loaded, nowContext.day).state
-            if (isReadingHead) {
-              cache.set(gameId, { turn: targetTurn, textVersion: head.textVersion, state })
-            }
-          } else {
-            state = ensureDailyRoutines(state, nowContext.day).state
-          }
-
-          const pending = sortAppointmentsChronologically(
-            state.items.filter(item => item.status === 'pending'),
-          ).map(item => ({
-            ...item,
-            timing: evaluateAppointmentTiming(item, nowContext.day, nowContext.clock),
-          }))
-
-          const completed = sortAppointmentsChronologically(
-            state.items.filter(item => item.status === 'completed'),
-          ).map(item => ({
-            ...item,
-            timing: evaluateAppointmentTiming(item, nowContext.day, nowContext.clock),
-          }))
-
-          return {
-            ok: true,
-            turn: targetTurn,
-            latestTurn: head.turn,
-            isLatest: !head.turn || !requestedTurn || requestedTurn >= head.turn,
-            textVersion: head.textVersion,
-            nowContext,
-            appointments: pending,
-            completedAppointments: completed,
-            allAppointments: state.items,
-          }
-        })
+      result = await tavern.runTask({
+        gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', signal, tools: [scheduleTool(state, now, request?.input || '', text)],
+        ...calendarTaskContext({ system, start, now, previous: previous?.text, input: request?.input, text }),
       })
-    } catch {}
+      state = draft(state, now)
+    } catch (error) {
+      if (signal.aborted) return
+      state = baseline
+      ctx.logger?.warn?.('日程调整失败，保留程序底稿', error)
+    }
+    state.sourceDigest = await timeline.readTurnSourceDigest(gameId, turn)
+    if (await timeline.readTurnTextVersion(gameId, turn) !== textVersion || signal.aborted) return
+    state.processed = textVersion
+    state.processedTurn = turn
+    state.traceSessionId = result?.traceSessionId
+    await tavern.publishOutput({ gameId, turn, name, textVersion, value: state })
+    try { await remember(gameId, turn, state) }
+    catch (error) { ctx.logger?.warn?.('写入日程备份失败', error) }
+    await timeline.publishState({ gameId, channel: name, turn })
   }
+
+  tavern.onTurnSettled?.(payload => {
+    if (payload.greeting || !payload.text || !payload.textVersion) return
+    const { gameId, textVersion } = payload
+    const jobs = activeArrangements.get(gameId) ?? new Map()
+    activeArrangements.set(gameId, jobs)
+    if (jobs.has(textVersion)) return jobs.get(textVersion)
+    // 模型只改本次任务的工作副本。串行处理连续轮，面板与前台读取不等待网络。
+    const job = timeline.withGameLock(gameId, () => arrange(payload)).finally(() => {
+      jobs.delete(textVersion)
+      if (!jobs.size) activeArrangements.delete(gameId)
+    })
+    jobs.set(textVersion, job)
+    return job
+  })
+  tavern.onTimelineChanged?.(({ gameId, turn, kind }) =>
+    timeline.publishState({ gameId, channel: name, turn, reason: kind }))
+  tavern.handle?.(plugin + '/appointments:state', async ({ gameId, turn }) => {
+    const head = await timeline.readTurnHead(gameId)
+    const target = turn > 0 ? Math.min(turn, head.turn) : head.turn
+    const nowContext = await context(gameId, target, await timeline.readTurnStatData(gameId, Math.max(1, target)))
+    const state = draft(await load(gameId, target), nowContext)
+    const project = i => ({ ...i, ...(i.kind === 'appointment' ? { timing: timing(i, nowContext) } : {}), weekday: weekdayOf(i, nowContext), participants: people(i) })
+    const upcoming = pending(state, nowContext)
+    return { ok: true, turn: target, latestTurn: head.turn, isLatest: target === head.turn,
+      nowContext, heroRoutine: projectHeroRoutine([nowContext.day, ...upcoming.map(i => i.day)], nowContext),
+      paydays: projectPaydays(nowContext.payroll, nowContext),
+      scenes: upcoming.filter(i => i.kind === 'scene' && at(i) > clockAt(nowContext)).map(project),
+      recentScenes: recentScenes(upcoming, nowContext).map(project),
+      appointments: upcoming.filter(i => i.kind === 'appointment').map(project),
+      completedAppointments: state.items.filter(i => i.status === 'completed' && i.kind === 'appointment').sort(chronological).map(project) }
+  })
+  return scheduleContext
 }

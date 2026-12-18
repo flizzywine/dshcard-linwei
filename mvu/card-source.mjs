@@ -1,15 +1,20 @@
 import { readFileSync } from 'node:fs'
+import { buildLinweiWorldbook } from '../mvu-plugin/context.mjs'
 import {
   LINWEI_MVU_CLASSIFICATION,
   LINWEI_MVU_DERIVED,
   LINWEI_MVU_FOREGROUND_HIDDEN,
   advanceTimeAndDay,
   advanceCycleAndDailyState,
+  MAX_TURN_ELAPSED_MINUTES,
   modulateAffectionProposal,
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
   buildAfternoonPhoneInitialVariables,
   buildFridayScheduleInitialVariables,
+  BOX_OPENING_STAT,
+  heroIdentity,
+  heroAgency,
 } from '../mvu-plugin/controller.mjs'
 import {
   applyLinweiWechatTool,
@@ -19,35 +24,25 @@ import {
   buildPhoneTurnReminder,
 } from '../mvu-plugin/phone.mjs'
 import {
-  evaluateAppointmentTiming,
-  applyAppointmentTool,
-  buildAppointmentTurnReminder,
-  buildAppointmentSettlementSection,
+  migrate,
+  edit,
+  reminder,
+  draft,
 } from '../mvu-plugin/appointments.mjs'
+
+import { gameCalendarStoryRule, initialWallet, legacyWallet } from '../mvu-plugin/economy.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
 
-const SCENE_VALUES = [
-  '客厅沙发',
-  '客厅画架',
-  '开放厨房',
-  '我的卧室',
-  '林微卧室',
-  '洗手间',
-  '浴室',
-  '街角咖啡馆',
-  '街区商店',
-  '公司',
-  '晚风游乐场',
-  '外出',
-]
-
 export const initialVariables = {
+  经济: { ...initialWallet },
+  物品去向: '',
   时空: {
     累计天数: 1,
     星期: '周一',
     当前时间: '12:00',
     本轮经过分钟: 0,
+    咖啡馆交流: '',
     时段: '午后',
     主角位置: '客厅画架',
     林微位置: '客厅画架',
@@ -56,10 +51,8 @@ export const initialVariables = {
       limits: {
         累计天数: { min: 1, integer: true },
         星期: { values: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] },
-        本轮经过分钟: { min: 0, max: 720, integer: true, clamp: true },
+        本轮经过分钟: { min: 0, max: 2880, integer: true, clamp: true },
         时段: { values: ['深夜', '上午', '午后', '傍晚', '夜晚'] },
-        主角位置: { values: SCENE_VALUES },
-        林微位置: { values: SCENE_VALUES },
         林微在场状态: { values: ['同处一室', '各自独处', '洗浴中', '已入睡'] },
       },
       classification: {
@@ -68,7 +61,7 @@ export const initialVariables = {
         当前时间: { llm: false, code: true, kind: 'stateful' },
         本轮经过分钟: { llm: true, code: true, hint: '仅表示本轮消耗分钟数，用 set 填本轮实际耗时，每轮结算推进时间后程序自动归零' },
         时段: { llm: false, code: true, kind: 'derived' },
-        主角位置: { llm: true, code: false },
+        主角位置: { llm: true, code: true },
         林微位置: { llm: true, code: false },
         林微在场状态: { llm: false, code: true, kind: 'derived' },
       },
@@ -93,7 +86,6 @@ export const initialVariables = {
     阶段索引: 1,
     关系阶段: '陌生合租',
     阶段好感上限: 25,
-    林微心境: '礼貌克制',
     当前阶段任务: {
       好感达标: false,
       破冰谈心: false,
@@ -119,21 +111,16 @@ export const initialVariables = {
         阶段索引: { min: 1, max: 4, integer: true },
         关系阶段: { values: ['陌生合租', '渐渐熟络', '心照不宣', '正式恋爱'] },
         阶段好感上限: { values: [25, 55, 80, 100] },
-        林微心境: {
-          values: ['礼貌克制', '放松温和', '微红脸颊', '眉眼弯弯', '依恋亲昵', '略显无奈', '疲惫敏感'],
-        },
       },
       classification: {
-        好感度: { llm: true, code: true, hint: '默认 0 分制，按正文真实情绪价值提交变化提议（-8~+3），生理期倍率、每日 +5 上限与阶段封顶由程序处理' },
+        好感度: { llm: true, code: true, hint: '默认 0 分制，按正文真实情绪价值提交变化提议（-8~+3），生理期倍率与阶段封顶由程序处理' },
         阶段索引: { llm: false, code: true, kind: 'stateful' },
         关系阶段: { llm: false, code: true, kind: 'derived' },
         阶段好感上限: { llm: false, code: true, kind: 'derived' },
-        林微心境: { llm: true, code: false },
       },
     },
   },
   记忆与扩展: {
-    关键记忆: ['初见合租：第1天12:00在客厅画架旁初次对作息'],
     预留扩展: {
       当前衣着简述: '奶白针织开衫 · 纯白短袖T恤 · 白色中筒棉袜',
       $meta: {
@@ -142,32 +129,21 @@ export const initialVariables = {
         },
       },
     },
-    $meta: {
-      classification: {
-        关键记忆: { llm: true, code: false },
-      },
-    },
   },
   系统门控: {
     应当注入时空: true,
     距上次时空注入轮数: 0,
     应当注入地点: true,
-    今日好感已涨: 0,
-    今日好感统计日: 1,
     $meta: {
       limits: {
         应当注入时空: { values: [true, false] },
         距上次时空注入轮数: { min: 0, integer: true },
         应当注入地点: { values: [true, false] },
-        今日好感已涨: { min: 0, integer: true },
-        今日好感统计日: { min: 1, integer: true },
       },
       classification: {
         应当注入时空: { llm: false, code: true, kind: 'derived' },
         距上次时空注入轮数: { llm: false, code: true, kind: 'derived' },
         应当注入地点: { llm: false, code: true, kind: 'derived' },
-        今日好感已涨: { llm: false, code: true, kind: 'stateful' },
-        今日好感统计日: { llm: false, code: true, kind: 'stateful' },
       },
     },
   },
@@ -187,15 +163,16 @@ export const mvuUpdateEntries = [
     enabled: true,
     insertion_order: 101,
     content: [
-      '1. /时空/本轮经过分钟（整数 0~720）：仅表示本轮消耗的分钟数，每轮结算推进时间后由程序自动归零。请用 set（replace）填写本轮实际耗时，严禁累加历史值：短对话/发微信 1~3（简短对话也可不更新，程序默认推进 +2 分钟），普通聊天 3~8，吃饭/通勤/泡茶/做饭/逛街/写生/睡觉等按正文实际时长估算。',
-      '   - 剧情快进/时间跳跃：当玩家或正文明确快进时间（例如「一抬头已经晚上九点半了」「一觉醒来已经是第二天早上九点」）时，不要误判当前时钟陈旧而只填 5 分钟，必须按目标时间与当前 /时空/当前时间 的真实分钟差填写 /时空/本轮经过分钟（单轮上限 720 分钟，跨天会自动进位）。',
-      '2. /时空/主角位置：仅当陈言在正文中明确移动到新地点时更新，须取限定场景名之一。',
-      '3. /时空/林微位置：仅当林微在正文中明确移动到新地点时更新，须取限定场景名之一；程序不会自动瞬移林微位置，请严格以正文剧情为准。',
+      '1. /时空/本轮经过分钟：请用 set（replace）填写本轮实际消耗的整数分钟数，严禁累加历史值。程序推进时钟后自动归零。时间按剧情密度非线性流逝，密集对话或发微信可仅过 1~3 分钟（简短对话也可不更新，程序默认推进 +2 分钟），普通聊天 3~8 分钟，吃饭/做饭/逛街/写生等按正文实际时长估算。',
+      '   - 玩家仅提交购物单时，本轮经过 0 分钟。随购物单说话或做事时，按其余对话与行动的实际耗时填写。',
+      `   - 剧情快进/时间跳跃：${gameCalendarStoryRule}按正文终点和本轮起点的真实分钟差填写，跨一天加1440分钟。玩家明确跳到更晚的日期时填写完整跨度，超过暂存字段的2880分钟也照填。程序每轮最多推进${MAX_TURN_ELAPSED_MINUTES}分钟（366天），会结清期间经过的发薪日。`,
+      '2. /时空/主角位置：陈言明确移动或跨场景后明确身处新地点时更新，即使省略移动过程。分别判断两人，不能将无主语描述、约定目的地或另一人的位置当作陈言的落点。优先使用常用地标名（客厅沙发 / 客厅画架 / 开放厨房 / 我的卧室 / 林微卧室 / 洗手间 / 浴室 / 街角咖啡馆 / 街区商店 / 晚风游乐场）；若前往常用地标之外的新地点，直接填写简短真实地名（如「市立美术馆」「江边」「火锅店」）。',
+      '3. /时空/林微位置：林微明确移动或跨场景后明确身处新地点时更新，包括微信中她本人明确说已到达。优先使用常用地标名（特别是去咖啡馆/咖啡屋/写生填「街角咖啡馆」，买菜/逛超市/便利店填「街区商店」，去游乐园/摩天轮填「晚风游乐场」）；若前往常用地标之外的新地点，直接填写简短真实地名（如「市立美术馆」「江边」「火锅店」）；程序不会自动瞬移林微位置，没有明确证据则保留原位置。',
     ].join('\n'),
   },
   {
     id: 2,
-    comment: '02_[mvu_update] 关系与心境',
+    comment: '02_[mvu_update] 关系与好感',
     enabled: true,
     insertion_order: 102,
     content: [
@@ -204,8 +181,7 @@ export const mvuUpdateEntries = [
       '   - +1 ~ +2：有真诚倾听、细心照顾、记住她的习惯/生理期递热饮、认真交流画稿等带来真实情绪价值的举动；',
       '   - +3（单轮上限，极罕见）：仅在关键时刻雪中送炭、兑现重要约定或深度情感突破时给出；',
       '   - -1 ~ -6（扣分比加分容易，严重冒犯可至 -8）：冒犯、越界、敷衍、冷漠、食言或无视边界；',
-      '   - 无需自行计算每日上限、阶段好感上限或生理期加倍，程序会自动处理倍率、每日 +5 上限与阶段封顶。',
-      '2. /关系/林微心境：按本轮正文氛围取限定枚举之一（礼貌克制 / 放松温和 / 微红脸颊 / 眉眼弯弯 / 依恋亲昵 / 略显无奈 / 疲惫敏感）。',
+      '   - 无需自行计算阶段好感上限或生理期加倍，程序会自动处理倍率与阶段封顶。',
     ].join('\n'),
   },
   {
@@ -240,13 +216,11 @@ export const mvuUpdateEntries = [
   },
   {
     id: 6,
-    comment: '04_[mvu_update] 记忆与衣着',
+    comment: '04_[mvu_update] 当前衣着',
     enabled: true,
     insertion_order: 106,
     content: [
-      '1. /记忆与扩展/关键记忆：仅在出现值得长期记住的重要节点（破冰、约会、生理期照顾、重要约定、告白等）时追加 1 条简短记录，最多保留最近 10 条。',
-      '   - 写法示例：对 /记忆与扩展/关键记忆 使用 replace 传入扁平字符串数组（如 ["旧记忆1", "第5天约好周六去市立美术馆"]），勿用 add / -、insert 或嵌套数组。',
-      '2. /记忆与扩展/预留扩展/当前衣着简述：跨日会自动换装；仅当正文明确发生换衣、穿外套或更换家居服时才更新。',
+      '1. /记忆与扩展/预留扩展/当前衣着简述：跨日会自动换装；仅当正文明确发生换衣、穿外套或更换家居服时才更新。',
     ].join('\n'),
   },
 ]
@@ -300,7 +274,7 @@ const FOREGROUND_HIDDEN_REASONS = Object.freeze({
 function formatForegroundVisibilityOverview(hiddenPaths, hideAllUpdates, hideDirectory) {
   const rows = [
     '### 前台可见性隔离策略（codeOnly/derived 默认隐身 + foregroundHidden + hideAllUpdatesFromForeground + hideDirectoryFromForeground）',
-    `- \`hideDirectoryFromForeground: ${Boolean(hideDirectory)}\`：彻底关闭前台 \`<variable_directory>\` 注入并隐藏 \`tavern_read_variables\` 工具（前台 0 变量目录、0 \`tavern_read_variables\`，全部状态走动态世界书 + \`schedule_read\`）。`,
+    `- \`hideDirectoryFromForeground: ${Boolean(hideDirectory)}\`：彻底关闭前台 \`<variable_directory>\` 注入并隐藏 \`tavern_read_variables\` 工具（前台 0 变量目录、0 \`tavern_read_variables\`，前台只接收当前场景提示）。`,
     `- \`hideAllUpdatesFromForeground: ${Boolean(hideAllUpdates)}\`：彻底关闭所有前台变量变更 diff 回灌（0 变量变更回灌），前台状态更新全交由动态世界书精准按需注入。`,
     `- **引擎默认隐身**：全部 ${LINWEI_MVU_CLASSIFICATION.codeOnly.length} 个 \`codeOnly\` 基础变量（含 \`/系统门控/*\`、\`/关系/阶段索引\`、\`/时空/累计天数\` 等）与 ${Object.keys(LINWEI_MVU_DERIVED).length} 个 \`derived\` 派生节点（含 \`/生理周期/*\`、\`/关系/阶段好感上限\` 等）均由引擎默认对前台隐身，无需重复声明。`,
     `- \`foregroundHidden\`（保留 ${hiddenPaths.length} 条非 codeOnly 的内部/剧透 LLM 变量路径作为旧版引擎与路径级兜底，不影响玩家状态栏、后台结算与动态世界书）：`,
@@ -342,7 +316,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性穿搭生成（生理期自动切换保暖居家服）及每日好感计数器重置（程序绝不按作息表自动瞬移林微位置）。',
+        '【只读 · 0 Token · 源码自动生成】负责 /时空/当前时间 与 /时空/累计天数 的自动推进和 24:00 跨日进位、跨日 seededRandom 确定性穿搭生成（生理期自动切换保暖居家服；程序绝不按作息表自动瞬移林微位置）。',
       fns: [advanceTimeAndDay, advanceCycleAndDailyState],
     },
     {
@@ -352,7 +326,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 单轮 [-8, +3] 限幅、生理期正向关怀 ×2 倍率、每日 +5 正增长硬上限（含跨日重置与旧局兼容兜底）与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
+        '【只读 · 0 Token · 源码自动生成】负责 /关系/好感度 单轮 [-8, +3] 限幅、生理期正向关怀 ×2 倍率与动态阶段上限封顶（25/55/80/100）、硬任务置位、程序硬天数闸门（1→2 满 2 天 / 2→3 满 4 天 / 3→4 满 7 天）与四阶段自动晋升。',
       fns: [modulateAffectionProposal, evaluateStagePromotion],
     },
     {
@@ -362,7 +336,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/controller.mjs',
       sourceText: controllerSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true, hideDirectoryFromForeground: true }) 极简前台隔离（前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，全部状态走动态世界书 + schedule_read；保留 codeOnly/derived 默认隐身与 2 条 foregroundHidden 作为旧版引擎兜底）与 ctx.tavern.registerWorldbookGate 动态门控。',
+        '【只读 · 0 Token · 源码自动生成】接入 ctx.tavern.registerMvuController({ foregroundHidden, hideAllUpdatesFromForeground: true, hideDirectoryFromForeground: true }) 极简前台隔离（前台 0 变量目录、0 变量变更回灌、0 tavern_read_variables，前台只接收当前场景提示；保留 codeOnly/derived 默认隐身与 2 条 foregroundHidden 作为旧版引擎兜底）与 ctx.tavern.registerWorldbookGate 动态门控。',
       extraMarkdown: formatForegroundVisibilityOverview(LINWEI_MVU_FOREGROUND_HIDDEN, true, true),
       fns: [resolveLinweiWorldbookGate],
     },
@@ -373,7 +347,7 @@ export function buildMvuCodeEntries() {
       sourceLabel: 'mvu-plugin/phone.mjs',
       sourceText: phoneSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】不单开手机 Agent，直接复用主前台对话：提供 phone_wechat 与 phone_moment 两个结构化前台工具、saveTurnData 时间线安全快照、洗浴/入睡 0 Token 状态感知扣押、0 Token 点赞 Fast Path 与醒来后按需唤醒的 turnSection 提醒，配合右侧栏纯文字「随身手机」面板（mvu-plugin/client.js）。',
+        '【只读 · 0 Token · 源码自动生成】不单开手机 Agent，直接复用主前台对话：纯正文投影架构（Single Source of Truth，微信/朋友圈实时投影自当前分支正文与内嵌媒体卡片），提供 phone_wechat 与 phone_moment 两个结构化前台工具、0 Token 点赞 Fast Path 与 turnSection 按需提醒；玩家通过手机发消息一律直通主对话，由前台 AI 结合当前剧情与时间自然决定林微是否回复，配合右侧栏纯文字「随身手机」面板（mvu-plugin/client.js）。',
       fns: [
         applyLinweiWechatTool,
         applyLinweiMomentTool,
@@ -384,17 +358,17 @@ export function buildMvuCodeEntries() {
     },
     {
       id: 16,
-      comment: '06_[mvu_code] 约定提醒模块',
+      comment: '06_[mvu_code] 日程安排模块',
       insertion_order: 206,
       sourceLabel: 'mvu-plugin/appointments.mjs',
       sourceText: appointmentsSource,
       summary:
-        '【只读 · 0 Token · 源码自动生成】统一日程与约定时间轴引擎：自动按工作日/周末幂等铺设日常日程（修改/完成/取消后绝不被覆盖复活），向后台结算 Agent 注册完整 CRUD 工具 schedule_appointment（list/add/update/complete/cancel/delete），向前台注册只读查询工具 schedule_read，使用 publishOutput/readOutput 严格绑定 (turn, textVersion) 时间线，并在前台 turnSection 注入统一轻柔非强制到点提醒（远期 0 噪音），同步推送状态栏「📅 日程与约定」。',
+        '【只读 · 源码自动生成】每个自然时段只安排一件主要活动。程序按阶段生成日期时段、地点、人物与活动。每轮正文结算后由独立日程安排 Agent 编辑统一日程，按正文版本保存。',
       fns: [
-        evaluateAppointmentTiming,
-        applyAppointmentTool,
-        buildAppointmentTurnReminder,
-        buildAppointmentSettlementSection,
+        migrate,
+        edit,
+        reminder,
+        draft,
       ],
     },
   ]
@@ -470,7 +444,7 @@ export const dynamicWorldbookEntries = [
     content: [
       '【可用地点 · 公寓与基础城市场景】',
       '- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室、林微卧室（非邀约不擅入）、洗手间、浴室',
-      '- 城市基础场景：街区商店、公司',
+      '- 周边有街区商店；公司可用于已有工作场景，陈言何时去公司由玩家决定。也可按剧情使用市立美术馆、江边等地名。',
     ].join('\n'),
   },
   {
@@ -503,17 +477,17 @@ export const afternoonPhoneInitialVariables = buildAfternoonPhoneInitialVariable
 export const fridayScheduleInitialVariables = buildFridayScheduleInitialVariables(initialVariables)
 
 const greeting = [
-  '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
+  '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。一只印着公司名字的帆布袋靠在你的搬家纸箱边。插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
   '',
   '“你好呀，刚才听见开门声，我还以为快递到了。”她把几支炭笔整齐放回颜料小推车里，声音轻柔而有分寸，“厨房我已经顺手收拾干净了。我上午一般在客厅画稿，下午一点半后会去街角咖啡馆写生——以后合租有什么作息习惯，我们可以先对一下？”',
 ].join('\n')
 
 export const afternoonPhoneGreetingBody = [
-  '周四下午两点半，写字楼的空调风带着一点让人犯困的凉意。刚把手里那份文档收尾，你靠在公司工位椅背上松了口气，桌角的咖啡杯早就凉透了。',
+  '周四下午两点半，公司这一层的空调风有些凉。工位上，电脑还开着一张数据表。百叶窗没拉严，玻璃隔断上落着几道窄光。',
   '',
   '和林微合租已是第四天。前几日对过作息、顺手加了微信后，两人虽还保持着恰到好处的分寸，平日里却已经能很自然地搭话。照她的习惯，这个点她大概正在楼下街角咖啡馆靠窗的位置写生。',
   '',
-  '正想着，扣在键盘旁的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
+  '桌上的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
 ].join('\n')
 
 export const afternoonPhoneGreeting = [
@@ -525,9 +499,9 @@ export const afternoonPhoneGreeting = [
 ].join('\n')
 
 export const fridayScheduleGreetingBody = [
-  '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。合租已是第五天，两人对彼此的节奏早已熟络，各自在客厅画架旁忙活了一整个上午——你刚把笔记本电脑合上，林微也把画笔插回笔筒，顺手将手里的画稿文件保存好。',
+  '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。合租已是第五天，两人渐渐熟悉了彼此在家的节奏。林微把画笔插回笔筒，顺手保存了画稿文件。',
   '',
-  '“呼，上午这一波总算收尾啦。”她精神饱满地轻轻伸了个小懒腰，端起茶几上的温水抿了一口，目光落在墙上的挂钟上，眉眼弯起一点松弛的笑意，“还有二十多分钟就到十二点了，等会儿我们就在客厅一起吃午饭吧？下午我照常去街角咖啡馆写生，晚饭后还能按之前说好的，七点去江边慢慢散个步。”',
+  '“呼，上午这一波总算收尾啦。”她精神饱满地轻轻伸了个小懒腰，端起茶几上的温水抿了一口，瞥了眼墙上的挂钟，眉眼弯起一点松弛的笑意，“快到十二点了，陈言你中午打算怎么吃？我下午照例两点去街角咖啡馆写生，你今天下午和晚上有什么安排吗？”',
 ].join('\n')
 
 export const fridayScheduleGreeting = [
@@ -536,6 +510,50 @@ export const fridayScheduleGreeting = [
   '<initvar>',
   JSON.stringify(fridayScheduleInitialVariables, null, 2),
   '</initvar>',
+].join('\n')
+
+const boxVariables = structuredClone(initialVariables)
+Object.assign(boxVariables.时空, BOX_OPENING_STAT.时空)
+Object.assign(boxVariables.系统门控, BOX_OPENING_STAT.系统门控)
+Object.assign(boxVariables.生理周期, {
+  周期天数: fridayScheduleInitialVariables.生理周期.周期天数,
+  周期阶段: fridayScheduleInitialVariables.生理周期.周期阶段,
+})
+
+const boxGreeting = [
+  '[日程测试] 周五傍晚·玄关的纸箱',
+  '',
+  '合租第五天，周五傍晚五点五十分。你和林微蹲在玄关，刚把新到的置物架拆了包。两个人还不太熟，刚才隔着纸箱递零件，说得最多的一句是“麻烦让一下”。',
+  '',
+  '林微拿指尖拨着盒盖里的螺丝，又数了一遍。“七枚。说明书上画了八枚……是不是滚进纸板缝里了？”',
+  '',
+  '“附近那家五金店周末也开门，真少了还能配。”她抬起纸箱一角，里面沙沙响了一声。她停住手，抬头看你：“你帮我照一下这条缝，还是咱们把箱底拆开看看？”',
+  '',
+  '<initvar>',
+  JSON.stringify(boxVariables, null, 2),
+  '</initvar>',
+].join('\n')
+
+const paintingGreeting = [
+  '[日程测试] 周五傍晚·搬画',
+  '',
+  '周五傍晚五点五十，合租第五天。玄关的灯刚亮，门边斜靠着一幅裹好牛皮纸的画，横过来足有两臂宽。',
+  '',
+  '林微扶着画框，犹豫了一下才叫住你。“陈言，你六点半有空吗？我约了车去送画，一个人抬不下楼。你不方便的话，我就提前请司机上来搭把手。”',
+  '',
+  '她把画往墙边挪了一点，给玄关留出过道，等你答复。',
+  '', '<initvar>', JSON.stringify(boxVariables, null, 2), '</initvar>',
+].join('\n')
+
+const lunchGreeting = [
+  '[合租日常] 午饭前的厨房',
+  '',
+  '合租第五天，周五上午十一点三十五。客厅的画架旁还能听见厨房水龙头滴水。一袋刚拆开的挂面横在料理台上，旁边是洗净的两棵小青菜。',
+  '',
+  '林微刚洗完画笔，拿着一支笔尖开叉的细勾线笔回来。“难怪刚才那根线怎么画都是两道。”她把笔尖蘸了点水，捻了捻，还是没拢住。',
+  '',
+  '她往厨房看了一眼。“我准备煮面。你今天在家吃午饭吗？在的话，我多煮一点。”',
+  '', '<initvar>', JSON.stringify(fridayScheduleInitialVariables, null, 2), '</initvar>',
 ].join('\n')
 
 function buildExternalClassification() {
@@ -553,29 +571,6 @@ function buildExternalClassification() {
 }
 
 export function buildMvuCard({ includeIconAsset = false } = {}) {
-  const codeEntries = buildMvuCodeEntries()
-  const updateEntries = mvuUpdateEntries.map(entry => ({
-    id: entry.id,
-    keys: [],
-    comment: entry.comment,
-    enabled: entry.enabled ?? true,
-    constant: true,
-    insertion_order: entry.insertion_order,
-    content: entry.content,
-    extensions: {},
-  }))
-
-  const dynamicEntries = dynamicWorldbookEntries.map(entry => ({
-    id: entry.id,
-    keys: [],
-    comment: entry.comment,
-    enabled: entry.enabled ?? false,
-    constant: true,
-    insertion_order: entry.insertion_order,
-    content: entry.content,
-    extensions: {},
-  }))
-
   return {
     spec: 'chara_card_v3',
     spec_version: '3.0',
@@ -583,51 +578,45 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       name: cardName,
       description: [
         '你扮演《同居女友》的女主角「林微」（24 岁自由插画师，温柔细腻、真实有分寸感），并以轻小说日常叙事风格描写现场画面与她的回应。',
-        '玩家扮演男主角「陈言」，是刚搬来与林微合租两居室公寓的新室友。对话和叙事中自然称呼他「陈言」或「你」。',
+        '玩家扮演男主角「陈言」，刚搬来与林微合租两居室公寓。' + heroIdentity + '对话和叙事中自然称呼他「陈言」或「你」。',
         '故事从陌生合租开始，随着日常相处、作息交错、彼此关心，循序渐进走过四个阶段：陌生合租 → 渐渐熟络 → 心照不宣 → 正式恋爱。',
         '严格遵循当前关系阶段的分寸感，不跳过阶段强行亲密；当两人未同处一室时，林微不知晓陈言此刻在别的房间做什么，禁止隔空面对面互动。',
-        '不得代替玩家（陈言）发言、做决定或描写他的内心独白。',
+        '陈言的发言与行动由玩家决定，场景提示只提供机会，不预设人物反应或结果。',
       ].join('\n'),
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting],
-      mes_example: '',
-      system_prompt: '',
-      post_history_instructions: [
-        '只输出纯文字剧情正文（融合环境光影、神态微动作与林微的自然对话，节奏克制真实，约 100~260 字）。',
-        '严格遵守当前时空、林微在场状态、关系阶段与生理体感；平稳期不要刻意提生理周期；未同处一室时不要描写面对面接触。',
-        '制造合理且自然的机会，推进两人关系亲密发展。',
-        '状态块由程序读取 MVU 快照自动展示，变量由后台结算与轻量程序控制器维护；正文严禁输出状态栏、数值面板、HTML、代码块、UpdateVariable 或任何 JSON 协议文本。',
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, paintingGreeting, lunchGreeting],
+      mes_example: [
+        '<START>',
+        '{{user}}: 我问她中午想吃什么。',
+        '{{char}}: 林微把洗净的青菜放到案板上。“我想煮面，你那碗要加个蛋吗？”',
       ].join('\n'),
+      system_prompt: '',
+      post_history_instructions: heroAgency + '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
       creator: 'DSH Tavern Prototype',
-      character_version: '0.5.0-mvu-phone',
+      character_version: '0.9.0-mvu-periods',
       creator_notes:
-        '《同居女友（林微）》纯文字 MVU + 声明式派生 DAG + 世界书动态门控 + 随身手机 + 约定提醒版：保持纯文字对话与一体化 5 页签状态栏，接入 ctx.tavern.registerMvuController / registerWorldbookGate、随身手机（phone_wechat / phone_moment + 时间线安全快照 + 洗浴/入睡 0 Token 扣押）与后台约定提醒（schedule_appointment + 到点三档提醒 + 状态栏待履行约定清单），并从真实插件源码自动生成 6 条 0 Token 只读 [mvu_code] 条目。',
+        '《同居女友（林微）》纯文字 MVU、动态世界书、随身手机、分阶段场景底稿与独立后台日程安排 Agent。',
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',
-        entries: [
-          {
-            id: 0,
-            keys: [],
-            comment: '[initvar]同居女友初始变量',
-            enabled: false,
-            constant: false,
-            insertion_order: 100,
-            content: JSON.stringify(initialVariables, null, 2),
-            extensions: {},
-          },
-          ...updateEntries,
-          ...dynamicEntries,
-          ...codeEntries,
-        ],
+        entries: buildLinweiWorldbook({
+          initialVariables, updates: mvuUpdateEntries, dynamic: dynamicWorldbookEntries, code: buildMvuCodeEntries(),
+        }),
       },
       extensions: {
         dsh_tavern: {
           schemaVersion: 1,
           assetBindings: { boundPackIds: [] },
           stage: { enabled: false },
+          stateMigrations: [{
+            id: 'legacy-wallet-before-increased-starting-funds',
+            operations: [
+              { op: 'add', path: '/经济', value: legacyWallet },
+              { op: 'add', path: '/经济/余额分', value: legacyWallet.余额分 },
+            ],
+          }],
           mvuClassification: buildExternalClassification(),
           mvuVisibility: {
             '/系统门控': 'unlisted',
@@ -640,7 +629,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
         regex_scripts: [
           {
             id: 'linwei-mvu-status-strip',
-            scriptName: '清理旧版状态块占位符（由一体化 5 页签插件视图渲染）',
+            scriptName: '清理旧版状态块占位符（由一体化状态栏渲染）',
             findRegex: '/\\n*<mvu-status\\s*\\/>/g',
             replaceString: '',
             placement: [2],

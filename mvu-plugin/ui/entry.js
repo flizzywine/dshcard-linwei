@@ -16,8 +16,17 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
 
   const [chatDraft, setChatDraft] = useState('')
   const [chatPhoto, setChatPhoto] = useState('')
-  const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'album'
+  const [plusView, setPlusView] = useState('') // '' | 'menu' | 'snap' | 'preview' | 'album'
   const [snapDraft, setSnapDraft] = useState('')
+  const [snapCaption, setSnapCaption] = useState('')
+  const sending = useRef(false)
+
+  useEffect(() => {
+    setPlusView('')
+    setSnapDraft('')
+    setSnapCaption('')
+  }, [gameId, turn, textVersion])
+
   const [selectedAlbumId, setSelectedAlbumId] = useState('')
   const [candidates, setCandidates] = useState(() => (initialCached ? initialCached.candidates : []))
   const [candOpen, setCandOpen] = useState(() => Boolean(initialCached?.open))
@@ -90,7 +99,8 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
   const sendWechatPayload = async (textOverride, photoOverride) => {
     const text = String(textOverride ?? chatDraft).trim()
     const photo = String(photoOverride ?? chatPhoto).trim()
-    if ((!text && !photo) || busy || !isLatest) return
+    if ((!text && !photo) || busy || sending.current || !isLatest) return
+    sending.current = true
     setBusy(true)
     setNotice(null)
     try {
@@ -98,6 +108,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setChatDraft('')
       setChatPhoto('')
       setSnapDraft('')
+      setSnapCaption('')
       setSelectedAlbumId('')
       setPlusView('')
       clearWechatCandidateCache(candCacheKey)
@@ -106,14 +117,13 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setCandError('')
       setSelectedCandIdx(-1)
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
       setNotice({ type: 'err', text: String(err?.message || err || '发送失败') })
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
@@ -198,6 +208,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
     try {
       const res = await call(ui, 'phone:album-snap', { gameId, caption })
       setSnapDraft('')
+      setSnapCaption('')
       if (res?.phone) onUpdate(res.phone, res.context)
       if (res?.photo?.id) setSelectedAlbumId(res.photo.id)
       setPlusView('album')
@@ -242,9 +253,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setMomentAlbumOpen(false)
       setPosting(false)
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
@@ -264,9 +273,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
       setCommentText('')
       setCommentTarget('')
       if (res?.phone) onUpdate(res.phone, res.context)
-      if (res?.held && res?.notice) {
-        setNotice({ type: 'warn', text: res.notice })
-      } else if (res?.triggerMainChat && res?.mainChatText) {
+      if (res?.triggerMainChat && res?.mainChatText) {
         await sendToMainChat(ui, gameId, res.mainChatText)
       }
     } catch (err) {
@@ -288,7 +295,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
           ? h('div', { className: 'lw-homescreen' },
               h('div', { className: 'lw-lock-clock' },
                 h('div', { className: 'lw-lock-time' }, clockShort),
-                h('div', { className: 'lw-lock-date' }, `第${context.day || 1}天 · ${context.weekday || '周一'} · 林微${status.label}`)),
+                h('div', { className: 'lw-lock-date' }, `${gameDateLabel(context.day || 1)} · ${context.weekday || '周一'} · 林微${status.label}`)),
               h('div', { className: 'lw-app-grid' },
                 h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('wechat') },
                   h('span', { className: 'lw-app-tile is-wx' }, '💬'),
@@ -323,6 +330,8 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
                 setPlusView,
                 snapDraft,
                 setSnapDraft,
+                snapCaption,
+                setSnapCaption,
                 album,
                 selectedAlbumId,
                 setSelectedAlbumId,
@@ -385,43 +394,122 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
         }, h('i')))))
 }
 
+const statusTabGroups = [
+  { id: 'linwei', label: '林微' },
+  { id: 'hero', label: '陈言', tabs: [['shop', '网购'], ['gift', '物品']] },
+  { id: 'relationship', label: '关系' },
+  { id: 'agenda', label: '日程' },
+  { id: 'phone', label: '微信' },
+]
+
+const legacyStatusPages = new Map([
+  ['overview', ['relationship', 'relationship']],
+  ['memory', ['agenda', 'agenda']],
+  ['space', ['relationship', 'relationship']],
+  ['relation', ['relationship', 'relationship']],
+  ['agenda', ['agenda', 'agenda']],
+  ['phone', ['phone', 'phone']],
+  ['gift', ['hero', 'gift']],
+  ['work', ['hero', 'shop']],
+  ['delivery', ['hero', 'shop']],
+  ['shop', ['hero', 'shop']],
+  ['trade', ['hero', 'shop']],
+])
+
+function resolveStatusPage(group, tabs) {
+  const selected = tabs[group]
+  if (group === 'relationship' && (selected === 'agenda' || selected === 'phone')) {
+    return legacyStatusPages.get(selected)
+  }
+  const current = statusTabGroups.find(item => item.id === group)
+  if (current) {
+    return [group, current.tabs?.some(([id]) => id === selected) ? selected : current.tabs?.[0][0] || group]
+  }
+  const formerDefault = { status: 'overview', daily: 'memory', economy: 'shop' }
+  return legacyStatusPages.get(selected) || legacyStatusPages.get(group) || legacyStatusPages.get(formerDefault[group]) || ['linwei', 'linwei']
+}
+
 function UnifiedStatusBar({ ui, gameId, turn, settled }) {
-  const [tab, setTab] = useState('overview')
+  const economyDrafts = useRef({})
+  const [activeGroup, setActiveGroup] = useState('linwei')
+  const [selectedTabs, setSelectedTabs] = useState({})
+  const [groupId, tab] = resolveStatusPage(activeGroup, selectedTabs)
+  const group = statusTabGroups.find(item => item.id === groupId)
   const [payload, setPayload] = useState(null)
   const [apptPayload, setApptPayload] = useState(null)
+  const [turnBusy, setTurnBusy] = useState(false)
   const [histOpen, setHistOpen] = useState(false)
 
   useEffect(() => {
     if (!gameId) return
     let alive = true
+    let phoneRead = 0, appointmentRead = 0
     const safeLoadPhone = () => {
+      const request = ++phoneRead
       if (!gameId || !alive) return
       call(ui, 'phone:state', { gameId, ...(turn ? { turn } : {}) })
-        .then(res => { if (alive && res) setPayload(res) })
-        .catch(() => {})
+        .then(res => {
+          if (!alive || request !== phoneRead || !res) return
+          setPayload(res.openingPending ? { unavailable: true } : res)
+        })
+        .catch(() => {
+          if (alive && request === phoneRead) setPayload(previous => previous || { unavailable: true })
+        })
     }
     const safeLoadAppts = () => {
+      const request = ++appointmentRead
       if (!gameId || !alive) return
       call(ui, 'appointments:state', { gameId, ...(turn ? { turn } : {}) })
-        .then(res => { if (alive && res) setApptPayload(res) })
+        .then(res => { if (alive && request === appointmentRead && res) setApptPayload(res) })
         .catch(() => {})
     }
     safeLoadPhone()
     safeLoadAppts()
     let stopPhone = null
     let stopAppts = null
+    // 切换开场白不会触发日程任务。结算后的底稿也无需等待模型。
+    let stopStage = null
+    let stopTurn = null
+    try {
+      stopTurn = ui.watchTurnState?.(gameId, state => {
+        setTurnBusy(!!state.busy || state.settled === false)
+        if (state.greeting && !stopStage) {
+          stopStage = ui.watchStage?.(gameId, () => {
+            safeLoadPhone()
+            safeLoadAppts()
+          })
+        } else if (!state.greeting) {
+          stopStage?.()
+          stopStage = null
+          if (state.settled) {
+            safeLoadPhone()
+            safeLoadAppts()
+          }
+        }
+      })
+    } catch {}
     try { stopPhone = ui.watchState?.(gameId, 'phone', safeLoadPhone) } catch {}
     try { stopAppts = ui.watchState?.(gameId, 'appointments', safeLoadAppts) } catch {}
     return () => {
       alive = false
       try { stopPhone?.() } catch {}
+      try { stopStage?.() } catch {}
+      try { stopTurn?.() } catch {}
       try { stopAppts?.() } catch {}
     }
   }, [ui, gameId, turn, settled])
 
+  const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
+  if (economyDrafts.current.key !== draftKey) {
+    economyDrafts.current = { key: draftKey }
+  }
   if (!gameId) return null
 
-  const data = payload?.statData || {}
+  if (!payload || payload.unavailable) {
+    return h('div', { className: 'lw-panel-root', role: 'status' },
+      payload ? '暂时无法读取林微状态' : '正在读取林微状态…')
+  }
+  const data = payload.statData || {}
   const ts = data.时空 || {}
   const sch = data.日程 || {}
   const cyc = data.生理周期 || {}
@@ -432,20 +520,17 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const day = str(ts.累计天数, '1')
   const weekday = str(ts.星期, '周一')
   const clock = str(ts.当前时间, '12:00')
-  const slot = str(ts.时段, '午后')
-  const heroLoc = str(ts.主角位置, '客厅画架')
-  const linweiLoc = str(ts.林微位置, '客厅画架')
+  const heroLoc = str(ts.主角位置)
+  const linweiLoc = str(ts.林微位置)
   const presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
   const stageIdx = Number(rel.阶段索引) || 1
   const stageName = str(rel.关系阶段, '陌生合租')
   const aff = Math.max(0, Math.min(100, Number(rel.好感度 ?? 15)))
   const cap = Math.max(1, Math.min(100, Number(rel.阶段好感上限 ?? 25)))
-  const mood = str(rel.林微心境, '礼貌克制')
   const cyclePhase = str(cyc.周期阶段, '经前敏感')
   const cycleDay = Math.max(1, Math.min(28, Number(cyc.周期天数 ?? 27)))
   const sensation = getCycleSensationText(cyclePhase, cyc.体感状态)
-  const apptText = ext.待办约定 && ext.待办约定 !== '无' ? String(ext.待办约定) : ''
-  const memories = Array.isArray(mem.关键记忆) ? mem.关键记忆.filter(Boolean) : []
+  const scenes = [...(apptPayload?.recentScenes || []), ...(apptPayload?.scenes || [])]
   const pendingAppointments = Array.isArray(apptPayload?.appointments) ? apptPayload.appointments : []
   const completedAppointments = Array.isArray(apptPayload?.completedAppointments)
     ? apptPayload.completedAppointments
@@ -453,13 +538,19 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       ? apptPayload.allAppointments.filter(item => item && item.status === 'completed')
       : []
   const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
-  const doneCount = tasks.filter(x => x.done).length
-  const { rows: schedRows, activeLabel } = parseScheduleRows(sch.今日作息概要, clock)
 
   const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
-  const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence, unavailableReason: '' }
+  const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence }
   const isLatest = payload ? payload.isLatest !== false : true
   const unread = phone.unreadFromLinwei || 0
+  const overview = renderStatusOverview({
+    clock: str(ts.当前时间),
+    date: [ts.累计天数 != null ? gameDateLabel(Number(day)) : '', ts.星期].filter(Boolean).join(' · '),
+    slot: ts.时段,
+    heroLoc, linweiLoc,
+    aff: rel.好感度 == null ? null : aff,
+    cap: rel.阶段好感上限 == null ? null : cap,
+  })
 
   if (!isLatest && !histOpen) {
     return h('div', { className: 'lw-panel-root' },
@@ -468,112 +559,88 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
         className: 'lw-hist-bar',
         onClick: () => setHistOpen(true),
       },
-        h('span', null, `第 ${day} 天 ${clock} · 阶段 ${stageIdx}/4 ${stageName} · ♥ ${aff}/${cap}`),
-        h('span', null, '展开历史状态 ▾')))
+        overview,
+        h('span', { className: 'lw-hist-expand' }, '展开历史状态 ▾')))
   }
 
-  const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
-  const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
-  const quietSensation = !sensation || sensation === '平稳'
+  const unreadBadge = unread > 0 ? h('span', { className: 'lw-tab-dot', 'aria-label': `${unread} 条未读微信` }, String(unread)) : null
+  const selectGroup = id => {
+    if ((activeGroup !== groupId && group.tabs) || (id === 'relationship' && selectedTabs.relationship)) {
+      setSelectedTabs(previous => {
+        const next = { ...previous }
+        if (activeGroup !== groupId && group.tabs) next[groupId] = tab
+        if (id === 'relationship') delete next.relationship
+        return next
+      })
+    }
+    setActiveGroup(id)
+  }
+  const selectTab = id => {
+    setSelectedTabs(previous => ({ ...previous, [groupId]: id }))
+    setActiveGroup(groupId)
+  }
+  const tabButton = ([id, label]) => h('button', {
+    key: id,
+    type: 'button',
+    role: 'tab',
+    'aria-selected': tab === id,
+    className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+    onClick: () => selectTab(id),
+  }, label)
+
+  let content
+  if (groupId === 'linwei') {
+    content = renderLinweiTab({ outfit: ext.当前衣着简述, cyclePhase, cycleDay, sensation })
+  } else if (groupId === 'hero') {
+    content = ts.当前时间
+      ? h(EconomyTab, {
+          key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+          cache: economyDrafts.current,
+          ui, gameId, payload, kind: tab, isLatest, turnBusy,
+        })
+      : h('div', { role: 'status' }, '等待本局时空初始化…')
+  } else if (tab === 'agenda') {
+    content = renderAgendaTab({ scenes, pendingAppointments, completedAppointments,
+      heroRoutine: apptPayload?.heroRoutine, paydays: apptPayload?.paydays })
+  } else if (tab === 'phone') {
+    content = h(SlenderPhone, {
+      ui,
+      gameId,
+      phone,
+      context,
+      isLatest,
+      turn: payload?.turn ?? turn ?? 0,
+      textVersion: payload?.textVersion || '',
+      onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
+        ...(prev || {}),
+        phone: nextPhone,
+        context: nextCtx || context,
+      })),
+    })
+  } else {
+    content = renderRelationshipTab({
+      slot: ts.时段, heroLoc, linweiLoc, presence, stageIdx, stageName, aff, cap, tasks,
+    })
+  }
 
   return h('div', { className: 'lw-panel-root' },
-    h('div', { className: 'lw-panel', role: 'region', 'aria-label': '同居女友状态与随身手机' },
-      // Header
-      h('div', { className: 'lw-hero' },
-        h('div', { className: 'lw-clock-col' },
-          h('div', { className: 'lw-clock-row' },
-            h('span', { className: 'lw-clock' }, clock),
-            h('span', { className: 'lw-date-meta' }, `第 ${day} 天 · ${weekday}`),
-            h('span', { className: 'lw-pill lw-pill-violet' }, slot)),
-          h('div', { className: 'lw-pill-row' },
-            h('span', { className: `lw-pill ${presCls}` }, presence),
-            h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
-        h('div', { className: 'lw-rel-col' },
-          h('div', { className: 'lw-rel-top' },
-            h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`),
-            h('span', { className: 'lw-pill' }, `心境：${mood}`)),
-          h('div', null,
-            h('div', { className: 'lw-aff-meta' },
-              h('span', null, '♥ 好感度'),
-              h('span', { className: 'lw-aff-val' }, `${aff} / ${cap}${aff >= cap && cap < 100 ? '（已达上限）' : ''}`)),
-            h('div', { className: 'lw-bar-track' },
-              h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
-              cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
-
-      // 5 Tabs
-      h('div', { className: 'lw-tabs', role: 'tablist' },
-        [
-          ['overview', '概览'],
-          ['space', '时空作息'],
-          ['relation', '关系周期'],
-          ['memory', '记忆穿搭'],
-          ['phone', '随身手机'],
-        ].map(([id, label]) => h('button', {
-          key: id,
-          type: 'button',
-          role: 'tab',
-          'aria-selected': tab === id,
-          className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
-          onClick: () => setTab(id),
-        }, label, id === 'phone' && unread > 0 ? h('span', { className: 'lw-tab-dot' }, String(unread)) : null))),
-
-      // Tab Panes
-      h('div', { className: 'lw-body' },
-        tab === 'overview'
-          ? renderOverviewTab({
-              ext,
-              day,
-              clock,
-              heroLoc,
-              linweiLoc,
-              presence,
-              tasks,
-              doneCount,
-              pendingAppointments,
-              completedAppointments,
-              apptText,
-            })
-          : tab === 'space'
-            ? renderSpaceTab({
-                day,
-                clock,
-                heroLoc,
-                linweiLoc,
-                presence,
-                pendingAppointments,
-                completedAppointments,
-                schedRows,
-                activeLabel,
-              })
-            : tab === 'relation'
-              ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
-              : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, completedAppointments, apptText, memories })
-                : h(SlenderPhone, {
-                    ui,
-                    gameId,
-                    phone,
-                    context,
-                    isLatest,
-                    turn: payload?.turn ?? turn ?? 0,
-                    textVersion: payload?.textVersion || '',
-                    onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
-                      ...(prev || {}),
-                      phone: nextPhone,
-                      context: nextCtx || context,
-                    })),
-                  })),
-
-      // Footer
-      h('div', { className: 'lw-foot' },
-        h('span', null, 'linwei-mvu-controller · 程序自动同步时空 / 周期 / 作息 / 封顶晋升 / 随身手机 / 日程与约定'),
-        !isLatest
-          ? h('button', {
-              type: 'button',
-              style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 10.5 },
-              onClick: () => setHistOpen(false),
-            }, '收起历史状态 ▴')
-          : h('span', null, '一体化 MVU 状态面板'))))
+    h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '林微状态与微信' },
+      overview,
+      h('div', { className: 'lw-tabs' },
+        h('div', { className: 'lw-tabs-primary', role: 'group', 'aria-label': '林微面板分类' },
+          statusTabGroups.map(({ id, label }) => h('button', {
+            key: id,
+            type: 'button',
+            'aria-pressed': groupId === id,
+            className: 'lw-tab-btn' + (groupId === id ? ' active' : ''),
+            onClick: () => selectGroup(id),
+          }, label, id === 'phone' ? unreadBadge : null))),
+        groupId === 'hero' && ts.当前时间 && renderWalletSummary(data.经济 || legacyWallet),
+        group.tabs && h('div', {
+          className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label,
+          style: { '--lw-tab-count': group.tabs.length },
+        }, group.tabs.map(tabButton))),
+      h('div', { className: 'lw-body' }, content)))
 }
 
 function createLinweiClientPlugin() {
@@ -584,14 +651,16 @@ function createLinweiClientPlugin() {
       const ui = ctx.tavernUi
       if (!ui) return
       ensureStyles()
+      ui.registerVariableReceiptSummary?.(summarizeTradeReceipt)
+      ui.registerVariableReceiptSummary?.(summarizeInventoryReceipt)
       if (typeof ui.registerStatusSection === 'function') {
         try {
           ui.registerStatusSection({
             id: VIEW_ID,
-            title: '林微状态与手机',
+            title: '林微状态与微信',
             render({ gameId }) {
               if (!gameId) return null
-              return h(UnifiedStatusBar, { ui, gameId })
+              return h(UnifiedStatusBar, { key: gameId, ui, gameId })
             },
           })
         } catch {}
@@ -612,7 +681,15 @@ function createLinweiClientPlugin() {
       MEDIA_WECHAT_KIND,
       MEDIA_MOMENT_KIND,
       UNIFIED_CSS,
+      HOME_ROOMS,
+      OUT_ROOMS,
+      RoomGrid,
+      AppointmentList,
+      scheduleDays,
+      renderScheduleItemRow,
+      renderLinweiTab,
       UnifiedStatusBar,
+      EconomyTab,
       SlenderPhone,
       PolaroidPhotoCard,
       InlineWechatMediaCard,

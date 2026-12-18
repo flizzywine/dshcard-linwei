@@ -2,6 +2,7 @@
 // 一键打包《同居女友（林微）· MVU》为带内嵌程序控制插件的标准 .dshcard 卡包：
 //   node build-mvu.mjs [输出路径(.dshcard 或 .json)]
 // 打包前会自动按顺序拼装 mvu-plugin/ui/*.js 生成运行时单文件 mvu-plugin/client.js（不将 ui/ 散文件打入 .dshcard）。
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -21,6 +22,7 @@ export const CLIENT_UI_MODULES = [
   'phone-wechat.js',
   'phone-moments.js',
   'inline-cards.js',
+  'economy.js',
   'entry.js',
 ]
 
@@ -35,22 +37,25 @@ function indentBlock(source, spaces = 4) {
 }
 
 export async function assembleClientBundle() {
-  const parts = []
+  const shared = await readFile(path.join(pluginDir, 'economy.mjs'), 'utf8')
+  const parts = [indentBlock(shared.replace(/^export /gm, ''))]
   for (const file of CLIENT_UI_MODULES) {
     const raw = await readFile(path.join(uiDir, file), 'utf8')
     parts.push(`    // --- module: ui/${file} ---\n${indentBlock(raw, 4)}`)
   }
 
+  const revision = createHash('sha256').update(parts.join('\n\n')).digest('hex').slice(0, 12)
   const assembled = [
     '// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.',
     `// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（${CLIENT_UI_MODULES.join(', ')}）。`,
-    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 5 页签状态栏（概览 / 时空作息 / 关系周期 / 记忆穿搭 / 随身手机）',
+    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」（林微 / 陈言 / 关系 / 日程 / 微信）',
     'window.__ModuleLoader__.load({',
     "  id: 'linwei-mvu-controller',",
     '  factory: require => {',
     "    const React = require('react')",
     '    const { useState, useEffect, useRef } = React',
     '    const h = React.createElement',
+    `    const CLIENT_REVISION = '${revision}'`,
     '',
     parts.join('\n\n'),
     '',
@@ -114,7 +119,7 @@ export async function buildMvuPackage(outputArg) {
         name: pluginPkg.name,
         path: `plugins/${pluginPkg.name}/`,
         purpose:
-          '纯文字 MVU 轻量程序控制与随身手机插件：时空跨日推进、生理周期与每日作息、好感动态封顶、四阶段晋升，以及随身手机微信与朋友圈互动',
+          '纯文字 MVU 轻量程序控制与随身手机插件：时空跨日推进、生理周期、阶段场景与独立日程安排、好感动态封顶、四阶段晋升，以及随身手机微信与朋友圈互动',
       },
     ],
   }
