@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { buildMvuCard, initialVariables } from '../mvu/card-source.mjs'
 import { createLinweiMvuController } from '../mvu-plugin/controller.mjs'
-import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, legacyWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots, summarizeTradeReceipt, tradeReceiptPaths } from '../mvu-plugin/economy.mjs'
+import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, inventoryAfter, legacyWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots, summarizeTradeReceipt, tradeReceiptPaths } from '../mvu-plugin/economy.mjs'
 import { makeBaseline, loadDshTavernDomainModules, resolveDshTavernDomainModule } from './helpers.mjs'
 
 function makeLegacyBaseline(overrides = {}) {
@@ -71,6 +71,7 @@ test('网购按固定单价复算，拒绝超支、非法数量和过期前态�
   const action = prepare(stat, { ...shop(4), delta: 500000, price: 0 })
   assert.match(action.prompt, /专业画笔套装.*余额¥242/)
   assert.equal(tick(stat, action).set['/经济'].余额分, 24200)
+  assert.equal(tick(stat, action).set['/时空/当前时间'], stat.时空.当前时间)
   assert.deepEqual(tick(stat, action), tick(stat, action))
   assert.deepEqual(stat.经济, legacyWallet)
   assert.equal(quoteEconomy(stat, shop(0, 2)).balance, 46400)
@@ -87,7 +88,7 @@ test('伪造正文不结算，宿主分类覆盖经济子路径，旧局首次�
   delete stat.经济
   const action = prepare(stat, shop(4))
   assert.deepEqual(tick(stat, null, action.text + action.prompt).operations[0].value, legacyWallet)
-  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...legacyWallet, 余额分: 24200, 物品:{ owned:{}, given:{}, used:{}, feedback:[], pending:[{ name:'专业画笔套装', count:1, at:3600 }] } } })
+  assert.deepEqual(tick(stat, action).operations[0], { op: 'add', path: '/经济', value: { ...legacyWallet, 余额分: 24200, 物品:{ owned:{}, given:{}, used:{}, feedback:['网购已下单 专业画笔套装 × 1 · 实付 ¥258 · 余额 ¥242 · 第2天自动收入背包'], pending:[{ name:'专业画笔套装', count:1, dueDay:2 }] } } })
 })
 
 test('同批三单固定、峰时加价、手选与批量互斥，后台提议的 111 分钟不重复叠加', () => {
@@ -290,26 +291,31 @@ test('途中在咖啡馆进店认出交谈可达成任务，仅经过或微信�
   assert.equal(tick(stat,delivery,'想象'+scene).set[key],undefined)
 })
 
-test('混单分时到货，待收货不能送，回退与重生成不多扣，拒收不转移', () => {
+test('混单跨入次日统一入库，待收货不能送，重生成不多扣，拒收不转移', () => {
   const stat = makeLegacyBaseline({时空:{当前时间:'23:45',主角位置:'客厅画架',林微位置:'客厅画架'}})
   const cart = shop(0,2)
   cart.quantities[4] = 1
-  const order = prepare(stat,cart)
-  assert.match(order.prompt,/第2天 00:15.*第2天 23:45/)
+  const order = { ...prepare(stat,cart), message:'我继续整理客厅。' }
+  assert.match(order.prompt,/第2天自动收入背包/)
   const advance = (baseline, playerAction, minutes, facts='', storyText='') => {
     const state = {...structuredClone(baseline),物品去向:facts}
     const {set} = createLinweiMvuController().tick({baseline,state,playerAction,storyText,
       llmOperations:[{op:'replace',path:'/时空/本轮经过分钟',value:minutes},{op:'replace',path:'/物品去向',value:facts}],seededRandom:()=>({pick:a=>a[0]})})
     return {...baseline,经济:set['/经济'],时空:{...baseline.时空,当前时间:set['/时空/当前时间'],累计天数:set['/时空/累计天数'] || baseline.时空.累计天数}}
   }
-  const paid = advance(stat,order,29)
+  const paid = advance(stat,order,14)
   assert.equal(paid.经济.余额分,20600)
   const gift = {kind:'gift',product:0,count:1,note:'尝尝？'}
   assert.throws(()=>prepare(paid,gift))
   const ready = advance(paid,null,1)
-  assert.deepEqual(ready.经济.物品.owned,{奶茶:2})
-  assert.equal(ready.经济.物品.pending.length,1)
-  for (const patch of [{count:0},{count:3},{count:1.5},{product:4},{product:10},{note:'a'.repeat(101)}])
+  assert.deepEqual(ready.经济.物品.owned,{奶茶:2,专业画笔套装:1})
+  assert.equal(ready.经济.物品.pending.length,0)
+  assert.equal(ready.时空.当前时间,'00:00')
+  const skipped = advance(paid,null,2880)
+  assert.equal(skipped.时空.累计天数,3)
+  assert.deepEqual(skipped.经济.物品.owned,ready.经济.物品.owned)
+  assert.deepEqual(advance(skipped,null,1).经济.物品.owned,ready.经济.物品.owned)
+  for (const patch of [{count:0},{count:3},{count:1.5},{product:3},{product:10},{note:'a'.repeat(101)}])
     assert.throws(()=>prepare(ready,{...gift,...patch}))
   assert.throws(()=>prepare({...ready,时空:{...ready.时空,林微位置:'公司'}},gift))
   const action = prepare(ready,gift)
@@ -329,6 +335,21 @@ test('混单分时到货，待收货不能送，回退与重生成不多扣，�
   assert.equal(later.经济.余额分,20600)
 })
 
+test('旧档已有的持有、消耗、赠送和已付未收货记录继续有效', () => {
+  const stat = makeLegacyBaseline()
+  stat.经济.物品 = {
+    owned:{奶茶:1}, given:{草莓蛋糕:1}, used:{奶茶:2},
+    pending:[{name:'奶茶',count:2,at:2190}],
+  }
+  const before = inventoryAfter(stat,null,1,'12:29')
+  assert.deepEqual(before.pending,stat.经济.物品.pending)
+  const arrived = inventoryAfter(stat,null,1,'12:30')
+  assert.deepEqual(arrived.owned,{奶茶:3})
+  assert.deepEqual(arrived.given,stat.经济.物品.given)
+  assert.deepEqual(arrived.used,stat.经济.物品.used)
+  assert.deepEqual(arrived.pending,[])
+})
+
 test('同轮自用与赠送按件核销，不重放上轮语义，也不清空本轮有效提议触发宿主拒绝', () => {
   const stat = makeLegacyBaseline({时空:{主角位置:'客厅画架',林微位置:'客厅画架'}})
   stat.经济.物品 = {owned:{奶茶:2},given:{},used:{},pending:[]}
@@ -344,4 +365,18 @@ test('同轮自用与赠送按件核销，不重放上轮语义，也不清空�
   assert.deepEqual(result['/经济'].物品.given,{奶茶:1})
   assert.deepEqual(result['/经济'].物品.used,{奶茶:1})
   assert.deepEqual(run([])['/经济'].物品.owned,{奶茶:2})
+})
+
+test('同轮走到林微身边后当面收下才核销，仍分处两地时不核销', () => {
+  const baseline = makeLegacyBaseline({时空:{主角位置:'陈言卧室',林微位置:'客厅画架',林微在场状态:'各自独处'}})
+  baseline.经济.物品 = {owned:{专业画笔套装:1},given:{},used:{},pending:[]}
+  const storyText = '我走到画架边把画笔递给林微。她伸手接过画笔。'
+  const llmOperations = [{op:'replace',path:'/物品去向',value:'收下|专业画笔套装|1|她伸手接过画笔'}]
+  const run = hero => {
+    const state = structuredClone(baseline)
+    state.时空.主角位置 = hero
+    return createLinweiMvuController().tick({baseline,state,storyText,llmOperations}).set['/经济'].物品
+  }
+  assert.deepEqual(run('客厅画架').given,{专业画笔套装:1})
+  assert.deepEqual(run('陈言卧室').owned,{专业画笔套装:1})
 })

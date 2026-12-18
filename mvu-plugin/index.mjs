@@ -9,7 +9,7 @@ import { readTurnStatData, readGameTimeInfo } from './timeline-store.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
 import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
-import { economyAction, prepareEconomy, inventoryText, tradeReceiptPaths } from './economy.mjs'
+import { economyAction, prepareEconomy, inventoryText, inventoryStoryRules, tradeReceiptPaths } from './economy.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
@@ -37,7 +37,7 @@ export function apply(ctx) {
       const stat = await readTurnStatData(ctx.tavern,gameId,active - 1)
       const items = inventoryText(stat?.经济)
       return items ? '【本轮开始物品，只读】' + items +
-        '。按游戏时间自动到货，不得提前送达，到货轮结束后才能使用。玩家明确写出已吃喝或用完时，正文须简短写明陈言消耗的商品和数量。订单和余额是私人信息。未经陈言主动表示，不替他拆用、消耗或送出。只可当面转交已持有物品，如有转交写清名称、实际数量与是否收下；不重复送出或消耗。' : ''
+        '。' + inventoryStoryRules + '订单、商品和余额是私人信息，林微只知道陈言主动告诉她或当面展示的内容。未经陈言主动表示，不替他拆用、消耗或送出。玩家明确消耗或当面转交已持有物品时，正文写清名称、实际数量与是否收下。' : ''
     },
   })
   // 当前时间是 codeOnly，结算模型看不到起点，跨夜耗时需单独给出基准。

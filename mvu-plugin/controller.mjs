@@ -859,7 +859,7 @@ export function createLinweiMvuController() {
       // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
       const receipt = ctx.playerAction?.data?.economy
       const delivery = receipt?.kind === 'delivery'
-      const tradeOnly = receipt?.kind === 'trade' && !ctx.playerAction.message?.trim()
+      const orderOnly = ['trade', 'shop'].includes(receipt?.kind) && !ctx.playerAction.message?.trim()
       let timeRes
       if (delivery) {
         timeRes = {
@@ -869,7 +869,7 @@ export function createLinweiMvuController() {
         }
         set['/时空/主角位置'] = receipt.destination
         ctx = { ...ctx, state: { ...ctx.state, 时空: { ...ctx.state.时空, 主角位置: receipt.destination } } }
-      } else if (tradeOnly) {
+      } else if (orderOnly) {
         timeRes = { nextTime: ctx.baseline.时空.当前时间, nextDay: ctx.baseline.时空.累计天数, daysAdded: 0 }
       } else {
         timeRes = advanceTimeAndDay(ctx)
@@ -880,7 +880,9 @@ export function createLinweiMvuController() {
         .findLast(op => normalizePointer(op.path) === path && typeof op.value === 'string')?.value
       const handled = '已处理第' + ctx.turn + '轮'
       const facts = proposal('/物品去向')
-      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText)
+      const { 主角位置: heroLoc, 林微位置: linweiLoc } = ctx.state.时空
+      const togetherAtEnd = resolvePresenceStatus(timeRes.nextTime, heroLoc, linweiLoc) === '同处一室'
+      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText, togetherAtEnd)
       if (inventory) wallet.物品 = inventory
       if (Object.hasOwn(ctx.state, '物品去向')) set['/物品去向'] = facts ? handled : ''
       else if (inventory) operations.push({op:'add',path:'/物品去向',value:''})

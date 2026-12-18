@@ -182,7 +182,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
             (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
         if (shop) {
           action.details = quote.items.map(({ name, cents, count }) =>
-            name + ' ' + yuan(cents) + ' × ' + count + ' = ' + yuan(cents * count)).join('、')
+            name + ' ' + yuan(cents) + ' × ' + count + ' = ' + yuan(cents * count)).join('、') + ' · ' + arrivalLabel(quote.shipments[0])
         }
         if (!ui.stageAction({ ...action, label })) throw Error(shop ? '购物单未加入输入框' : '交易单未加入输入框')
         pending.current = false
@@ -204,8 +204,8 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
     return h('div', {className:'lw-econ lw-items'},
       turnBusy && h('div',{role:'status'},'本轮结算中，以下为上轮物品'),
       ...(turnBusy ? [] : book?.feedback || []).map((msg,i) => h('b',{key:i,role:'status'},msg)),
-      h('strong',null,'待收货 · 按游戏时间自动到货'),
-      ...(book?.pending.length ? book.pending.map((i,k) => h('div',{key:'p'+k}, i.name+' × '+i.count+' · '+arrivalLabel(i.at))) : ['暂无订单']),
+      h('strong',null,'待收货'),
+      ...(book?.pending.length ? book.pending.map((i,k) => h('div',{key:'p'+k}, i.name+' × '+i.count+' · '+arrivalLabel(i))) : ['暂无订单']),
       h('strong',null,'我拥有的物品'),
       !owned.some(Boolean) && '暂无物品，可前往网购',
       ...products.map(([name],i) => owned[i] ? button(name+' × '+owned[i], () => {
@@ -382,7 +382,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
       h('div', { className: 'lw-totals' },
         shop ? '合计 ' + yuan(-quote.delta) : quote.orders.length + ' 单 · ' + quote.minutes + ' 分钟',
         h('b', null, shop ? '预计余额 ' + yuan(quote.balance) : '预计收入 ' + yuan(quote.delta))),
-      shop && (quote.shipments?.map(i => h('div',{key:i.name},i.name+' × '+i.count+' · '+arrivalLabel(i.at)+' 到货')) || '奶茶、草莓蛋糕 30 分钟到货，其他商品 24 小时'),
+      shop && h('div', null, '所有商品在游戏次日自动收入背包'),
       !shop && quote.minutes > 0 && h('div', null, '预计第' + quote.endDay + '天 ' + quote.endTime + ' 送达 ' + quote.destination),
       !shop && quote.minutes > 0 && risk && h('div', { role:'status' }, '可能错过 ' + risk.time + ' 的约定：' + risk.title),
       error || quote.balance < 0 || !canAct ? h('div', { role: 'alert' },

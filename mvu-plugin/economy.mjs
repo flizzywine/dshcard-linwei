@@ -58,6 +58,21 @@ export function summarizeTradeReceipt({ changes, playerAction }) {
   if (profit !== null) lines.push('本次盈亏 ' + money(profit))
   return { text: lines.join(' · '), coveredPaths }
 }
+export function summarizeInventoryReceipt({ changes }) {
+  const path = '/stat_data/经济/物品'
+  const feedbackPath = path + '/feedback'
+  const entries = changes.filter(change => !change.hidden && change.after &&
+    (change.path === feedbackPath || change.path.startsWith(feedbackPath + '/')))
+  if (entries.length) {
+    const lines = entries.flatMap(change => change.path === feedbackPath ? parseTradeValue(change.after) || [] : [change.after])
+    return lines.length ? { text: lines.join(' · '), coveredPaths: entries.map(change => change.path) } : null
+  }
+  const root = changes.find(change => !change.hidden && (change.path === path || change.path === '/stat_data/经济'))
+  if (!root) return null
+  const value = parseTradeValue(root.after)
+  const feedback = (root.path === path ? value : value?.物品)?.feedback
+  return feedback?.length ? { text: feedback.join(' · '), coveredPaths: [root.path] } : null
+}
 export const products = [
   ['奶茶', 1800], ['草莓蛋糕', 6800], ['玫瑰花束', 9900], ['巧克力礼盒', 12800],
   ['专业画笔套装', 25800], ['香水', 39900], ['连衣裙', 59900], ['银质项链', 89900],
@@ -140,7 +155,7 @@ export function quoteEconomy(stat, draft) {
   const end = startMinute(stat) + minutes
   const endTime = [Math.floor(end / 60) % 24, end % 60].map(n => String(n).padStart(2, '0')).join(':')
   const endDay = stat.时空.累计天数 + Math.floor(end / 1440)
-  const shipments = items.map(({name,count}) => ({ name, count, at: stat.时空.累计天数 * 1440 + startMinute(stat) + (['奶茶','草莓蛋糕'].includes(name) ? 30 : 1440) }))
+  const shipments = items.map(({ name, count }) => ({ name, count, dueDay: stat.时空.累计天数 + 1 }))
   return { kind, orders, items, minutes, delta, balance, endTime, endDay, ...(items.length ? {shipments} : {}), destination: orders.at(-1)?.destination || '' }
 }
 
@@ -191,11 +206,10 @@ export function prepareEconomy({ payload, state, quotes }) {
     : '我在网上下单买了' + list + '，确认付款。'
   const detail = orders.length
     ? routes + '。共完成' + orders.length + '单，收入' + yuan(delta) + '，耗时' + minutes + '分钟。写到第' + endDay + '天' + endTime + '在' + destination + '送完即止，不再推进时间。'
-    : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) + '，仅完成下单。按游戏时间自动到货：' +
-      receipt.shipments.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') +
-      '。本订单商品在到货轮结束后才可使用或转交。只提交购物单时，简短写完下单即可。' +
-      '同轮另有玩家的对白或动作时，照常承接当前场景和玩家回应，不必写等待配送。' +
-      '订单、价格和余额是私人信息，林微只知道她亲眼所见或陈言告诉她的内容。'
+    : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) +
+      '，订单待收货，' + arrivalLabel(receipt.shipments[0]) + '。只提交购物单时，简短写完下单即可。' +
+      '同轮还有对白或动作时，照常承接当前场景。订单、商品、价格和余额都是陈言的私人信息，除非他主动告知或出示，林微不知情。'
+      + inventoryStoryRules
   return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
 }
 
@@ -274,17 +288,20 @@ export function quoteTrade(stat, draft, quotes) {
     position: positions[coin], coin, start }
 }
 
-// 只读取本分支前态。不从旧正文猜测订单，不把待收货计入可用量。
-export function arrivalLabel(at) {
+export const inventoryStoryRules = '收货是程序入库，无场景动作：不写快递、骑手送网购、敲门、取件、代收或自动赠送。新订单在跨入次日的回合结算时自动计入陈言持有，到货当轮正文不提前使用或转交。独立的外卖打工照常。'
+
+export function arrivalLabel({ dueDay, at }) {
+  if (dueDay !== undefined) return '第' + dueDay + '天自动收入背包'
+  // 已付款的旧订单继续按原先承诺的时间兑现。
   const clock = [Math.floor(at / 60) % 24, at % 60].map(n => String(n).padStart(2, '0')).join(':')
-  return '第' + Math.floor(at / 1440) + '天 ' + clock
+  return '第' + Math.floor(at / 1440) + '天 ' + clock + '自动收入背包'
 }
 export function inventoryText(wallet) {
   const book = wallet?.物品
   if (!book) return ''
   const list = field => products.flatMap(([name]) => book[field][name] ? [name + '×' + book[field][name]] : []).join('、') || '无'
   return '陈言持有：' + list('owned') + '。林微已收：' + list('given') + '。已消耗：' + list('used') +
-    '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i.at)).join('、') || '无')
+    '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i)).join('、') || '无')
 }
 export function giftQuote(stat, { product, count, note }) {
   if (!Number.isInteger(product) || product < 0 || product >= products.length ||
@@ -298,7 +315,7 @@ function together(stat) {
   const t = stat.时空
   return !!t.主角位置 && t.主角位置 === t.林微位置 && (!t.林微在场状态 || t.林微在场状态 === '同处一室')
 }
-export function inventoryAfter(stat, receipt, day, clock, facts, story = '') {
+export function inventoryAfter(stat, receipt, day, clock, facts, story = '', togetherAtEnd = false) {
   const old = stat.经济?.物品
   if (!old && !receipt?.shipments) return
   const book = { owned:{...old?.owned}, given:{...old?.given}, used:{...old?.used}, pending:[], feedback:[] }
@@ -313,7 +330,7 @@ export function inventoryAfter(stat, receipt, day, clock, facts, story = '') {
     if (!products.some(([n]) => n === name) || seen.has(action + name) || !Number.isSafeInteger(count) ||
         count < 1 || !(book.owned[name] >= count) || !proof || proof.length < 2 || !story.includes(proof)) continue
     if (gift && (!giving || name !== gift.name || count > gift.count)) continue
-    if (giving ? !together(stat) : action !== '消耗') continue
+    if (giving ? !together(stat) && !togetherAtEnd : action !== '消耗') continue
     seen.add(action + name)
     book.owned[name] -= count
     const target = giving ? book.given : book.used
@@ -322,16 +339,21 @@ export function inventoryAfter(stat, receipt, day, clock, facts, story = '') {
     book.feedback.push((giving ? '林微收下 ' : '已消耗 ') + name + ' × ' + count)
   }
   if (gift && !transferred) book.feedback.push('未确认收下，仍由你持有')
+  if (receipt?.kind === 'shop') {
+    const items = receipt.items.map(({ name, count }) => name + ' × ' + count).join('、')
+    book.feedback.push('网购已下单 ' + items + ' · 实付 ' + yuan(-receipt.delta) + ' · 余额 ' + yuan(receipt.balance) + ' · ' + arrivalLabel(receipt.shipments[0]))
+  }
   // 本轮结束才到货的物品从下一轮起可送。
   for (const item of [...(old?.pending || []), ...(receipt?.shipments || [])]) {
-    const { name, count, at } = item
-    if (at > now) {
-      const same = book.pending.find(row => row.name === name && row.at === at)
+    const { name, count, dueDay, at } = item
+    const pending = dueDay === undefined ? at > now : dueDay > day
+    if (pending) {
+      const same = book.pending.find(row => row.name === name && row.dueDay === dueDay && row.at === at)
       if (same) same.count = safe(same.count + count)
       else book.pending.push({...item})
     } else {
       book.owned[name] = safe((book.owned[name] || 0) + count)
-      book.feedback.push('已到货 ' + name + ' × ' + count)
+      book.feedback.push('已自动收入背包 ' + name + ' × ' + count)
     }
   }
   return book

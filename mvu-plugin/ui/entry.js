@@ -630,6 +630,7 @@ function createLinweiClientPlugin() {
       if (!ui) return
       ensureStyles()
       ui.registerVariableReceiptSummary?.(summarizeTradeReceipt)
+      ui.registerVariableReceiptSummary?.(summarizeInventoryReceipt)
       if (typeof ui.registerStatusSection === 'function') {
         try {
           ui.registerStatusSection({
