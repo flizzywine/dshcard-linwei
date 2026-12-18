@@ -1,9 +1,11 @@
 import { market, marketSeed } from '../mvu-plugin/market.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
+import { buildMvuCard, initialVariables } from '../mvu/card-source.mjs'
 import { createLinweiMvuController } from '../mvu-plugin/controller.mjs'
-import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, legacyWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots } from '../mvu-plugin/economy.mjs'
-import { makeBaseline, loadDshTavernDomainModules } from './helpers.mjs'
+import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, legacyWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots, summarizeTradeReceipt, tradeReceiptPaths } from '../mvu-plugin/economy.mjs'
+import { makeBaseline, loadDshTavernDomainModules, resolveDshTavernDomainModule } from './helpers.mjs'
 
 function makeLegacyBaseline(overrides = {}) {
   return makeBaseline({ ...overrides, 经济: { ...legacyWallet, ...overrides.经济 } })
@@ -19,6 +21,35 @@ test('卖出按到账分换算，跨过目标时向下取量，输入全仓金�
   assert.equal(valueOfLots(3, 15100), 4)
   assert.equal(sellForAmount(10608, 289, 367085), 367085)
   assert.throws(() => sellForAmount(10609, 289, 367085), /超过可卖金额/)
+})
+
+test('成交摘要使用当前楼层已结算记录，折叠索引移位，保留其他变量', () => {
+  const book = '/stat_data/经济/交易'
+  const balance = '/stat_data/经济/余额分'
+  const position = book + '/positions/2'
+  const record = book + '/records/0'
+  const trade = { coin:2, name:'星海科技', side:'sell', price:2046, lots:121900, delta:24940 }
+  const values = Object.fromEntries(Object.entries(trade).map(([field, value]) => [record + '/' + field, value]))
+  values[balance] = 49950
+  values[position + '/lots'] = 0
+  const changes = [
+    { path: balance, before:'25010', after:'49950' },
+    { path: position + '/cost', before:'24990', after:'0' },
+    { path: record + '/side', before:'buy', after:'sell' },
+    { path: book + '/records/1', after:'{"name":"星海科技","side":"buy"}', operation:'insert' },
+    { path:'/stat_data/时空/当前时间', before:'11:36', after:'11:38' },
+  ]
+  assert.deepEqual(tradeReceiptPaths({ data:{ economy:{ kind:'trade', coin:2 } } }).sort(), Object.keys(values).sort())
+  assert.deepEqual(tradeReceiptPaths({ data:{ economy:{ kind:'shop' } } }), [])
+  assert.equal(summarizeTradeReceipt({ changes }), null)
+  assert.deepEqual(summarizeTradeReceipt({ changes, playerAction:{ name:'linwei-economy', values } }), {
+    text:'卖出星海科技 12.19 股 · 每股 20.46 元 · 到账 249.40 元 · 余额 499.50 元 · 已清仓 · 本次盈亏 −0.50 元',
+    coveredPaths:[changes[1].path, changes[2].path, changes[3].path, balance],
+  })
+  const first = { path:book, operation:'insert', after:JSON.stringify({
+    records:[{ ...trade, side:'buy', price:2050, delta:-24990 }], positions:{ 2:{ lots:121900, cost:24990 } },
+  }) }
+  assert.match(summarizeTradeReceipt({ changes:[first] }).text, /^买入星海科技 12\.19 股 · 每股 20\.50 元 · 实付 249\.90 元 · 持仓 12\.19 股$/)
 })
 function prepare(stat, draft) {
   const state = { variables: { stat_data: stat }, turn: 2, textVersion: 'abc' }
@@ -190,6 +221,23 @@ test('新局从五十万元按比例买入，成交提示和程序账本共用�
   assert.equal(action.data.economy.delta, -12_499_882)
   assert.match(action.prompt, /实付¥124,998\.82，可用资金¥375,001\.18/)
   assert.equal(tick(stat, action).set['/经济'].余额分, 37_500_118)
+})
+
+test('热更新旧档保留未结算的原始资金和真实持仓历史', async () => {
+  const { migrateCardSnapshots } = await import(pathToFileURL(resolveDshTavernDomainModule('live-card-update.js')))
+  const stat = makeLegacyBaseline()
+  stat.经济 = { ...stat.经济, 余额分:28784, 交易: {
+    positions:{ 0:{ lots:734169, cost:21218 } },
+    records:[{ name:'跳糖', side:'buy', lots:734169 }],
+  } }
+  const savedWallet = structuredClone(stat.经济)
+  const beforeWallet = makeLegacyBaseline()
+  delete beforeWallet.经济
+  const chat = { variables:{ stat_data:stat, schema:{} },
+    messages:[{ variables:[{ stat_data:beforeWallet, schema:{} }] }] }
+  migrateCardSnapshots(chat, initialVariables, buildMvuCard().data.extensions.dsh_tavern.stateMigrations)
+  assert.deepEqual(chat.variables.stat_data.经济, savedWallet)
+  assert.deepEqual(chat.messages[0].variables[0].stat_data.经济, legacyWallet)
 })
 
 test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允许主动整仓清理，回退保留原仓', () => {

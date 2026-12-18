@@ -626,6 +626,7 @@ function createLinweiClientPlugin() {
       const ui = ctx.tavernUi
       if (!ui) return
       ensureStyles()
+      ui.registerVariableReceiptSummary?.(summarizeTradeReceipt)
       if (typeof ui.registerStatusSection === 'function') {
         try {
           ui.registerStatusSection({

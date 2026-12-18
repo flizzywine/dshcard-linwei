@@ -9,13 +9,13 @@ import { readTurnStatData, readGameTimeInfo } from './timeline-store.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
 import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
-import { economyAction, prepareEconomy, inventoryText } from './economy.mjs'
+import { economyAction, prepareEconomy, inventoryText, tradeReceiptPaths } from './economy.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
 
 export function apply(ctx) {
-  ctx.tavern.registerPlayerAction?.({ name: economyAction, async prepare(input) {
+  ctx.tavern.registerPlayerAction?.({ name: economyAction, receiptPaths: tradeReceiptPaths, async prepare(input) {
     if (input.payload.kind !== 'trade') return prepareEconomy(input)
     const seed = await marketSeed(createTimelineStore(ctx.tavern), input.gameId)
     return prepareEconomy({ ...input, quotes: market(input.state.variables.stat_data, seed) })

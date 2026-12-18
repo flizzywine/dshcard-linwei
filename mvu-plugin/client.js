@@ -7,13 +7,65 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '704b7b1e29ae'
+    const CLIENT_REVISION = 'ce20da144ea9'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
     // 没有经济字段的旧档继续沿用原来的起始资金。
     const legacyWallet = { 余额分: 50000, 今日收入分: 0, 今日完成单数: 0, 累计收入分: 0 }
     const initialWallet = { ...legacyWallet, 余额分: 50_000_000 }
+    const tradeBalancePath = '/stat_data/经济/余额分'
+    const tradeBookPath = '/stat_data/经济/交易'
+    const latestTradePath = tradeBookPath + '/records/0'
+    const tradeFields = ['name', 'side', 'price', 'lots', 'delta', 'coin']
+
+    function tradeReceiptPaths({ data }) {
+      const receipt = data?.economy
+      if (receipt?.kind !== 'trade' || !Number.isInteger(receipt.coin)) return []
+      return [tradeBalancePath, ...tradeFields.map(field => latestTradePath + '/' + field),
+        tradeBookPath + '/positions/' + receipt.coin + '/lots']
+    }
+
+    function parseTradeChange(change) {
+      try { return JSON.parse(change?.after) } catch { return null }
+    }
+
+    function summarizeTradeReceipt({ changes, playerAction }) {
+      const byPath = new Map(changes.filter(change => !change.hidden).map(change => [change.path, change]))
+      const coveredPaths = [...byPath.keys()].filter(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/'))
+      if (!coveredPaths.some(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/records'))) return null
+      const values = playerAction?.name === economyAction ? playerAction.values : null
+      const addedBook = parseTradeChange(byPath.get(tradeBookPath))
+      const addedRecord = parseTradeChange(byPath.get(latestTradePath))
+      const trade = values ? Object.fromEntries(tradeFields.map(field => [field, values[latestTradePath + '/' + field]]))
+        : addedBook?.records?.[0] || addedRecord
+      if (!trade || typeof trade.name !== 'string' || !trade.name || !['buy','sell'].includes(trade.side) ||
+        ![trade.price, trade.lots, trade.delta].every(Number.isSafeInteger)) return null
+
+      const selling = trade.side === 'sell'
+      const money = cents => yuan(cents).replace('¥', '') + ' 元'
+      const lines = [(selling ? '卖出' : '买入') + trade.name + ' ' + units(trade.lots) + ' 股',
+        '每股 ' + money(trade.price), (selling ? '到账 ' : '实付 ') + money(Math.abs(trade.delta))]
+      const balance = byPath.get(tradeBalancePath)
+      const balanceAfter = values?.[tradeBalancePath] ?? parseTradeChange(balance)
+      if (Number.isSafeInteger(balanceAfter) && balance) {
+        lines.push('余额 ' + money(balanceAfter))
+        coveredPaths.push(tradeBalancePath)
+      }
+
+      const positionPath = Number.isInteger(trade.coin) ? tradeBookPath + '/positions/' + trade.coin
+        : Object.keys(values || {}).find(path => path.startsWith(tradeBookPath + '/positions/') && path.endsWith('/lots'))?.slice(0, -5)
+      const remaining = values?.[positionPath + '/lots'] ?? parseTradeChange(byPath.get(positionPath + '/lots'))
+        ?? addedBook?.positions?.[trade.coin]?.lots
+      if (Number.isSafeInteger(remaining)) lines.push(remaining ? '持仓 ' + units(remaining) + ' 股' : '已清仓')
+      const cost = byPath.get(positionPath + '/cost')
+      if (selling && /^\d+$/.test(cost?.before) && /^\d+$/.test(cost?.after)) {
+        const removedCost = Number(cost.before) - Number(cost.after)
+        if (Number.isSafeInteger(removedCost) && removedCost >= 0)
+          lines.push('本次盈亏 ' + money(trade.delta - removedCost))
+      }
+      return { text: lines.join(' · '), coveredPaths }
+    }
     const products = [
       ['奶茶', 1800], ['草莓蛋糕', 6800], ['玫瑰花束', 9900], ['巧克力礼盒', 12800],
       ['专业画笔套装', 25800], ['香水', 39900], ['连衣裙', 59900], ['银质项链', 89900],
@@ -3390,6 +3442,7 @@ window.__ModuleLoader__.load({
           const ui = ctx.tavernUi
           if (!ui) return
           ensureStyles()
+          ui.registerVariableReceiptSummary?.(summarizeTradeReceipt)
           if (typeof ui.registerStatusSection === 'function') {
             try {
               ui.registerStatusSection({

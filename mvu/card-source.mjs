@@ -26,7 +26,7 @@ import {
   draft,
 } from '../mvu-plugin/appointments.mjs'
 
-import { initialWallet, yuan } from '../mvu-plugin/economy.mjs'
+import { initialWallet, legacyWallet, yuan } from '../mvu-plugin/economy.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
 
@@ -637,6 +637,13 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
           schemaVersion: 1,
           assetBindings: { boundPackIds: [] },
           stage: { enabled: false },
+          stateMigrations: [{
+            id: 'legacy-wallet-before-increased-starting-funds',
+            operations: [
+              { op: 'add', path: '/经济', value: legacyWallet },
+              { op: 'add', path: '/经济/余额分', value: legacyWallet.余额分 },
+            ],
+          }],
           mvuClassification: buildExternalClassification(),
           mvuVisibility: {
             '/系统门控': 'unlisted',
