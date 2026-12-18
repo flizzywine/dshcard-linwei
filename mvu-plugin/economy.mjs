@@ -160,7 +160,7 @@ export function prepareEconomy({ payload, state, quotes }) {
     const fields = ['kind', 'coin', 'side', 'lots', 'price', 'clearDust', 'turn', 'textVersion', 'day', 'clock', 'balance']
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
     const receipt = quoteTrade(stat, payload, quotes)
-    const { trade, delta, balance, endTime, endDay, minutes } = receipt
+    const { trade, delta, balance } = receipt
     const buy = trade.side === 'buy'
     const direction = buy ? '买入' : '卖出'
     const text = '我以每股' + yuan(trade.price) + direction + units(trade.lots) + '股' + trade.name + '。'
@@ -173,10 +173,10 @@ export function prepareEconomy({ payload, state, quotes }) {
       (buy ? '实付 ' : '到账 ') + yuan(Math.abs(delta)) + '，账户现金 ' + yuan(balance - delta) + ' → ' + yuan(balance) + '。',
       '成交后持有 ' + remaining + ' 股' + (receipt.position.lots ? '。' : '，已清仓。'),
       profit !== null && '本次卖出已实现' + (profit < 0 ? '亏损 ' : '收益 ') + yuan(Math.abs(profit)) + '。',
-      '成交在第' + trade.day + '天 ' + trade.clock + '，本次操作 ' + minutes + ' 分钟，结束在第' + endDay + '天 ' + endTime + '。持有时长未提供。',
+      '第' + trade.day + '天 ' + trade.clock + '即时成交，交易本身不耗时。持有时长未提供。',
       '市场全天交易，本单手续费为零。',
       profile && '公司业务 ' + profile.split(' · ')[0] + '。',
-      '承接玩家随这笔交易说的话或做的事，再延续眼前场景。角色可以略过数字，只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额、盈亏和起止时间，部分资金买入不要写成全仓。操作分钟只描述本次操作，勿另估时长。以结束时刻收笔，行情和账目由程序处理。',
+      '若玩家只提交交易单，在成交时刻简短写出结果即可收笔，勿补写等待、对话、额外行动或时间流逝。若玩家同时说话或行动，按眼前场景正常承接，经过的时间只来自这些内容。角色只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额、盈亏和成交时刻，部分资金买入不要写成全仓。行情和账目由程序处理。',
     ].filter(Boolean).join('\n')
     return { text, data: { economy: receipt }, prompt }
   }
@@ -267,10 +267,7 @@ export function quoteTrade(stat, draft, quotes) {
   positions[coin] = { lots: remaining, cost }
   const day = stat.时空.累计天数
   const clock = stat.时空.当前时间
-  const minutes = 1 + price % 5
-  const end = startMinute(stat) + minutes
-  const endTime = [Math.floor(end/60)%24,end%60].map(n=>String(n).padStart(2,'0')).join(':')
-  return { kind: 'trade', delta, balance, minutes, endTime, endDay: day + Math.floor(end/1440),
+  return { kind: 'trade', delta, balance, minutes: 0,
     orders: [], items: [], trade: { day, clock, coin, name: q.name, side, price, lots, delta },
     position: positions[coin], coin, start }
 }

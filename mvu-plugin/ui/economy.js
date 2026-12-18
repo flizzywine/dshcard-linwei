@@ -162,7 +162,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
     setStatus(trading ? '正在加入…' : '正在提交…')
     setError('')
     try {
-      const key = JSON.stringify(draft)
+      const key = JSON.stringify(trading ? [draft, payload.turn, payload.textVersion || null] : draft)
       if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
       cache.requests ||= {}
       cache.requests[kind] = request.current
@@ -320,7 +320,7 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
           h('div', { className: 'lw-order-total', 'aria-live': 'polite' },
             h('span', null, buy ? '预计实付' : '预计到账'),
             h('strong', null, quote ? yuan(Math.abs(quote.delta)) : '—')),
-          quote && row('成交后余额 ' + yuan(quote.balance), '余 ' + units(quote.position.lots) + ' 股 · ' + quote.minutes + ' 分钟'),
+          quote && row('成交后余额 ' + yuan(quote.balance), '余 ' + units(quote.position.lots) + ' 股 · 即时成交'),
           draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
           (!canAct || (input && error) || warning || (!buy && !heldLots)) &&
             h('div', { role: 'alert' }, !canAct ? '更新酒馆后可将交易加入输入框' : (input && error) || warning || '暂无可卖持仓'),

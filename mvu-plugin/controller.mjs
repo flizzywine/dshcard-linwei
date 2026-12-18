@@ -859,14 +859,20 @@ export function createLinweiMvuController() {
       // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
       const receipt = ctx.playerAction?.data?.economy
       const delivery = receipt?.kind === 'delivery'
-      const timeRes = delivery || receipt?.kind === 'trade' ? {
-        nextTime: receipt.endTime,
-        nextDay: receipt.endDay,
-        daysAdded: receipt.endDay - ctx.baseline.时空.累计天数,
-      } : advanceTimeAndDay(ctx)
+      const tradeOnly = receipt?.kind === 'trade' && !ctx.playerAction.message?.trim()
+      let timeRes
       if (delivery) {
+        timeRes = {
+          nextTime: receipt.endTime,
+          nextDay: receipt.endDay,
+          daysAdded: receipt.endDay - ctx.baseline.时空.累计天数,
+        }
         set['/时空/主角位置'] = receipt.destination
         ctx = { ...ctx, state: { ...ctx.state, 时空: { ...ctx.state.时空, 主角位置: receipt.destination } } }
+      } else if (tradeOnly) {
+        timeRes = { nextTime: ctx.baseline.时空.当前时间, nextDay: ctx.baseline.时空.累计天数, daysAdded: 0 }
+      } else {
+        timeRes = advanceTimeAndDay(ctx)
       }
       const wallet = walletAfter(ctx.baseline, receipt, timeRes.nextDay)
       // 仅消费本轮操作。非空提议直接清空会被宿主判作 no-effect，保留轮次标记至下一轮。
