@@ -309,6 +309,13 @@ const UNIFIED_CSS = `
 .lw-market-back { justify-self:start; }
 .lw-market-empty { margin:4px 0; }
 .lw-market svg { display:block; width:100%; }
+.lw-chart-buy { color:var(--emerald); }
+.lw-chart-sell { color:var(--rose); }
+.lw-chart-fill { fill:currentColor; }
+.lw-chart-fill line { stroke:currentColor; stroke-opacity:.4; }
+.lw-chart-fill circle { stroke:var(--bg-card); stroke-width:1; }
+.lw-chart-fill rect { fill:var(--bg-card); stroke:currentColor; }
+.lw-chart-fill text { font-size:11px; font-weight:700; }
 .lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
 .lw-order { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-sub); }
 .lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap;

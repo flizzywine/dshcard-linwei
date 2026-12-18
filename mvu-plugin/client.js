@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '2f1d30a23dc2'
+    const CLIENT_REVISION = '840216b9d4b3'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -661,6 +661,13 @@ window.__ModuleLoader__.load({
     .lw-market-back { justify-self:start; }
     .lw-market-empty { margin:4px 0; }
     .lw-market svg { display:block; width:100%; }
+    .lw-chart-buy { color:var(--emerald); }
+    .lw-chart-sell { color:var(--rose); }
+    .lw-chart-fill { fill:currentColor; }
+    .lw-chart-fill line { stroke:currentColor; stroke-opacity:.4; }
+    .lw-chart-fill circle { stroke:var(--bg-card); stroke-width:1; }
+    .lw-chart-fill rect { fill:var(--bg-card); stroke:currentColor; }
+    .lw-chart-fill text { font-size:11px; font-weight:700; }
     .lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
     .lw-order { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-sub); }
     .lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap;
@@ -2599,6 +2606,80 @@ window.__ModuleLoader__.load({
       return safe(Number(match[1] + fraction.padEnd(decimals, '0')))
     }
 
+    function StockChart({ name, prices, range, stat, records, tone }) {
+      const chart = useRef(null)
+      const [width, setWidth] = useState(240)
+      useEffect(() => {
+        const element = chart.current
+        const measure = () => setWidth(element.clientWidth || 240)
+        measure()
+        if (typeof ResizeObserver !== 'function') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(element)
+        return () => observer.disconnect()
+      }, [])
+
+      // 行情样本覆盖 market.mjs 中同样的滚动区间，首尾都含在内。
+      const [span, period] = [[1440, '过去24小时'], [10080, '过去7天'], [43200, '过去30天']][range]
+      const now = stat.时空.累计天数 * 1440 + startMinute(stat)
+      const start = now - span
+      const fills = records.flatMap(record => {
+        const { day, clock, price, side } = record
+        if (!Number.isInteger(day) || !/^\d{1,2}:[0-5]\d$/.test(clock) ||
+            !Number.isSafeInteger(price) || price <= 0 || (side !== 'buy' && side !== 'sell')) return []
+        const [hour, minute] = clock.split(':').map(Number)
+        const elapsed = day * 1440 + hour * 60 + minute - start
+        return hour < 24 && elapsed >= 0 && elapsed <= span ? [{ ...record, elapsed }] : []
+      }).sort((a, b) => a.elapsed - b.elapsed)
+
+      // 用实际成交价补足采样间的折线节点，成交点与折线使用同一坐标比例。
+      const samples = prices.map((price, i) => ({ price, elapsed: i * span / (prices.length - 1) }))
+      const points = [...samples, ...fills].sort((a, b) => a.elapsed - b.elapsed)
+      const values = points.map(point => point.price)
+      const low = Math.min(...values), high = Math.max(...values)
+      const hasSells = fills.some(fill => fill.side === 'sell')
+      const hasBuys = fills.some(fill => fill.side === 'buy')
+      const top = hasSells ? 24 : 5
+      const bottom = top + 56
+      const height = bottom + (hasBuys ? 24 : 5)
+      const x = elapsed => 5 + elapsed / span * (width - 10)
+      const y = price => high === low ? top + 28 : bottom - (price - low) / (high - low) * 56
+      const line = points.map(point => [x(point.elapsed), y(point.price)].join(',')).join(' ')
+      const marker = (side, label, labelY) => {
+        const groups = []
+        for (const fill of fills.filter(fill => fill.side === side)) {
+          const cx = Math.min(width - 18, Math.max(18, x(fill.elapsed)))
+          const last = groups.at(-1)
+          if (last && cx - last.x < 36) last.fills.push(fill)
+          else groups.push({ x: cx, fills: [fill] })
+        }
+        const buy = side === 'buy'
+        const edge = labelY + (buy ? 0 : 16)
+        return groups.map(({ x: cx, fills: trades }) => {
+          const grouped = trades.length > 1
+          const badgeWidth = grouped ? 34 : 16
+          return h('g', { key: cx, className: 'lw-chart-fill lw-chart-' + side },
+            h('title', null, trades.map(trade =>
+              label + ' · 第' + trade.day + '天 ' + trade.clock + ' · ' + yuan(trade.price) + '/股').join('\n')),
+            trades.map((trade, i) => h('line', { key: i, x1: cx, y1: edge, x2: x(trade.elapsed), y2: y(trade.price) })),
+            trades.map((trade, i) => h('circle', { key: i, cx: x(trade.elapsed), cy: y(trade.price), r: 2.8 })),
+            h('path', { d: `M${cx - 3} ${edge}h6l-3 ${buy ? -4 : 4}Z` }),
+            h('rect', { x: cx - badgeWidth / 2, y: labelY, width: badgeWidth, height: 16, rx: 4 }),
+            h('text', { x: cx, y: labelY + 12, textAnchor: 'middle' }, label + (grouped ? '×' + trades.length : '')))
+        })
+      }
+      return h(React.Fragment, null,
+        h('svg', { ref: chart, viewBox: `0 0 ${width} ${height}`, role: 'img',
+          'aria-label': name + '股价走势' + (fills.length ? '，标记 ' + fills.length + ' 笔成交' : ''),
+          style: tone(prices.at(-1) - prices[0]) },
+          h('polygon', { points: `5,${bottom} ${line} ${width - 5},${bottom}`, fill: 'currentColor', opacity: .1 }),
+          h('polyline', { points: line, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
+            strokeLinejoin: 'round' }),
+          marker('sell', '卖', 1), marker('buy', '买', height - 17)),
+        h('div', { className: 'lw-totals' }, h('span', null, '低 ' + yuan(low)),
+          h('span', null, period), h('span', null, '高 ' + yuan(high))))
+    }
+
     function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload, kind, isLatest, turnBusy }) {
       function useDraft(key, initial, store = cache) {
         const [value, update] = useState(store[key] ?? initial)
@@ -2742,6 +2823,7 @@ window.__ModuleLoader__.load({
           setError('')
         }
         const { positions, value, profit, today } = portfolio(stat, quotes)
+        const records = wallet.交易?.records || []
         const tone = n => n ? { color: n < 0 ? 'var(--rose)' : 'var(--emerald)' } : undefined
         const signedMoney = cents => (cents > 0 ? '+' : '') + yuan(cents)
         const percent = (change, base) => base
@@ -2802,9 +2884,6 @@ window.__ModuleLoader__.load({
         const detail = () => {
           const held = positions[coin]
           const minimum = units(minimumBuy(selected.price))
-          const prices = selected.series[range]
-          const low = Math.min(...prices), high = Math.max(...prices)
-          const points = prices.map((v,i) => [i * 2, 61 - (v-low) * 56 / (high-low || 1)].join(',')).join(' ')
           const group = (labels, active, change, disabled = !!status) => h('div', { className: 'lw-shifts' },
             labels.map((label,i) => button(label, () => change(i), { key: i, disabled, 'aria-pressed': active === i })))
           const edit = (field, raw, portion = -1) => {
@@ -2849,12 +2928,9 @@ window.__ModuleLoader__.load({
                 { className: 'lw-confirm', disabled: locked || !quote })),
             row(selected.name, selected.profile),
             group(['分时','近7日','30日'], range, setRange),
-            h('svg', { viewBox: '0 0 240 66', role: 'img', 'aria-label': selected.name + '股价走势', style: tone(prices.at(-1)-prices[0]) },
-              h('polygon', { points: '0,66 '+points+' 240,66', fill: 'currentColor', opacity: .1 }),
-              h('polyline', { points, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 })),
-            row('低 ' + yuan(low), ['过去24小时','过去7天','过去30天'][range], '高 ' + yuan(high)))
+            h(StockChart, { name: selected.name, prices: selected.series[range], range, stat, tone,
+              records: records.filter(record => recordIndex(record) === coin) }))
         }
-        const records = wallet.交易?.records || []
         return h('div', { className: 'lw-econ lw-market' },
           h('nav', { className: 'lw-shifts', 'aria-label': '股市页面' },
             button('自选', e => navigate(e, 'watchlist'), { disabled: false, 'aria-pressed': !selected && page === 'watchlist' }),
