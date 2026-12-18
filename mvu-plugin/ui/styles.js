@@ -287,14 +287,33 @@ const UNIFIED_CSS = `
 .lw-econ button[aria-pressed=true] { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
 .lw-econ button:disabled { opacity: .48; cursor: default; }
 .lw-econ b { color: var(--emerald); }
-.lw-market { font-variant-numeric: tabular-nums; }
+.lw-market, .lw-market-list { display:grid; gap:8px; min-width:0; }
+.lw-market nav button { min-width:0; font-weight:600; }
+.lw-market-card { display:grid; gap:8px; padding:10px; border-radius:10px; background:var(--bg-hero); }
+.lw-market-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr)); gap:7px 10px; }
+.lw-market-metric { display:grid; align-content:start; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.lw-market-metric > span, .lw-stock-name small, .lw-position-heading > span:not(.lw-market-metric) { color:var(--ink-2); font-size:11px; }
+.lw-market-metric strong { color:var(--ink); font-size:13px; }
+.lw-market-assets > .lw-market-metric strong, .lw-market-stock .lw-position-heading .lw-market-metric strong { font-size:20px; }
+.lw-market-stock h3 { margin:0; color:var(--ink); font-size:16px; }
+.lw-market-card .lw-market-metrics { border-top:1px solid var(--border); padding-top:7px; }
+.lw-market-change { display:grid; gap:2px; text-align:right; overflow-wrap:anywhere; }
+.lw-market-change span { font-size:11px; }
+.lw-econ .lw-quote-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.72fr) minmax(0,.8fr) auto;
+  align-items:center; gap:6px; padding:8px; text-align:right; overflow-wrap:anywhere; }
+.lw-stock-name { display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; text-align:left; }
+.lw-stock-name small { padding:1px 4px; border-radius:4px; color:var(--violet); background:var(--violet-soft); }
+.lw-econ .lw-position-row { display:grid; gap:7px; padding:9px; text-align:left; }
+.lw-position-heading { display:flex; justify-content:space-between; align-items:center; gap:4px 10px; flex-wrap:wrap; }
+.lw-position-heading > strong { color:var(--ink); font-size:14px; }
+.lw-market-back { justify-self:start; }
+.lw-market-empty { margin:4px 0; }
 .lw-market svg { display:block; width:100%; }
 .lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
 .lw-order { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-sub); }
-.lw-order-heading, .lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap; }
-.lw-order-heading strong, .lw-order-total strong { color:var(--ink); font-size:16px; overflow-wrap:anywhere; }
-.lw-order-total strong { font-size:19px; }
-.lw-order-total { border-top:1px solid var(--border); padding-top:7px; }
+.lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap;
+  border-top:1px solid var(--border); padding-top:7px; }
+.lw-order-total strong { color:var(--ink); font-size:19px; overflow-wrap:anywhere; }
 .lw-order-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr)); gap:6px; }
 .lw-order-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px; border:1px solid var(--border);
   border-radius:8px; background:var(--bg-card); padding:5px 8px; cursor:text; }
@@ -307,9 +326,6 @@ const UNIFIED_CSS = `
 .lw-order .lw-confirm { padding:10px; }
 .lw-market summary { cursor:pointer; }
 .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
-.lw-tickers { display:grid; grid-template-columns:repeat(auto-fit,minmax(64px,1fr)); gap:2px; }
-.lw-tickers button { padding:6px 0; font-size:10px; letter-spacing:-.3px; }
-.lw-tickers strong { display:block; margin:4px 0; font-weight:600; }
 .lw-cash, .lw-totals, .lw-shifts { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .lw-cash { background: var(--bg-hero); border-radius: 10px; padding: 9px 11px; line-height: 1.6; }
 .lw-cash strong { display: block; font-size: 18px; color: var(--ink); }

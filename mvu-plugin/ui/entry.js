@@ -462,7 +462,10 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   }, [ui, gameId, turn, settled])
 
   const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
-  if (economyDrafts.current.key !== draftKey) economyDrafts.current = { key: draftKey }
+  if (economyDrafts.current.key !== draftKey) {
+    const market = economyDrafts.current.gameId === gameId ? economyDrafts.current.market : {}
+    economyDrafts.current = { key: draftKey, gameId, market }
+  }
   if (!gameId) return null
 
   if (!payload || payload.unavailable) {
