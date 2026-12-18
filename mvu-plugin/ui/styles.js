@@ -289,8 +289,22 @@ const UNIFIED_CSS = `
 .lw-econ b { color: var(--emerald); }
 .lw-market { font-variant-numeric: tabular-nums; }
 .lw-market svg { display:block; width:100%; }
-.lw-items input, .lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
-.lw-market .lw-confirm { flex:none; padding:10px; }
+.lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+.lw-order { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-sub); }
+.lw-order-heading, .lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap; }
+.lw-order-heading strong, .lw-order-total strong { color:var(--ink); font-size:16px; overflow-wrap:anywhere; }
+.lw-order-total strong { font-size:19px; }
+.lw-order-total { border-top:1px solid var(--border); padding-top:7px; }
+.lw-order-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr)); gap:6px; }
+.lw-order-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px; border:1px solid var(--border);
+  border-radius:8px; background:var(--bg-card); padding:5px 8px; cursor:text; }
+.lw-order-field > :first-child { grid-column:1 / -1; font-size:11px; }
+.lw-order-field input { width:100%; min-width:0; box-sizing:border-box; background:transparent; color:var(--ink);
+  border:0; padding:2px 0; font:inherit; font-size:16px; }
+.lw-order-field:focus-within { border-color:var(--violet); }
+.lw-order .lw-shifts { flex-wrap:nowrap; }
+.lw-order .lw-shifts button { min-width:0; padding-inline:2px; white-space:nowrap; }
+.lw-order .lw-confirm { padding:10px; }
 .lw-market summary { cursor:pointer; }
 .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
 .lw-tickers { display:grid; grid-template-columns:repeat(auto-fit,minmax(64px,1fr)); gap:2px; }

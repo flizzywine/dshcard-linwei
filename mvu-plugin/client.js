@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '9e419ba16c5d'
+    const CLIENT_REVISION = 'dec29b5d8f58'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -148,7 +148,11 @@ window.__ModuleLoader__.load({
       return n
     }
     function valueOfLots(lots, price) {
-      return Math.floor(safe(lots * price) / scale)
+      return tradeAmount(lots, price, false)
+    }
+    function tradeAmount(lots, price, buy) {
+      const amount = safe(lots * price) / scale
+      return buy ? Math.ceil(amount) : Math.floor(amount)
     }
     function portfolio(stat, quotes) {
       const book = stat.经济?.交易 || {}
@@ -167,6 +171,16 @@ window.__ModuleLoader__.load({
     function buyPortion(balance, price, quarters) {
       const steps = BigInt(balance) * BigInt(scale) * BigInt(quarters) / (4n * BigInt(price) * BigInt(buyStep))
       return Number(steps) * buyStep
+    }
+    function sellForAmount(cents, price, heldLots) {
+      const proceeds = valueOfLots(heldLots, price)
+      if (cents > proceeds) throw Error('超过可卖金额 ' + yuan(proceeds))
+      if (cents === proceeds) return heldLots
+      // 以最少的股数达到目标金额，若一步跨过该金额，则少卖一个万分位。
+      const target = BigInt(cents) * BigInt(scale)
+      const stepPrice = BigInt(price)
+      const lots = Number((target + stepPrice - 1n) / stepPrice)
+      return valueOfLots(lots, price) > cents ? lots - 1 : lots
     }
     function quoteTrade(stat, draft, quotes) {
       const { coin, side, lots, price } = draft
@@ -188,7 +202,7 @@ window.__ModuleLoader__.load({
       if (!amount && !dust) throw Error('卖出不足一分，请增加数量或选择全卖')
       if (!buy && lots < held.lots && !valueOfLots(held.lots - lots, price))
         throw Error('余仓不足一分，请减少卖出数量或选择全卖')
-      const delta = buy ? -Math.ceil(lots * price / scale) : amount
+      const delta = buy ? -tradeAmount(lots, price, true) : amount
       const balance = safe((stat.经济 || initialWallet).余额分 + delta)
       if (balance < 0) throw Error('余额不足')
       const remaining = safe(held.lots + (buy ? lots : -lots))
@@ -560,8 +574,22 @@ window.__ModuleLoader__.load({
     .lw-econ b { color: var(--emerald); }
     .lw-market { font-variant-numeric: tabular-nums; }
     .lw-market svg { display:block; width:100%; }
-    .lw-items input, .lw-market input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
-    .lw-market .lw-confirm { flex:none; padding:10px; }
+    .lw-items input { width:100%; box-sizing:border-box; background:var(--bg-sub); color:var(--ink); border:1px solid var(--border); border-radius:8px; padding:8px; }
+    .lw-order { display:grid; gap:8px; min-width:0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-sub); }
+    .lw-order-heading, .lw-order-total { display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap; }
+    .lw-order-heading strong, .lw-order-total strong { color:var(--ink); font-size:16px; overflow-wrap:anywhere; }
+    .lw-order-total strong { font-size:19px; }
+    .lw-order-total { border-top:1px solid var(--border); padding-top:7px; }
+    .lw-order-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr)); gap:6px; }
+    .lw-order-field { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px; border:1px solid var(--border);
+      border-radius:8px; background:var(--bg-card); padding:5px 8px; cursor:text; }
+    .lw-order-field > :first-child { grid-column:1 / -1; font-size:11px; }
+    .lw-order-field input { width:100%; min-width:0; box-sizing:border-box; background:transparent; color:var(--ink);
+      border:0; padding:2px 0; font:inherit; font-size:16px; }
+    .lw-order-field:focus-within { border-color:var(--violet); }
+    .lw-order .lw-shifts { flex-wrap:nowrap; }
+    .lw-order .lw-shifts button { min-width:0; padding-inline:2px; white-space:nowrap; }
+    .lw-order .lw-confirm { padding:10px; }
     .lw-market summary { cursor:pointer; }
     .lw-fill { padding:6px 0; border-bottom:1px solid var(--border); }
     .lw-tickers { display:grid; grid-template-columns:repeat(auto-fit,minmax(64px,1fr)); gap:2px; }
@@ -2480,6 +2508,14 @@ window.__ModuleLoader__.load({
     }
 
     // --- module: ui/economy.js ---
+    function tradeInput(raw, decimals, label) {
+      const match = /^(\d*)(?:\.(\d*))?$/.exec(raw)
+      if (!match || !/\d/.test(raw)) throw Error('请输入正数' + label)
+      const fraction = match[2] || ''
+      if (fraction.length > decimals) throw Error(label + '最多' + (decimals === 2 ? '两' : '四') + '位小数')
+      return safe(Number(match[1] + fraction.padEnd(decimals, '0')))
+    }
+
     function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload, kind, isLatest, turnBusy }) {
       function useDraft(key, initial) {
         const [value, update] = useState(cache[key] ?? initial)
@@ -2500,7 +2536,7 @@ window.__ModuleLoader__.load({
       const [coin, select] = useDraft('coin', Math.max(0, recordIndex(wallet.交易?.records?.[0]) ?? 0))
       const [side, tradeSide] = useDraft('side', 'buy')
       const [range, setRange] = useDraft('range', 0)
-      const [amount, setAmount] = useDraft('amount', '')
+      const [order, setOrder] = useDraft('order', null)
       const gifting = kind === 'gift'
       const [product, selectProduct] = useState(-1)
       const [count, setCount] = useState(1)
@@ -2509,17 +2545,35 @@ window.__ModuleLoader__.load({
       const trading = kind === 'trade'
       if (trading && !quotes?.length) return h('div', null, '等待行情初始化…')
       const buy = side === 'buy'
-      const lots = /^\d+(?:\.\d{0,4})?$/.test(amount) ? Number(amount.split('.')[0] + (amount.split('.')[1] || '').padEnd(4, '0')) : 0
-      const draft = gifting ? {kind,product,count,note} : trading ? { kind, coin, lots, side, price: quotes[coin].price } : shop ? { kind, quantities } : { kind, ids, hours }
+      const selected = trading ? quotes[coin] : null
       const heldLots = wallet.交易?.positions?.[coin]?.lots || 0
-      if (trading && !buy && lots && lots === heldLots && !valueOfLots(lots, draft.price)) draft.clearDust = true
-      let quote, warning
+      const orderKey = selected && [coin, side, selected.price, stat.时空.累计天数, stat.时空.当前时间,
+        buy ? wallet.余额分 : heldLots].join('/')
+      const input = order?.key === orderKey ? order : null
+      const draft = gifting ? {kind,product,count,note} : trading ? { kind, coin, lots: 0, side, price: selected.price } : shop ? { kind, quantities } : { kind, ids, hours }
+      let quote, warning, total
       try {
-        if (trading && buy && !/^\d+(?:\.\d{0,2})?$/.test(amount)) throw Error('买入最多两位小数')
-        quote = gifting ? giftQuote(stat,draft) : trading ? quoteTrade(stat, draft, quotes) : quoteEconomy(stat, draft)
+        if (!trading) {
+          quote = gifting ? giftQuote(stat,draft) : quoteEconomy(stat, draft)
+        } else if (input?.raw) {
+          if (!buy && !heldLots) throw Error('暂无可卖持仓')
+          if (input.field === 'cash') {
+            const cents = tradeInput(input.raw, 2, '金额')
+            if (buy && cents > wallet.余额分) throw Error('超过可用资金 ' + yuan(wallet.余额分))
+            if (!buy && !cents) throw Error('目标到账至少 ¥0.01')
+            draft.lots = buy ? buyPortion(cents, selected.price, 4) : sellForAmount(cents, selected.price, heldLots)
+          } else {
+            draft.lots = tradeInput(input.raw, buy ? 2 : 4, '股数') * (buy ? buyStep : 1)
+          }
+          if (buy && draft.lots < minimumBuy(selected.price))
+            throw Error('至少买入 ' + units(minimumBuy(selected.price)) + ' 股，成交额须满 ¥1')
+          if (!draft.lots) throw Error('卖出不足一分，请增加数量或选择全卖')
+          total = tradeAmount(draft.lots, selected.price, buy)
+          if (!buy && draft.lots === heldLots && !total) draft.clearDust = true
+          quote = quoteTrade(stat, draft, quotes)
+        }
       } catch (err) {
-        warning = gifting ? err.message : lots ? err.message : buy ? '请输入正数，买入最多两位小数' :
-          heldLots ? '请输入正数，最多四位小数，或选择全卖' : '暂无持仓'
+        warning = err.message
       }
       const locked = turnBusy || !isLatest || !!status || !ui.submitAction
       const button = (label, onClick, options = {}) => h('button', {
@@ -2586,9 +2640,13 @@ window.__ModuleLoader__.load({
           products.flatMap(([name]) => book?.given[name] ? [name+' × '+book.given[name]] : []).join('、') || '暂无')
       }
       if (trading) {
-        const choose = fn => { fn(); setAmount(''); setError('') }
+        const choose = (value, current, update) => {
+          if (value === current) return
+          update(value)
+          setOrder(null)
+          setError('')
+        }
         const { positions, value, profit, today } = portfolio(stat, quotes)
-        const selected = quotes[coin]
         const held = positions[coin]
         const minimum = units(minimumBuy(selected.price))
         const prices = selected.series[range]
@@ -2596,13 +2654,22 @@ window.__ModuleLoader__.load({
         const points = prices.map((v,i) => [i * 2, 61 - (v-low) * 56 / (high-low || 1)].join(',')).join(' ')
         const tone = n => ({ color: n < 0 ? 'var(--rose)' : 'var(--emerald)' })
         const row = (...children) => h('div', { className: 'lw-totals' }, children.map((text,i) => h('span', { key:i }, text)))
-        const group = (labels, active, change) => h('div', { className: 'lw-shifts' },
-          labels.map((label,i) => button(label, () => change(i), { key: i, disabled: !!status, 'aria-pressed': active === i })))
+        const group = (labels, active, change, disabled = !!status) => h('div', { className: 'lw-shifts' },
+          labels.map((label,i) => button(label, () => change(i), { key: i, disabled, 'aria-pressed': active === i })))
+        const edit = (field, raw, portion = -1) => {
+          setOrder({ key: orderKey, field, raw, portion })
+          setError('')
+        }
         const portion = i => {
           const quantity = buy ? buyPortion(wallet.余额分, selected.price, i+1) : Math.floor(held.lots * (i+1) / 4)
-          setAmount(units(quantity))
-          setError(buy && !quantity ? '所选金额不足，至少买入 ' + minimum + ' 股' : '')
+          edit('lots', units(quantity), i)
         }
+        const field = (key, label, unit, computed) => h('label', { className: 'lw-order-field' },
+          h('span', null, label),
+          h('input', { inputMode: 'decimal', autoComplete: 'off', 'aria-label': label, placeholder: '0',
+            value: input?.field === key ? input.raw : computed, disabled: locked || (!buy && !heldLots),
+            onChange: e => edit(key, e.target.value) }),
+          h('span', { 'aria-hidden': true }, unit))
         return h('div', { className: 'lw-econ lw-market' },
           h('div', { className: 'lw-cash' },
             h('div', null, '总资产', h('strong', null, yuan(value + wallet.余额分)), '可用资金 ' + yuan(wallet.余额分)),
@@ -2612,8 +2679,28 @@ window.__ModuleLoader__.load({
           row('小数股 · 次轮可卖', '较零点 · ' + stat.时空.当前时间),
           h('div', { className: 'lw-tickers' }, quotes.map(({ name, price, open }, i) =>
             button([name + (positions[i].lots ? ' •' : ''), h('strong', { key: 'p' }, yuan(price)), h('span', { key: 'd', style: tone(price-open) },
-              (price>open?'+':'') + ((price/open-1)*100).toFixed(2)+'%')], () => choose(() => select(i)),
+              (price>open?'+':'') + ((price/open-1)*100).toFixed(2)+'%')], () => choose(i, coin, select),
               { key: i, disabled: !!status, 'aria-pressed': i === coin }))),
+          h('section', { className: 'lw-order', 'aria-label': '股票下单' },
+            h('div', { className: 'lw-order-heading' },
+              h('strong', null, selected.name),
+              h('div', null, '当前每股价 ', h('strong', null, yuan(selected.price)))),
+            group(['买入','卖出'], buy ? 0 : 1, i => choose(i ? 'sell' : 'buy', side, tradeSide)),
+            row(buy ? '可用资金 ' + yuan(wallet.余额分) : '可卖 ' + units(heldLots) + ' 股',
+              buy ? '最低 ' + minimum + ' 股 · 满 ¥1' : '最多四位小数'),
+            h('div', { className: 'lw-order-fields' },
+              field('lots', '交易股数', '股', draft.lots ? units(draft.lots) : ''),
+              field('cash', buy ? '买入预算' : '目标到账', '元', total === undefined ? '' : (total / 100).toFixed(2))),
+            group(['25%','50%','75%',buy ? '全部' : '全卖'], input?.portion ?? -1, portion, locked || (!buy && !heldLots)),
+            h('div', { className: 'lw-order-total', 'aria-live': 'polite' },
+              h('span', null, buy ? '预计实付' : '预计到账'),
+              h('strong', null, quote ? yuan(Math.abs(quote.delta)) : '—')),
+            quote && row('成交后余额 ' + yuan(quote.balance), '余 ' + units(quote.position.lots) + ' 股 · ' + quote.minutes + ' 分钟'),
+            draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
+            ((input && error) || warning || (!buy && !heldLots)) &&
+              h('div', { role: 'alert' }, (input && error) || warning || '暂无可卖持仓'),
+            button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
+              { className: 'lw-confirm', disabled: locked || !quote })),
           row(selected.name, selected.profile),
           group(['分时','近7日','30日'], range, setRange),
           h('svg', { viewBox: '0 0 240 66', role: 'img', 'aria-label': selected.name + '股价走势', style: tone(prices.at(-1)-prices[0]) },
@@ -2622,18 +2709,6 @@ window.__ModuleLoader__.load({
           row('低 ' + yuan(low), ['过去24小时','过去7天','过去30天'][range], '高 ' + yuan(high)),
           row(selected.name + ' · ' + units(held.lots) + ' 股', '成本 ' + yuan(held.cost)),
           row('市值 ' + yuan(valueOfLots(held.lots, selected.price)), '浮盈亏 ' + yuan(valueOfLots(held.lots, selected.price)-held.cost)),
-          group(['买入','卖出'], buy ? 0 : 1, i => choose(() => tradeSide(i ? 'sell' : 'buy'))),
-          buy && row('最低买入 ' + minimum + ' 股', '满 ¥1 · 最多两位小数'),
-          h('input', { inputMode: 'decimal', 'aria-label': '交易股数', placeholder: '股数', value: amount, disabled: locked,
-            onChange: e => { setAmount(e.target.value); setError('') } }),
-          group(['25%','50%','75%',buy ? '全部' : '全卖'], -1, portion),
-          quote && row('锁定股价 ' + yuan(selected.price), '确认时成交'),
-          quote && row('预计' + (buy?'支付':'到账') + yuan(Math.abs(quote.delta)), '剩余 ' + yuan(quote.balance)),
-          quote && row('余 ' + units(quote.position.lots) + ' 股', quote.minutes + ' 分钟'),
-          draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
-          (error || (amount && warning)) && h('div', { role: 'alert' }, error || warning),
-          button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
-            { className: 'lw-confirm', disabled: locked || !quote }),
           h('details', null, h('summary', null, '成交记录 · 最近 50 笔'),
             ...(wallet.交易?.records || []).map((r,i) => h('div', { key:i, className:'lw-fill' },
               row('第'+r.day+'天 '+r.clock, (r.side==='buy'?'买入':'卖出')+(quotes[recordIndex(r)]?.name || r.name)),

@@ -2,11 +2,20 @@ import { market, marketSeed } from '../mvu-plugin/market.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLinweiMvuController } from '../mvu-plugin/controller.mjs'
-import { minimumBuy, buyPortion, deliveryBatch, initialWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale } from '../mvu-plugin/economy.mjs'
+import { minimumBuy, buyPortion, sellForAmount, deliveryBatch, initialWallet, prepareEconomy, products, quoteEconomy, walletAfter, portfolio, quoteTrade, scale, valueOfLots } from '../mvu-plugin/economy.mjs'
 import { makeBaseline, loadDshTavernDomainModules } from './helpers.mjs'
 
 const shop = (id, count = 1) => ({ kind: 'shop', quantities: products.map((_, i) => i === id ? count : 0) })
 const ride = (hours, ...ids) => ({ kind: 'delivery', hours, ids })
+
+test('卖出按到账分换算，跨过目标时向下取量，输入全仓金额时保留全部万分位', () => {
+  assert.equal(sellForAmount(100, 289, 367085), 3461)
+  assert.equal(valueOfLots(3461, 289), 100)
+  assert.equal(sellForAmount(5, 15100, 100), 3)
+  assert.equal(valueOfLots(3, 15100), 4)
+  assert.equal(sellForAmount(10608, 289, 367085), 367085)
+  assert.throws(() => sellForAmount(10609, 289, 367085), /超过可卖金额/)
+})
 function prepare(stat, draft) {
   const state = { variables: { stat_data: stat }, turn: 2, textVersion: 'abc' }
   return prepareEconomy({ state, payload: {

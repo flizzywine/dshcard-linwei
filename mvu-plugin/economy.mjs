@@ -137,7 +137,11 @@ const safe = n => {
   return n
 }
 export function valueOfLots(lots, price) {
-  return Math.floor(safe(lots * price) / scale)
+  return tradeAmount(lots, price, false)
+}
+function tradeAmount(lots, price, buy) {
+  const amount = safe(lots * price) / scale
+  return buy ? Math.ceil(amount) : Math.floor(amount)
 }
 export function portfolio(stat, quotes) {
   const book = stat.经济?.交易 || {}
@@ -156,6 +160,16 @@ export function minimumBuy(price) {
 export function buyPortion(balance, price, quarters) {
   const steps = BigInt(balance) * BigInt(scale) * BigInt(quarters) / (4n * BigInt(price) * BigInt(buyStep))
   return Number(steps) * buyStep
+}
+export function sellForAmount(cents, price, heldLots) {
+  const proceeds = valueOfLots(heldLots, price)
+  if (cents > proceeds) throw Error('超过可卖金额 ' + yuan(proceeds))
+  if (cents === proceeds) return heldLots
+  // 以最少的股数达到目标金额，若一步跨过该金额，则少卖一个万分位。
+  const target = BigInt(cents) * BigInt(scale)
+  const stepPrice = BigInt(price)
+  const lots = Number((target + stepPrice - 1n) / stepPrice)
+  return valueOfLots(lots, price) > cents ? lots - 1 : lots
 }
 export function quoteTrade(stat, draft, quotes) {
   const { coin, side, lots, price } = draft
@@ -177,7 +191,7 @@ export function quoteTrade(stat, draft, quotes) {
   if (!amount && !dust) throw Error('卖出不足一分，请增加数量或选择全卖')
   if (!buy && lots < held.lots && !valueOfLots(held.lots - lots, price))
     throw Error('余仓不足一分，请减少卖出数量或选择全卖')
-  const delta = buy ? -Math.ceil(lots * price / scale) : amount
+  const delta = buy ? -tradeAmount(lots, price, true) : amount
   const balance = safe((stat.经济 || initialWallet).余额分 + delta)
   if (balance < 0) throw Error('余额不足')
   const remaining = safe(held.lots + (buy ? lots : -lots))

@@ -291,10 +291,11 @@ test('随手拍回车只预览，重拍保留配文，取消不发送，确认�
 
 test('经济页签本地取消不发送，余额不足拦截，提交防双击且失败重试复用请求号', async () => {
   let mod, cursor = 0
-  const hooks = [], buttons = [], calls = []
+  const hooks = [], buttons = [], fields = [], calls = []
   const react = {
     createElement(type, props, ...children) {
       if (type === 'button') buttons.push({ ...props, text: children[0] })
+      if (type === 'input') fields.push(props)
     },
     useState(value) {
       const index = cursor++
@@ -319,11 +320,19 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
       return { ok: true }
     } },
   }
-  const button = name => {
-    cursor = buttons.length = 0
+  const render = () => {
+    cursor = buttons.length = fields.length = 0
     mod.__test.EconomyTab(props)
+  }
+  const button = name => {
+    render()
     return buttons.find(b => b.text === name || b['aria-label'] === name)
   }
+  const field = name => {
+    render()
+    return fields.find(f => f['aria-label'] === name)
+  }
+  const fill = (name, value) => field(name).onChange({ target: { value } })
   button('增加连衣裙').onClick()
   assert.ok(button('确认购买').disabled)
   button('清空').onClick()
@@ -357,7 +366,23 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   button('全卖').onClick()
   assert.ok(button('确认卖出安泰银行').disabled)
   button('买入').onClick()
+  fill('买入预算', '100')
+  assert.equal(field('交易股数').value, '0.83')
+  props.payload.quotes[0].price = 12100
+  assert.equal(field('买入预算').value, '')
+  assert.ok(button('确认买入安泰银行').disabled)
+  props.payload.quotes[0].price = 12000
+  fill('买入预算', '500.01')
+  assert.ok(button('确认买入安泰银行').disabled)
+  fill('交易股数', '0.01')
+  assert.equal(field('买入预算').value, '1.20')
+  fill('买入预算', '.01')
+  assert.ok(button('确认买入安泰银行').disabled)
   button('全部').onClick()
+  assert.equal(field('买入预算').value, '499.20')
+  assert.equal(button('全部')['aria-pressed'], true)
+  hooks.length = 0 // 切页后同一版本保留股数与金额
+  assert.equal(field('交易股数').value, '4.16')
   assert.equal(calls.length, 3)
   const buy = button('确认买入安泰银行').onClick
   await Promise.all([buy(), buy()])
@@ -373,7 +398,13 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
     positions: { 4:{ lots:367085, cost:10609 } } }
   props.payload.statData.经济 = { 余额分:33220, 交易:book }
   button('卖出').onClick()
+  fill('目标到账', '1')
+  assert.equal(Number(field('交易股数').value) > 0, true)
+  assert.equal(button('确认卖出金鼎传媒').disabled, false)
+  fill('交易股数', '36.7086')
+  assert.ok(button('确认卖出金鼎传媒').disabled)
   button('全卖').onClick()
+  assert.equal(field('交易股数').value, '36.7085')
   await button('确认卖出金鼎传媒').onClick()
   assert.equal(calls[4].payload.coin, 4)
   assert.equal(calls[4].payload.lots, 367085)
