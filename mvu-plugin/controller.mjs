@@ -882,7 +882,7 @@ export function createLinweiMvuController() {
       const facts = proposal('/物品去向')
       const { 主角位置: heroLoc, 林微位置: linweiLoc } = ctx.state.时空
       const togetherAtEnd = resolvePresenceStatus(timeRes.nextTime, heroLoc, linweiLoc) === '同处一室'
-      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText, togetherAtEnd)
+      const inventory = inventoryAfter(ctx.baseline, receipt, timeRes.nextDay, timeRes.nextTime, facts, ctx.storyText, togetherAtEnd, ctx.turn)
       if (inventory) wallet.物品 = inventory
       if (Object.hasOwn(ctx.state, '物品去向')) set['/物品去向'] = facts ? handled : ''
       else if (inventory) operations.push({op:'add',path:'/物品去向',value:''})

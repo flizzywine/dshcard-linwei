@@ -9,7 +9,7 @@ import { readTurnStatData, readGameTimeInfo } from './timeline-store.mjs'
 import { registerLinweiPhoneModule } from './phone.mjs'
 import { registerLinweiAppointmentsModule } from './appointments.mjs'
 
-import { economyAction, prepareEconomy, inventoryText, inventoryStoryRules, tradeReceiptPaths } from './economy.mjs'
+import { economyAction, prepareEconomy, inventoryText, inventoryStoryRules, inventoryArrivalContext, tradeReceiptPaths } from './economy.mjs'
 
 export const name = 'linwei-mvu-controller'
 export const inject = ['tavern']
@@ -34,10 +34,13 @@ export function apply(ctx) {
     async text({gameId,turn,storyTurn}) {
       const active = resolveActiveTurn({turn,storyTurn})
       if (active < 2) return ''
-      const stat = await readTurnStatData(ctx.tavern,gameId,active - 1)
+      // 到货只读当前分支上一轮，缺失时避免用更早的订单重建事件。
+      const previous = await ctx.tavern.getTurn({ gameId, turn: active - 1 })
+      const stat = previous?.variables?.stat_data
       const items = inventoryText(stat?.经济)
       return items ? '【本轮开始物品，只读】' + items +
-        '。' + inventoryStoryRules + '订单、商品和余额是私人信息，林微只知道陈言主动告诉她或当面展示的内容。未经陈言主动表示，不替他拆用、消耗或送出。玩家明确消耗或当面转交已持有物品时，正文写清名称、实际数量与是否收下。' : ''
+        '。' + inventoryStoryRules + '订单、商品和余额是私人信息，林微只知道陈言主动告诉她或当面展示的内容。未经陈言主动表示，不替他拆用、消耗或送出。玩家明确消耗或当面转交已持有物品时，正文写清名称、实际数量与是否收下。' +
+        inventoryArrivalContext(stat, active - 1, readGameTimeInfo(stat).gameTime) : ''
     },
   })
   // 当前时间是 codeOnly，结算模型看不到起点，跨夜耗时需单独给出基准。

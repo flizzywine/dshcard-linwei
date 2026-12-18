@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '40d523d02769'
+    const CLIENT_REVISION = '7d51d1cb6e69'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -220,7 +220,7 @@ window.__ModuleLoader__.load({
         : items.map(i => i.name + ' ' + yuan(i.cents) + '×' + i.count).join('、') + '。实付' + yuan(-delta) +
           '，订单待收货，' + arrivalLabel(receipt.shipments[0]) + '。只提交购物单时，简短写完下单即可。' +
           '同轮还有对白或动作时，照常承接当前场景。订单、商品、价格和余额都是陈言的私人信息，除非他主动告知或出示，林微不知情。'
-          + inventoryStoryRules
+          + inventoryStoryRules + expectedArrivalStory + arrivalStory
       return { text, data: { economy: receipt }, prompt: '【陈言本轮交易，只读】' + detail + '余额' + yuan(balance) + '。由程序结算，不计算或修改经济变量。' }
     }
 
@@ -299,7 +299,9 @@ window.__ModuleLoader__.load({
         position: positions[coin], coin, start }
     }
 
-    const inventoryStoryRules = '收货是程序入库，无场景动作：不写快递、骑手送网购、敲门、取件、代收或自动赠送。新订单在跨入次日的回合结算时自动计入陈言持有，到货当轮正文不提前使用或转交。独立的外卖打工照常。'
+    const inventoryStoryRules = '网购到期自动入库，当轮可交代到货，程序结算后下一轮起可使用或送出。未到期的订单仍在等待。'
+    const expectedArrivalStory = '只有正文因当前情节自然明确推进到相应到货日或时刻，且有合适的镜头，才在到期之后顺笔写到货。勿为了到货推进时间或中断场景。'
+    const arrivalStory = '用一两句旁白交代具体商品、数量和怎么到手，例如早晨门边已放着送到的包裹，也可简短回顾。合并同场到货。勿为交代来路替陈言取件、开门、拆用或送人，也别写他睡着时主动收货。略过派送流程，林微只知道她在情节中实际看到或听到的事。'
 
     function arrivalLabel({ dueDay, at }) {
       if (dueDay !== undefined) return '第' + dueDay + '天自动收入背包'
@@ -314,6 +316,21 @@ window.__ModuleLoader__.load({
       return '陈言持有：' + list('owned') + '。林微已收：' + list('given') + '。已消耗：' + list('used') +
         '。待收货：' + (book.pending.map(i => i.name + '×' + i.count + ' ' + arrivalLabel(i)).join('、') || '无')
     }
+
+    function inventoryArrivalContext(stat, previousTurn, gameTime) {
+      const book = stat.经济?.物品
+      const arrival = book?.arrival
+      const text = []
+      if (arrival?.turn === previousTurn) {
+        const items = arrival.items.map(item => item.name + '×' + item.count + '（' + arrivalLabel(item) + '）').join('、')
+        text.push(`【上轮已到货】截至第${arrival.day}天 ${arrival.clock}，陈言已收到${items}。以上一轮正文为准。已经交代怎么收到的直接接续，其余在本轮就近用旁白补一句，先交代来路再写玩家所要求的使用或赠送。`)
+      }
+      if (book?.pending.length) {
+        text.push(`【待收货叙事条件】本轮从${gameTime}开始。上面的待收货清单是未来安排。${expectedArrivalStory}`)
+      }
+      return text.length ? '\n' + text.join('\n') + '\n' + arrivalStory : ''
+    }
+
     function giftQuote(stat, { product, count, note }) {
       if (!Number.isInteger(product) || product < 0 || product >= products.length ||
           !Number.isSafeInteger(count) || count < 1 || typeof note !== 'string' || note.length > 100) throw Error('赠送参数无效')
@@ -326,10 +343,11 @@ window.__ModuleLoader__.load({
       const t = stat.时空
       return !!t.主角位置 && t.主角位置 === t.林微位置 && (!t.林微在场状态 || t.林微在场状态 === '同处一室')
     }
-    function inventoryAfter(stat, receipt, day, clock, facts, story = '', togetherAtEnd = false) {
+    function inventoryAfter(stat, receipt, day, clock, facts, story = '', togetherAtEnd = false, turn) {
       const old = stat.经济?.物品
       if (!old && !receipt?.shipments) return
       const book = { owned:{...old?.owned}, given:{...old?.given}, used:{...old?.used}, pending:[], feedback:[] }
+      const arrived = []
       const now = day * 1440 + startMinute({ 时空:{当前时间:clock} })
       const gift = receipt?.gift
       const seen = new Set()
@@ -358,15 +376,17 @@ window.__ModuleLoader__.load({
       for (const item of [...(old?.pending || []), ...(receipt?.shipments || [])]) {
         const { name, count, dueDay, at } = item
         const pending = dueDay === undefined ? at > now : dueDay > day
-        if (pending) {
-          const same = book.pending.find(row => row.name === name && row.dueDay === dueDay && row.at === at)
-          if (same) same.count = safe(same.count + count)
-          else book.pending.push({...item})
-        } else {
+        const batch = pending ? book.pending : arrived
+        const same = batch.find(row => row.name === name && row.dueDay === dueDay && row.at === at)
+        if (same) same.count = safe(same.count + count)
+        else batch.push({ ...item })
+        if (!pending) {
           book.owned[name] = safe((book.owned[name] || 0) + count)
           book.feedback.push('已自动收入背包 ' + name + ' × ' + count)
         }
       }
+      // 只保存本轮实际入库的批次，重生成按前态重算，不从库存推断到货。
+      if (arrived.length && Number.isSafeInteger(turn)) book.arrival = { turn, day, clock, items: arrived }
       return book
     }
 
