@@ -11,6 +11,7 @@
   },
   "files": [
     "index.mjs",
+    "context.mjs",
     "controller.mjs",
     "economy.mjs",
     "timeline-store.mjs",

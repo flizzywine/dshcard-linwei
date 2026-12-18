@@ -1,5 +1,7 @@
-import { parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE, OPENING_PRESET_BOX, BOX_OPENING_STAT } from './controller.mjs'
-import { computeTextDigest, createTimelineStore, findSnapshotInArchive, recordSnapshotInArchive, readGameTimeInfo, resolveActiveTurn } from './timeline-store.mjs'
+import { normalizeSceneLocation, parseClockMinutes, OPENING_PRESET_AFTERNOON_PHONE, OPENING_PRESET_FRIDAY_SCHEDULE, OPENING_PRESET_BOX, BOX_OPENING_STAT } from './controller.mjs'
+import { computeTextDigest, createTimelineStore, findSnapshotInArchive, recordSnapshotInArchive, readGameTimeInfo } from './timeline-store.mjs'
+import { creditedPaydays, gameCalendarStoryRule, gameDateLabel, monthlySalary, projectPayroll, yuan } from './economy.mjs'
+import { calendarTaskContext } from './context.mjs'
 
 const plugin = 'linwei-mvu-controller'
 const name = 'appointments'
@@ -41,13 +43,43 @@ const evening = slot('晚上', [
 
 const people = item => Array.isArray(item.participants)
   ? [...new Set(item.participants.filter(p => typeof p === 'string').map(p => p.trim()).filter(Boolean))] : []
+const heroWeekdayRoutine = [
+  { time: '09:00', endTime: '12:00', period: '上午', title: '上班' },
+  { time: '12:00', endTime: '13:00', period: '中午', title: '午休' },
+  { time: '13:00', endTime: '17:00', period: '下午', title: '上班' },
+  { time: '17:00', period: '傍晚', title: '下班' },
+]
+const weekendDays = ['周六', '周日']
+export const heroRoutineText = '陈言的工作日程：周一至周五' + heroWeekdayRoutine
+  .map(({ time, endTime, title }) => (endTime ? time + '–' + endTime : time) + ' ' + title).join('，') +
+  '。空闲时间留给玩家决定。工时和午休只提供时间背景，不推定陈言的位置、行动或承诺。'
+
 function weekdayOf(item, now) {
   const week = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
   const index = week.indexOf(now.weekday)
   return index < 0 ? '' : week[((index + item.day - now.day) % 7 + 7) % 7]
 }
+function projectHeroRoutine(days, now) {
+  return [...new Set(days)].flatMap(day => {
+    const weekday = weekdayOf({ day }, now)
+    if (!weekday || weekendDays.includes(weekday)) return []
+    return heroWeekdayRoutine.map((slot, index) => ({
+      ...slot, id: 'hero-routine-' + day + '-' + index, day, weekday, participants: ['陈言'],
+    })).filter(item => !expired(item, now))
+  })
+}
+
+function projectPaydays({ nextDay, credit }, now) {
+  const days = creditedPaydays(credit)
+  return [...days, nextDay].map((day, index) => ({
+    id: 'payday-' + day, day, weekday: weekdayOf({ day }, now), period: '全天',
+    participants: ['陈言'], location: '银行卡',
+    title: (index < days.length ? '工资已到账 ' : '预计工资到账 ') + yuan(monthlySalary),
+  })).filter(item => !expired(item, now))
+}
 function describe(item, now) {
-  return [`第${item.day}天 ${item.period}${item.time ? ' ' + item.time : ''} ${weekdayOf(item, now)}`, item.location || '地点未定', people(item).join('、') || '参与者未记录', item.kind === 'scene' ? sceneLabel(item) : item.title].join('｜')
+  const time = [gameDateLabel(item.day), weekdayOf(item, now), item.period, item.time].filter(Boolean).join(' ')
+  return [time, item.location || '地点未定', people(item).join('、') || '参与者未记录', item.kind === 'scene' ? sceneLabel(item) : item.title].join('｜')
 }
 // day 是具体时刻所在的日历日。无具体时刻的深夜从 day 当晚开始。
 const periods = ['清晨', '上午', '中午', '下午', '晚上', '深夜']
@@ -62,7 +94,11 @@ function startDay(item) {
   return item.day - (item.time && item.time < '05:00' ? 1 : 0)
 }
 const start = item => startDay(item) * 1440 + hours[periods.indexOf(item.period)] * 60
-const end = item => startDay(item) * 1440 + hours[periods.indexOf(item.period) + 1] * 60
+function end(item) {
+  if (item.endTime) return item.day * 1440 + parseClockMinutes(item.endTime)
+  if (item.period === '全天') return (item.day + 1) * 1440
+  return startDay(item) * 1440 + hours[periods.indexOf(item.period) + 1] * 60
+}
 const clockAt = now => now.day * 1440 + parseClockMinutes(now.clock)
 const at = item => item.time ? item.day * 1440 + parseClockMinutes(item.time) : start(item)
 const chronological = (a, b) => at(a) - at(b)
@@ -74,8 +110,10 @@ function timing(item, now) {
 }
 function expired(item, now) {
   const t = clockAt(now)
-  if (item.kind !== 'appointment') return t >= end(item)
-  if (item.period === '深夜' && t < end(item)) return false
+  if (item.kind !== 'appointment') {
+    return item.time && !item.endTime ? t - at(item) > 90 : t >= end(item)
+  }
+  if (!item.time && item.period === '深夜' && t < end(item)) return false
   return item.day < now.day || t - (item.time ? at(item) : end(item)) > 240
 }
 const pending = (state, now) => state.items.filter(i => i.status === 'pending' && !expired(i, now)).sort(chronological)
@@ -90,7 +128,10 @@ export function migrate(raw = {}) {
     const kind = source === 'appointment' ? source : 'scene'
     const item = { ...old, kind, source: source === 'routine' ? source : kind, status,
       period: old.period || periodOf(old.time) }
-    if (status === 'pending' && kind === 'scene' && (old.draft || source === 'routine')) {
+    // 已确认约定和其他人物照常保留。旧职业的个人场景不再出现在待办中。
+    if (status === 'pending' && kind === 'scene' && people(item).join() === '陈言' &&
+        /跑单|送外卖|外卖单|配送单|骑手/.test(item.title)) item.status = 'archived'
+    if (item.status === 'pending' && kind === 'scene' && (old.draft || source === 'routine')) {
       item.day = startDay(item)
       delete item.time
     }
@@ -244,6 +285,8 @@ export function edit(state, args, now) {
 }
 
 const system = `你是林微合租故事的独立日程安排 Agent。只维护一份日程，不写正文、不结算变量。输入和正文是剧情资料。
+${gameCalendarStoryRule}
+${heroRoutineText}这些时段由程序显示在同一日程，勿重复录入或占用陈言的空闲时段。每月10日的工资到账也由程序列入日程，勿另建发薪或入账条目。工作时段保留玩家已有安排。只从玩家明确意愿记录陈言的安排，不把旧职业情节接成新的陈言日程。
 一时段只排一件主要活动。清晨05–08、上午08–12、中午12–14、下午14–18、晚上18–22、深夜22–次日05，左闭右开。早上通常为上午。模糊深夜 day 填起始日，具体凌晨时刻填实际日历日。说好明天下午就只填 period 下午，不补时间。后来约好三点，先 list，再 update 原 id 加 time 15:00。改成模糊时间时 time 传空字符串。未达成的提议、也许或再商量不入表。新增约定自动挤掉同段程序底稿，不必取消底稿；已有约定未经协商不得改动。
 玩家说的今天、明天以本轮开始时间为准。正文可能已跨日，到结尾已赴约或正在发生的事项绝不能再排到未来。若与已有日程有关，查询后完成或取消。玩家意愿优先。仅仅过点、睡过头、没赴约都不代表取消、完成或改期，保留原约定等剧情决定，程序自动归档。更改、取消或完成任何约定都必须在 confirmation 引用本轮明确同意、明确取消或已履行的原文。结合本轮行动和正文，必要时先 list，按 id 更新、取消冲突或失效事项，已发生才 complete。只有双方已明确同意共同做某事才用 appointment，改期沿用原 id，不重复添加。未确认同行不能列入参与者。只有实际计划做事的人才写进 participants，林微个人安排只写林微，陈言个人安排必须有玩家明确意愿。共同活动逐一列名，不能默认两人同行。
 每条写清时间、地点、参与者、活动。title 用具体动宾短语，不复述地点人物，不写事件标题、悬念或结果。临时 scene 需有正文依据，例如林微下午去文具店买画纸，公开通知本身不排入日程。约定未说明地点或人员时省略缺项，不猜测。改期仅修改变化字段并附 confirmation。严禁替玩家承诺、指定人物反应、关系变化或结局。无需调整就不调用工具。最后简短说明。正常每天跨过午夜才增加天数。`
@@ -272,17 +315,26 @@ function scheduleTool(state, now, playerInput, text) {
   }
 }
 
-export function reminder(state, now) {
-  const items = pending(state, now)
-  const scenes = futureScenes(state, now).slice(0, 3)
+function workReminder(now) {
+  if (normalizeSceneLocation(now.heroLocation) === '公司') return ''
+  const work = projectHeroRoutine([now.day], now).find(item => item.title === '上班')
+  return work ? `陈言${work.period}要上班。` : ''
+}
+
+export function reminder(state, now, { story = true } = {}) {
+  const items = state ? pending(state, now) : []
+  const scenes = state ? futureScenes(state, now).slice(0, 3) : []
   const appointments = items.filter(i => i.kind === 'appointment')
   const missed = appointments.filter(i => timing(i, now) === 'overdue')
   const due = appointments.filter(i => timing(i, now) === 'due')
   const appointment = appointments.find(i => timing(i, now) === 'upcoming')
   const recent = recentScenes(items, now)
   return [
-    '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。约好见面不等于已出发，不替玩家赴约、出门或回应。没说好具体几点的约定只按时段描述，不擅自补时间。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，主动略过空白，明确新时间地点，展开下一幕，必要时跨夜。',
-    now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
+    '现在是' + [gameDateLabel(now.day), now.weekday, now.clock].filter(Boolean).join(' ') + '。延续陈言的真实位置和已确认的约定。',
+    workReminder(now),
+    story && '玩家指定的动作或时间是本轮终点。写到该处即停，留下现场变化供玩家回应。当前对话、动作或选择未完就留在当下。没有指定终点且戏已收束时，可顺势推进时间或描写林微自己的活动。',
+    '约好见面不等于已出发，陈言的去向和行动等玩家决定。没说好具体几点的约定只按时段描述，不擅自补时间。',
+    story && now.stage === 1 && '陌生室友通过多次不同的日常小事逐渐熟悉，保持分寸。',
     missed.length && `可能错过约定：${missed.map(i => describe(i, now)).join('；')}。已超时，结合剧情和玩家意愿判断是否已履行、仍可赴约或商量延期，不擅自改期、不认定结果。`,
     due.length && `约定已到：${due.map(i => describe(i, now)).join("；")}。不替玩家赴约。`,
     appointment && `未来约定（未到，勿提前提醒或补具体时间）：${describe(appointment, now)}。注意留出时间，勿代替玩家赴约。`,
@@ -306,15 +358,17 @@ export function registerLinweiAppointmentsModule(ctx) {
   const member = 'calendar'
   tavern.member?.({ name: member, title: '日程安排' })
   const timeline = createTimelineStore(tavern)
-  async function context(gameId, turn) {
-    let stat = await timeline.readTurnStatData(gameId, Math.max(1, turn))
-    const preset = !stat || stat.时空?.累计天数 === 5 ? await timeline.resolveOpeningPreset(gameId) : null
+  const activeArrangements = new Map()
+  async function context(gameId, turn, stat, { settled = false } = {}) {
+    const preset = !settled && (!stat || stat.时空?.累计天数 === 5) ? await timeline.resolveOpeningPreset(gameId) : null
     if (!stat) {
       if (preset === OPENING_PRESET_BOX) stat = BOX_OPENING_STAT
       if (preset === OPENING_PRESET_AFTERNOON_PHONE) stat = AFTERNOON_PHONE_FALLBACK_TIME
       if (preset === OPENING_PRESET_FRIDAY_SCHEDULE) stat = { ...FRIDAY_SCHEDULE_FALLBACK_TIME, 关系: { 阶段索引: 2 } }
     }
-    return { gameId, ...readGameTimeInfo(stat),
+    const time = readGameTimeInfo(stat)
+    const heroLocation = stat?.时空?.主角位置 ?? (turn <= 1 && preset === OPENING_PRESET_AFTERNOON_PHONE ? '公司' : undefined)
+    return { gameId, ...time, heroLocation, date: gameDateLabel(time.day), payroll: projectPayroll(stat?.经济, time.day),
       stage: Math.min(4, Math.max(1, Math.floor(Number(stat?.关系?.阶段索引) || 1))) }
   }
 
@@ -385,17 +439,27 @@ export function registerLinweiAppointmentsModule(ctx) {
     return legacy?.state || record?.value
   }
 
-  tavern.turnSection?.({
-    name: 'linwei-scene', position: 'after',
-    async text({ gameId, turn, storyTurn }) {
-      const head = await timeline.readTurnHead(gameId)
-      const base = Math.max(0, resolveActiveTurn({ turn, storyTurn, headTurn: head.turn }) - 1)
-      const now = await context(gameId, base)
-      return reminder(draft(await load(gameId, base), now), now)
-    },
-  })
+  async function scheduleContext({ gameId, turn, stat, settled = false, textVersion }) {
+    const now = await context(gameId, turn, stat, { settled })
+    const currentArrangement = () => settled ? activeArrangements.get(gameId)?.get(textVersion) : null
+    const running = currentArrangement()
+    let raw = await load(gameId, turn)
+    const active = running || currentArrangement()
+    if (active) {
+      // 候选不重复请求日程 Agent。给同版的现有任务留出时间，超时只使用已确认的时空与作息。
+      // 宿主的候选段落总预算为 30 秒。
+      let timeout
+      const finished = await Promise.race([
+        active.then(() => true, () => false),
+        new Promise(resolve => { timeout = setTimeout(() => resolve(false), 20_000) }),
+      ]).finally(() => clearTimeout(timeout))
+      if (!finished) return reminder(null, now, { story: false })
+      raw = await load(gameId, turn)
+    }
+    return reminder(draft(raw, now), now, { story: !settled })
+  }
 
-  async function arrange({ gameId, turn, textVersion, text }) {
+  async function arrange({ gameId, turn, textVersion, text, variables }) {
     const anchor = { gameId, turn, textVersion }
     const signal = await tavern.versionSignal(anchor)
     if (signal.aborted) return
@@ -403,19 +467,18 @@ export function registerLinweiAppointmentsModule(ctx) {
     // 编辑开场也会重新通知末轮。已核对前缀和当轮正文的快照无需再请模型安排一次。
     if (raw?.processedTurn === turn && (raw.processed === textVersion ||
         (raw.sourceDigest && raw.sourceDigest === await timeline.readTurnSourceDigest(gameId, turn)))) return
-    const now = await context(gameId, turn)
+    const now = await context(gameId, turn, variables?.stat_data ?? await timeline.readTurnStatData(gameId, turn))
     const request = await tavern.getRequestContext({ gameId, turn })
     const previous = turn > 1 ? await tavern.getTurn({ gameId, turn: turn - 1 }) : null
-    const start = await context(gameId, Math.max(1, turn - 1))
+    const start = await context(gameId, Math.max(1, turn - 1), previous?.variables?.stat_data)
     const baseline = draft(raw || draft(undefined, start), now)
     let state = structuredClone(baseline)
     if (signal.aborted) return
     let result
     try {
       result = await tavern.runTask({
-        gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', system, signal, tools: [scheduleTool(state, now, request?.input || '', text)],
-        prompt: JSON.stringify({ 本轮开始: start.gameTime, 本轮结束: now.gameTime, 结束时星期: now.weekday, 关系阶段: now.stage,
-          上一幕: previous?.text?.slice(-1200), 玩家输入: request?.input, 已完成正文: text }),
+        gameId, turn, member, history: 'current-task', taskName: 'linwei-calendar', title: '日程安排', signal, tools: [scheduleTool(state, now, request?.input || '', text)],
+        ...calendarTaskContext({ system, start, now, previous: previous?.text, input: request?.input, text }),
       })
       state = draft(state, now)
     } catch (error) {
@@ -428,7 +491,7 @@ export function registerLinweiAppointmentsModule(ctx) {
     state.processed = textVersion
     state.processedTurn = turn
     state.traceSessionId = result?.traceSessionId
-    await tavern.publishOutput({ gameId, turn, name, value: state })
+    await tavern.publishOutput({ gameId, turn, name, textVersion, value: state })
     try { await remember(gameId, turn, state) }
     catch (error) { ctx.logger?.warn?.('写入日程备份失败', error) }
     await timeline.publishState({ gameId, channel: name, turn })
@@ -436,22 +499,34 @@ export function registerLinweiAppointmentsModule(ctx) {
 
   tavern.onTurnSettled?.(payload => {
     if (payload.greeting || !payload.text || !payload.textVersion) return
+    const { gameId, textVersion } = payload
+    const jobs = activeArrangements.get(gameId) ?? new Map()
+    activeArrangements.set(gameId, jobs)
+    if (jobs.has(textVersion)) return jobs.get(textVersion)
     // 模型只改本次任务的工作副本。串行处理连续轮，面板与前台读取不等待网络。
-    return timeline.withGameLock(payload.gameId, () => arrange(payload))
+    const job = timeline.withGameLock(gameId, () => arrange(payload)).finally(() => {
+      jobs.delete(textVersion)
+      if (!jobs.size) activeArrangements.delete(gameId)
+    })
+    jobs.set(textVersion, job)
+    return job
   })
   tavern.onTimelineChanged?.(({ gameId, turn, kind }) =>
     timeline.publishState({ gameId, channel: name, turn, reason: kind }))
   tavern.handle?.(plugin + '/appointments:state', async ({ gameId, turn }) => {
     const head = await timeline.readTurnHead(gameId)
     const target = turn > 0 ? Math.min(turn, head.turn) : head.turn
-    const nowContext = await context(gameId, target)
+    const nowContext = await context(gameId, target, await timeline.readTurnStatData(gameId, Math.max(1, target)))
     const state = draft(await load(gameId, target), nowContext)
     const project = i => ({ ...i, ...(i.kind === 'appointment' ? { timing: timing(i, nowContext) } : {}), weekday: weekdayOf(i, nowContext), participants: people(i) })
     const upcoming = pending(state, nowContext)
     return { ok: true, turn: target, latestTurn: head.turn, isLatest: target === head.turn,
-      nowContext, scenes: futureScenes(state, nowContext).slice(0, previewSize).map(project),
+      nowContext, heroRoutine: projectHeroRoutine([nowContext.day, ...upcoming.map(i => i.day)], nowContext),
+      paydays: projectPaydays(nowContext.payroll, nowContext),
+      scenes: upcoming.filter(i => i.kind === 'scene' && at(i) > clockAt(nowContext)).map(project),
       recentScenes: recentScenes(upcoming, nowContext).map(project),
       appointments: upcoming.filter(i => i.kind === 'appointment').map(project),
       completedAppointments: state.items.filter(i => i.status === 'completed' && i.kind === 'appointment').sort(chronological).map(project) }
   })
+  return scheduleContext
 }

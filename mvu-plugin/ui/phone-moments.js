@@ -92,7 +92,7 @@ function renderPhoneMomentsView({
                         h('div', { className: 'lw-album-thumb' }, item.caption),
                         h('div', { className: 'lw-album-meta' },
                           h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
-                          h('span', null, item.time))))))
+                          h('span', null, displayGameTime(item.time)))))))
               : null,
             h('input', {
               type: 'text', className: 'lw-pill-input', placeholder: '可选定位（如 客厅沙发 / 街角咖啡馆）',
@@ -119,7 +119,7 @@ function renderPhoneMomentsView({
               h('div', { className: 'lw-moment-main' },
                 h('div', { className: 'lw-moment-head' },
                   h('span', { className: 'lw-moment-author' + (isChenyan ? ' is-chenyan' : '') }, mom.authorName || (isChenyan ? '陈言' : '林微')),
-                  h('span', { className: 'lw-moment-time' }, mom.gameTime)),
+                  h('span', { className: 'lw-moment-time' }, displayGameTime(mom.gameTime))),
                 mom.text ? h('div', { className: 'lw-moment-text' }, mom.text) : null,
                 mom.photo ? h(PolaroidPhotoCard, { photo: mom.photo, gameTime: mom.gameTime, location: mom.location, variant: 'moment' }) : null,
                 mom.location ? h('div', { className: 'lw-moment-loc' }, `📍 ${mom.location}`) : null,
@@ -140,7 +140,7 @@ function renderPhoneMomentsView({
                       mom.comments.map(cmt => h('div', { key: cmt.id },
                         h('span', { className: 'lw-cmt-author' }, `${cmt.authorName}：`),
                         h('span', null, cmt.text),
-                        h('span', { className: 'lw-cmt-time' }, cmt.gameTime))))
+                        h('span', { className: 'lw-cmt-time' }, displayGameTime(cmt.gameTime)))))
                   : null,
                 isLatest && commenting
                   ? h('div', { className: 'lw-cmt-form' },

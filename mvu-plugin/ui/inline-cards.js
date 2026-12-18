@@ -50,7 +50,7 @@ function InlineMomentMediaCard({ item }) {
   const location = String(data.location || '').trim()
   const momentAuthorName = String(data.momentAuthorName || '').trim()
   const momentText = String(data.momentText || '').trim()
-  const gameTime = String(data.gameTime || '').trim()
+  const gameTime = displayGameTime(data.gameTime)
   const actionLabel = action === 'comment'
     ? '朋友圈评论'
     : action === 'like'

@@ -48,7 +48,7 @@ export async function assembleClientBundle() {
   const assembled = [
     '// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.',
     `// 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（${CLIENT_UI_MODULES.join(', ')}）。`,
-    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」两级导航（状态 / 日常 / 经济）',
+    '// 《同居女友（林微）· MVU》右侧栏「酒馆状态」（林微 / 陈言 / 关系 / 日程 / 微信）',
     'window.__ModuleLoader__.load({',
     "  id: 'linwei-mvu-controller',",
     '  factory: require => {',

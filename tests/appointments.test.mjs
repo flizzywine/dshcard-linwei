@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { draft, edit, reminder, registerLinweiAppointmentsModule } from '../mvu-plugin/appointments.mjs'
+import { draft, edit, reminder } from '../mvu-plugin/appointments.mjs'
+import { apply as applyLinwei } from '../mvu-plugin/index.mjs'
 
 const now = { gameId: 'a', day: 1, clock: '07:00', stage: 1 }
 const add = { action: 'add', kind: 'appointment', day: 2, time: '17:00', title: '钟楼散步' }
@@ -45,10 +46,11 @@ function host() {
   const versions = ['','opening','v2','v3']
   const calls = []
   const api = {
+    registerMvuController() {},
     member(def) { this.resident = def },
     turnSection(def) { this.section = def.text },
     onTurnSettled(fn) { this.settle = fn },
-    handle(_, fn) { this.view = () => fn({ gameId: 'a' }) },
+    handle(name, fn) { if (name.endsWith('/appointments:state')) this.view = () => fn({ gameId: 'a' }) },
     getTurnState: () => ({ turn: versions.length - 1 }),
     getTurn: ({ turn }) => ({ textVersion: versions[turn], text: '前文', variables: { stat_data: {} } }),
     getRequestContext: () => ({ input: '约钟楼' }),
@@ -64,7 +66,7 @@ function host() {
       await tool.execute({ ...add, confirmation: '确认' })
     },
   }
-  registerLinweiAppointmentsModule({ tavern: api })
+  applyLinwei({ tavern: api })
   return { api, calls, versions, records, run: turn => api.settle({ gameId: 'a', turn, text: '确认', textVersion: versions[turn] }) }
 }
 
@@ -382,7 +384,7 @@ test('模糊约定整段生效、四小时后归档，细化原 id，改期清�
   assert.ok(!draft(state, now).items.some(i => i.day === 2 && i.period === '下午'))
 })
 
-test('旧程序分钟转时段，跨夜精确约定保留至深夜结束，普通活动到边界即退出', () => {
+test('旧程序分钟转时段，精确约定跨日归档，普通时段活动到边界即退出', () => {
   const raw = { stage: 1, version: 4, items: [
     { id: 'old', day: 1, kind: 'scene', draft: true, time: '09:45', title: '看书', location: '家', participants: ['林微'] },
     { ...add, day: 1, id: 'late', time: '22:01' },
@@ -393,8 +395,8 @@ test('旧程序分钟转时段，跨夜精确约定保留至深夜结束，普�
   assert.equal(old.time, undefined)
   assert.match(reminder(state, { ...now, clock: '11:59' }), /看书/)
   assert.doesNotMatch(reminder(state, { ...now, clock: '12:00' }), /看书/)
-  assert.match(reminder(state, { ...now, day: 2, clock: '04:59' }), /可能错过.*22:01/)
-  assert.doesNotMatch(reminder(state, { ...now, day: 2, clock: '05:00' }), /钟楼/)
+  assert.match(reminder(state, { ...now, clock: '23:59' }), /可能错过.*22:01/)
+  assert.doesNotMatch(reminder(state, { ...now, day: 2, clock: '00:00' }), /钟楼/)
 })
 
 test('面板、前瞻和后台按分支时钟恢复，不能无依据取消逾期约定', async () => {

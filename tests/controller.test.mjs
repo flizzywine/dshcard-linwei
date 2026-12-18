@@ -439,7 +439,7 @@ test('世界书拆分校验：6 条纯中文 [mvu_update]、9 条纯中文门控
   const updateList = entries.filter(e => e.comment.includes('[mvu_update]'))
   const codeList = entries.filter(e => e.comment.includes('[mvu_code]'))
 
-  assert.equal(entries.length, 23)
+  assert.equal(entries.length, 24)
   assert.equal(new Set(entries.map(e => e.id)).size, entries.length, '所有世界书条目 id 唯一')
 
   assert.equal(updateList.length, 6)
@@ -1942,7 +1942,7 @@ test('防滚雪球回归：本轮经过分钟每轮结算后自动归零（连�
   assert.match(timeRuleEntry.content, /2880/)
 })
 
-test('非线性时间结算回归：/时空/本轮经过分钟 上限放宽至 2880（1020 分钟跨夜跨时段不截断）且 3 个开场白 limits 一致', async () => {
+test('真实引擎按原始耗时跨夜和跨月结算，开场白暂存字段的 limits 保持兼容', async () => {
   // 1) 3 个开场白的初始变量与卡片内 <initvar> 均将 /时空/本轮经过分钟 上限设为 2880
   const expectedLimit = { min: 0, max: 2880, integer: true, clamp: true }
   assert.deepEqual(initialVariables.时空.$meta.limits.本轮经过分钟, expectedLimit)
@@ -1976,7 +1976,7 @@ test('非线性时间结算回归：/时空/本轮经过分钟 上限放宽至 2
   assert.equal(crossOvernight.state.时空.本轮经过分钟, 0)
   assert.equal(crossOvernight.state.生理周期.周期天数, 28)
 
-  // 3) 真实 MVU 结算引擎也放行 1020 分钟且正确 clamp 超过 2880 的值（如 3500 -> 2880，跨 2 天）
+  // 3) 真实 MVU 结算引擎按原始提议推进时间，暂存字段仍归零。
   const engineCtrl = makeEngineController()
   const mod = createMvuSettlementModule({
     model: { async run() { throw new Error('unused') } },
@@ -2009,13 +2009,29 @@ test('非线性时间结算回归：/时空/本轮经过分钟 上限放宽至 2
   assert.equal(settled1020.variables.stat_data.时空.时段, '午后')
   assert.equal(settled1020.variables.stat_data.时空.本轮经过分钟, 0)
 
-  const clampedOverMax = runControllerTurn({
-    baseline: nightBase,
-    llmOperations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 3500 }],
-    turn: 13,
+  const fastForward = await mod.resumeVariables({
+    operationId: 'op-payroll-fast-forward',
+    chatId: 'c-nonlinear-1020',
+    branchId: 'main',
+    basedOnRevision: 2,
+    sessionId: 's-nonlinear-1020',
+    turn: 4,
+    messageId: 4,
+    swipeId: 0,
+    storyText: '转眼已是第七十一天下午两点。',
+    currentVariables: settled1020.variables,
+    mvuControllers: [engineCtrl],
+    submission: {
+      operations: [{ op: 'replace', path: '/stat_data/时空/本轮经过分钟', value: 69 * 1440 }],
+    },
   })
-  assert.equal(clampedOverMax.state.时空.累计天数, 3, '超过 2880 分钟应限幅为 2880（恰好跨 2 天）')
-  assert.equal(clampedOverMax.state.时空.当前时间, '21:00')
+  assert.equal(fastForward.receipt.status, 'updated')
+  const updated = fastForward.variables.stat_data
+  assert.equal(updated.时空.累计天数, 71)
+  assert.equal(updated.时空.当前时间, '14:00')
+  assert.equal(updated.时空.本轮经过分钟, 0)
+  assert.equal(updated.经济.余额分, baseWithLimits.经济.余额分 + 4_500_000)
+  assert.deepEqual(updated.经济.工资.lastCredit, { turn: 4, firstMonth: 1, count: 3, calendar: 'gregorian' })
 })
 
 test('彻底移除 /记忆与扩展/最近事件 且保持旧存档向后兼容', () => {
@@ -2543,20 +2559,19 @@ test('第 4 号玄关开局独立识别，周五傍晚两人在场，保留陌�
   assert.equal(initialVariables.时空.累计天数, 1)
 })
 
-test('第 5、6 个经济测试开场沿用原有周五时空，旧开场顺序不变且空仓', () => {
+test('第 5、6 个开场沿用原有周五时空和序号，新局只有初始可用余额', () => {
   const card = buildMvuCard().data
   const greetings = card.alternate_greetings
   const init = i => JSON.parse(greetings[i].match(/<initvar>([\s\S]+?)<\/initvar>/)[1])
   assert.match(greetings[2], /^\[日程测试\]/)
-  assert.match(greetings[4], /点进股市。账户显示可用资金 ¥500,000.*全年开放，全天可交易/)
-  assert.doesNotMatch(greetings[4], /模拟钱包|虚构股市|炒股游戏/)
+  assert.match(greetings[4], /午饭前的厨房/)
   const primary = JSON.parse(card.character_book.entries[0].content)
   for (const stat of [primary, ...greetings.map((_, i) => init(i))]) {
     assert.equal(stat.经济.余额分, 50_000_000)
     assert.equal(stat.经济.交易, undefined)
   }
   assert.equal(detectLinweiOpeningPreset({ text: '[炒币测试] 午饭前的五百块' }), 'friday-schedule')
-  for (const [i, original, title, clock] of [[3,2,'[打工测试]','17:50'],[4,1,'[炒股测试]','11:35']]) {
+  for (const [i, original, title, clock] of [[3,2,'[日程测试]','17:50'],[4,1,'[合租日常]','11:35']]) {
     assert.ok(greetings[i].startsWith(title))
     const stat = init(i)
     assert.deepEqual(stat, init(original))

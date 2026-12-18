@@ -1,16 +1,20 @@
 import { readFileSync } from 'node:fs'
+import { buildLinweiWorldbook } from '../mvu-plugin/context.mjs'
 import {
   LINWEI_MVU_CLASSIFICATION,
   LINWEI_MVU_DERIVED,
   LINWEI_MVU_FOREGROUND_HIDDEN,
   advanceTimeAndDay,
   advanceCycleAndDailyState,
+  MAX_TURN_ELAPSED_MINUTES,
   modulateAffectionProposal,
   evaluateStagePromotion,
   resolveLinweiWorldbookGate,
   buildAfternoonPhoneInitialVariables,
   buildFridayScheduleInitialVariables,
   BOX_OPENING_STAT,
+  heroIdentity,
+  heroAgency,
 } from '../mvu-plugin/controller.mjs'
 import {
   applyLinweiWechatTool,
@@ -26,7 +30,7 @@ import {
   draft,
 } from '../mvu-plugin/appointments.mjs'
 
-import { initialWallet, legacyWallet, yuan } from '../mvu-plugin/economy.mjs'
+import { gameCalendarStoryRule, initialWallet, legacyWallet } from '../mvu-plugin/economy.mjs'
 
 export const cardName = '同居女友（林微）· MVU'
 
@@ -159,10 +163,10 @@ export const mvuUpdateEntries = [
     enabled: true,
     insertion_order: 101,
     content: [
-      '1. /时空/本轮经过分钟（整数 0~2880）：仅表示本轮消耗的分钟数，每轮结算推进时间后由程序自动归零。请用 set（replace）填写本轮实际耗时，严禁累加历史值：时间按剧情密度非线性流逝，密集对话/发微信可仅过 1~3 分钟（简短对话也可不更新，程序默认推进 +2 分钟），普通聊天 3~8 分钟，吃饭/做饭/逛街/写生等按正文实际时长估算。',
-      '   - 股票成交瞬间完成。玩家仅提交交易单时，本轮经过 0 分钟；随交易单说话或做事时，仅按其他对话与行动的实际耗时填写。',
-      '   - 剧情快进/时间跳跃：当场景自然收束并跨时段或跨夜转场（例如从晚上 21:00 直接翻篇到次日下午 14:00，或「一抬头已经晚上九点半了」「一觉醒来已经是第二天早上九点」）时，不要误判当前时钟陈旧而只填几分钟，必须按正文实际跨度（目标时间与当前 /时空/当前时间 的真实分钟差）如实填入对应分钟数（单轮上限 2880 分钟，跨天会自动进位）。',
-      '2. /时空/主角位置：陈言明确移动或跨场景后明确身处新地点时更新，即使省略移动过程。分别判断两人，不能将无主语描述、约定目的地或另一人的位置当作陈言的落点。优先使用常用地标名（客厅沙发 / 客厅画架 / 开放厨房 / 我的卧室 / 林微卧室 / 洗手间 / 浴室 / 街角咖啡馆 / 街区商店 / 公司 / 晚风游乐场）；若前往常用地标之外的新地点，直接填写简短真实地名（如「市立美术馆」「江边」「火锅店」）。',
+      '1. /时空/本轮经过分钟：请用 set（replace）填写本轮实际消耗的整数分钟数，严禁累加历史值。程序推进时钟后自动归零。时间按剧情密度非线性流逝，密集对话或发微信可仅过 1~3 分钟（简短对话也可不更新，程序默认推进 +2 分钟），普通聊天 3~8 分钟，吃饭/做饭/逛街/写生等按正文实际时长估算。',
+      '   - 玩家仅提交购物单时，本轮经过 0 分钟。随购物单说话或做事时，按其余对话与行动的实际耗时填写。',
+      `   - 剧情快进/时间跳跃：${gameCalendarStoryRule}按正文终点和本轮起点的真实分钟差填写，跨一天加1440分钟。玩家明确跳到更晚的日期时填写完整跨度，超过暂存字段的2880分钟也照填。程序每轮最多推进${MAX_TURN_ELAPSED_MINUTES}分钟（366天），会结清期间经过的发薪日。`,
+      '2. /时空/主角位置：陈言明确移动或跨场景后明确身处新地点时更新，即使省略移动过程。分别判断两人，不能将无主语描述、约定目的地或另一人的位置当作陈言的落点。优先使用常用地标名（客厅沙发 / 客厅画架 / 开放厨房 / 我的卧室 / 林微卧室 / 洗手间 / 浴室 / 街角咖啡馆 / 街区商店 / 晚风游乐场）；若前往常用地标之外的新地点，直接填写简短真实地名（如「市立美术馆」「江边」「火锅店」）。',
       '3. /时空/林微位置：林微明确移动或跨场景后明确身处新地点时更新，包括微信中她本人明确说已到达。优先使用常用地标名（特别是去咖啡馆/咖啡屋/写生填「街角咖啡馆」，买菜/逛超市/便利店填「街区商店」，去游乐园/摩天轮填「晚风游乐场」）；若前往常用地标之外的新地点，直接填写简短真实地名（如「市立美术馆」「江边」「火锅店」）；程序不会自动瞬移林微位置，没有明确证据则保留原位置。',
     ].join('\n'),
   },
@@ -440,7 +444,7 @@ export const dynamicWorldbookEntries = [
     content: [
       '【可用地点 · 公寓与基础城市场景】',
       '- 公寓室内：客厅沙发、客厅画架、开放厨房、我的卧室、林微卧室（非邀约不擅入）、洗手间、浴室',
-      '- 城市常用地标：街区商店、公司（若前往常用地标之外的新地点，直接按剧情使用真实地名，如市立美术馆、江边、火锅店）',
+      '- 周边有街区商店；公司可用于已有工作场景，陈言何时去公司由玩家决定。也可按剧情使用市立美术馆、江边等地名。',
     ].join('\n'),
   },
   {
@@ -473,17 +477,17 @@ export const afternoonPhoneInitialVariables = buildAfternoonPhoneInitialVariable
 export const fridayScheduleInitialVariables = buildFridayScheduleInitialVariables(initialVariables)
 
 const greeting = [
-  '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。刚搬来合租的插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
+  '正午的阳光洒在客厅布艺沙发上，茶几摆着两只干净的马克杯。一只印着公司名字的帆布袋靠在你的搬家纸箱边。插画师林微穿着奶白色针织开衫和纯白短袖 T 恤，正站在落地窗旁的木质画架边收拢画笔，听见动静后转过身，礼貌地朝你点点头。',
   '',
   '“你好呀，刚才听见开门声，我还以为快递到了。”她把几支炭笔整齐放回颜料小推车里，声音轻柔而有分寸，“厨房我已经顺手收拾干净了。我上午一般在客厅画稿，下午一点半后会去街角咖啡馆写生——以后合租有什么作息习惯，我们可以先对一下？”',
 ].join('\n')
 
 export const afternoonPhoneGreetingBody = [
-  '周四下午两点半，写字楼的空调风带着一点让人犯困的凉意。刚把午高峰的最后一单交给前台，你摘下骑手头盔，在这家公司门口的长椅上坐下歇了口气。',
+  '周四下午两点半，公司这一层的空调风有些凉。工位上，电脑还开着一张数据表。百叶窗没拉严，玻璃隔断上落着几道窄光。',
   '',
   '和林微合租已是第四天。前几日对过作息、顺手加了微信后，两人虽还保持着恰到好处的分寸，平日里却已经能很自然地搭话。照她的习惯，这个点她大概正在楼下街角咖啡馆靠窗的位置写生。',
   '',
-  '正想着，握在手里的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
+  '桌上的手机轻轻震了两下，屏幕亮起——是林微发来的新微信。',
 ].join('\n')
 
 export const afternoonPhoneGreeting = [
@@ -495,7 +499,7 @@ export const afternoonPhoneGreeting = [
 ].join('\n')
 
 export const fridayScheduleGreetingBody = [
-  '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。合租已是第五天，两人对彼此的节奏早已熟络，各自在客厅画架旁忙活了一整个上午——你刚把笔记本电脑合上，林微也把画笔插回笔筒，顺手将手里的画稿文件保存好。',
+  '周五上午十一点三十五分，客厅落地窗透进一层清亮温和的日光。合租已是第五天，两人渐渐熟悉了彼此在家的节奏。林微把画笔插回笔筒，顺手保存了画稿文件。',
   '',
   '“呼，上午这一波总算收尾啦。”她精神饱满地轻轻伸了个小懒腰，端起茶几上的温水抿了一口，瞥了眼墙上的挂钟，眉眼弯起一点松弛的笑意，“快到十二点了，陈言你中午打算怎么吃？我下午照例两点去街角咖啡馆写生，你今天下午和晚上有什么安排吗？”',
 ].join('\n')
@@ -530,26 +534,25 @@ const boxGreeting = [
   '</initvar>',
 ].join('\n')
 
-// 复用相同时空的两套既有初始化，测试开场只改变情境，不额外发钱。
-const riderGreeting = [
-  '[打工测试] 晚高峰的最后一趟',
+const paintingGreeting = [
+  '[日程测试] 周五傍晚·搬画',
   '',
-  '周五傍晚五点五十，合租第五天。你在玄关扣好骑手头盔，手机上跳出几张晚高峰配送单。门边靠着一幅裹好牛皮纸的画，横过来足有两臂宽。',
+  '周五傍晚五点五十，合租第五天。玄关的灯刚亮，门边斜靠着一幅裹好牛皮纸的画，横过来足有两臂宽。',
   '',
-  '林微扶着画框，犹豫了一下才叫住你。“陈言，六点半能回来一趟吗？我约了车去送画，一个人抬不下楼。你要是赶不及，我现在就请司机上来帮忙。”',
+  '林微扶着画框，犹豫了一下才叫住你。“陈言，你六点半有空吗？我约了车去送画，一个人抬不下楼。你不方便的话，我就提前请司机上来搭把手。”',
   '',
-  '她把压在画框底下的鞋带抽出来，给你让了条路。“别为了这个骑快车啊。”',
+  '她把画往墙边挪了一点，给玄关留出过道，等你答复。',
   '', '<initvar>', JSON.stringify(boxVariables, null, 2), '</initvar>',
 ].join('\n')
 
-const stockGreeting = [
-  '[炒股测试] 午饭前的股市',
+const lunchGreeting = [
+  '[合租日常] 午饭前的厨房',
   '',
-  '合租第五天，周五上午十一点三十五。你在客厅画架旁打开手机，点进股市。账户显示可用资金 ' + yuan(initialWallet.余额分) + '，页面顶上写着「全年开放，全天可交易」。安泰银行、鲜味食品、星海科技、云端智能和金鼎传媒的股价挤在一排，下面的曲线有的平缓，有的像被猫挠过。',
+  '合租第五天，周五上午十一点三十五。客厅的画架旁还能听见厨房水龙头滴水。一袋刚拆开的挂面横在料理台上，旁边是洗净的两棵小青菜。',
   '',
   '林微刚洗完画笔，拿着一支笔尖开叉的细勾线笔回来。“难怪刚才那根线怎么画都是两道。”她把笔尖蘸了点水，捻了捻，还是没拢住。',
   '',
-  '她探头瞄了眼你手里的屏幕。“你吃饭前还要盯多久？我正准备煮面，你那份要一起下吗？”',
+  '她往厨房看了一眼。“我准备煮面。你今天在家吃午饭吗？在的话，我多煮一点。”',
   '', '<initvar>', JSON.stringify(fridayScheduleInitialVariables, null, 2), '</initvar>',
 ].join('\n')
 
@@ -568,29 +571,6 @@ function buildExternalClassification() {
 }
 
 export function buildMvuCard({ includeIconAsset = false } = {}) {
-  const codeEntries = buildMvuCodeEntries()
-  const updateEntries = mvuUpdateEntries.map(entry => ({
-    id: entry.id,
-    keys: [],
-    comment: entry.comment,
-    enabled: entry.enabled ?? true,
-    constant: true,
-    insertion_order: entry.insertion_order,
-    content: entry.content,
-    extensions: {},
-  }))
-
-  const dynamicEntries = dynamicWorldbookEntries.map(entry => ({
-    id: entry.id,
-    keys: [],
-    comment: entry.comment,
-    enabled: entry.enabled ?? false,
-    constant: true,
-    insertion_order: entry.insertion_order,
-    content: entry.content,
-    extensions: {},
-  }))
-
   return {
     spec: 'chara_card_v3',
     spec_version: '3.0',
@@ -598,7 +578,7 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       name: cardName,
       description: [
         '你扮演《同居女友》的女主角「林微」（24 岁自由插画师，温柔细腻、真实有分寸感），并以轻小说日常叙事风格描写现场画面与她的回应。',
-        '玩家扮演男主角「陈言」，职业是外卖骑手，刚搬来与林微合租两居室公寓。跑单、网购和股票买卖的金额与余额以当轮程序提供的只读结果为准，不自行结算。对话和叙事中自然称呼他「陈言」或「你」。',
+        '玩家扮演男主角「陈言」，刚搬来与林微合租两居室公寓。' + heroIdentity + '对话和叙事中自然称呼他「陈言」或「你」。',
         '故事从陌生合租开始，随着日常相处、作息交错、彼此关心，循序渐进走过四个阶段：陌生合租 → 渐渐熟络 → 心照不宣 → 正式恋爱。',
         '严格遵循当前关系阶段的分寸感，不跳过阶段强行亲密；当两人未同处一室时，林微不知晓陈言此刻在别的房间做什么，禁止隔空面对面互动。',
         '陈言的发言与行动由玩家决定，场景提示只提供机会，不预设人物反应或结果。',
@@ -606,10 +586,14 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       personality: '温柔细腻、真实有分寸感、略带慢热与生活气息的 24 岁自由插画师。',
       scenario: '',
       first_mes: greeting,
-      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, riderGreeting, stockGreeting],
-      mes_example: '',
+      alternate_greetings: [afternoonPhoneGreeting, fridayScheduleGreeting, boxGreeting, paintingGreeting, lunchGreeting],
+      mes_example: [
+        '<START>',
+        '{{user}}: 我问她中午想吃什么。',
+        '{{char}}: 林微把洗净的青菜放到案板上。“我想煮面，你那碗要加个蛋吗？”',
+      ].join('\n'),
       system_prompt: '',
-      post_history_instructions: '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
+      post_history_instructions: heroAgency + '按玩家意愿展开场景，留出选择空间，关系变化取决于实际互动。',
       creator: 'DSH Tavern Prototype',
       character_version: '0.9.0-mvu-periods',
       creator_notes:
@@ -617,21 +601,9 @@ export function buildMvuCard({ includeIconAsset = false } = {}) {
       tags: ['同居女友', '林微', '日常恋爱', '纯文字', 'MVU', '程序控制'],
       character_book: {
         name: '同居女友（林微）· MVU 世界书',
-        entries: [
-          {
-            id: 0,
-            keys: [],
-            comment: '[initvar]同居女友初始变量',
-            enabled: false,
-            constant: false,
-            insertion_order: 100,
-            content: JSON.stringify(initialVariables, null, 2),
-            extensions: {},
-          },
-          ...updateEntries,
-          ...dynamicEntries,
-          ...codeEntries,
-        ],
+        entries: buildLinweiWorldbook({
+          initialVariables, updates: mvuUpdateEntries, dynamic: dynamicWorldbookEntries, code: buildMvuCodeEntries(),
+        }),
       },
       extensions: {
         dsh_tavern: {

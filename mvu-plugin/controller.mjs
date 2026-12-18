@@ -1,7 +1,10 @@
 // 《同居女友（林微）》纯文字 MVU 轻量程序控制模块（Single Source of Truth）
 // 本文件同时作为运行期插件逻辑与 [mvu_code] 只读世界书条目的唯一源码来源。
 
-import { walletAfter, inventoryAfter } from './economy.mjs'
+import { walletAfter, inventoryAfter, settlePayroll } from './economy.mjs'
+
+export const heroIdentity = '陈言是一家大公司的普通白领，做数据分析。'
+export const heroAgency = '陈言说什么、去哪里和做什么由玩家决定。职业是生活背景，未得到玩家确认时不替他自述职业，也不安排通勤、加班或工作任务。旧剧情里的职业以当时记录为准，续写采用当前设定，避免主动沿用旧职业或引出投资情节。'
 
 export const WEEKDAYS = Object.freeze(['周一', '周二', '周三', '周四', '周五', '周六', '周日'])
 export const VALID_SCENE_LOCATIONS = Object.freeze([
@@ -38,7 +41,8 @@ export const STAGE_CONFIG = Object.freeze({
 })
 
 export const DEFAULT_TURN_MINUTES = 2
-export const MAX_TURN_ELAPSED_MINUTES = 2880
+export const MAX_TURN_ELAPSED_MINUTES = 366 * 1440
+const STORED_ELAPSED_MINUTES_LIMIT = 2880
 export const INITIAL_CYCLE_DAY = 27
 export const SINGLE_TURN_AFFECTION_MIN = -8
 export const SINGLE_TURN_AFFECTION_MAX = 3
@@ -578,8 +582,8 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
 
   const src = String(rawText || text || '')
   if (src.trim()) {
-    if (src.includes('[打工测试] 晚高峰的最后一趟')) return OPENING_PRESET_BOX
-    if (/\[炒[股币]测试\] 午饭前的(?:股市|五百块)/.test(src)) return OPENING_PRESET_FRIDAY_SCHEDULE
+    if (src.includes('[日程测试] 周五傍晚·搬画') || src.includes('[打工测试] 晚高峰的最后一趟')) return OPENING_PRESET_BOX
+    if (src.includes('[合租日常] 午饭前的厨房') || /\[炒[股币]测试\] 午饭前的(?:股市|五百块)/.test(src)) return OPENING_PRESET_FRIDAY_SCHEDULE
     if (src.includes('[日程测试] 周五傍晚·玄关的纸箱')) return OPENING_PRESET_BOX
     const hasDay4Afternoon = /(?:合租(?:已是)?第四天|第四天|第\s*4\s*天|周四下午|14:30)/.test(src)
     const hasOffice = /(?:公司工位|工位|写字楼|公司)/.test(src)
@@ -629,7 +633,7 @@ export function detectLinweiOpeningPreset({ openingId, greetingIndex, swipeId, t
 /**
  * [第 2 号备选开场白「午后手机开局」初始 MVU 变量构造器]
  * 以默认 initialVariables 为模板深拷贝，完整保留全部 $meta.limits / classification / visibility，
- * 并将时空、生理周期、关系与门控干净对齐到「第 4 天 · 周四 14:30 · 分处两地（公司 vs 街角咖啡馆）」。
+ * 对齐「第 4 天 · 周四 14:30 · 陈言在公司、林微在街角咖啡馆」的时空、生理周期、关系与门控。
  */
 export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
   const next = structuredClone(baseInitialVariables)
@@ -672,7 +676,7 @@ export function buildAfternoonPhoneInitialVariables(baseInitialVariables) {
 /**
  * [第 3 号备选开场白「周五 11:35 · 时空日程约定测试」初始 MVU 变量构造器]
  * 对齐第 5 天・周五 11:35，非经期卵泡期（第 10 天、精力充沛，与周五 14:00 咖啡馆写生完全自洽），
- * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁刚收尾上午画稿与工作，
+ * 已合租几天、好感度 28（阶段 2「渐渐熟络」），两人在客厅画架旁，临近午饭时间，
  * 所有派生字段（星期/时段/在场状态/生理周期/阶段上限等）均与 DAG 严格自洽。
  */
 export function buildFridayScheduleInitialVariables(baseInitialVariables) {
@@ -779,7 +783,7 @@ export function normalizeLocationOperations({ operations = [] } = {}) {
  * 并附带 codeDeltas['/时空/本轮经过分钟'] = 0（向引擎声明该路径允许归零回落而不触发 no-effect）：
  * 1) tick 消费完后归零时，auditMvuSettlement 不会因 0 -> 0 报错；
  * 2) 同批其他字段触发 segmented: true 分段回滚时，本条合法耗时仍留在 kept 中绝不蒸发；
- * 3) 依然从虚拟基线 0 解析并限幅 [0, 2880]，杜绝脏存档滚雪球。
+ * 3) 暂存字段沿用旧卡上限 2880，tick 直接从宿主提供的原始提议计算实际跨度，支持长时间快进。
  */
 export function normalizeElapsedMinutesOperations({ baseline, state, operations = [], toolOperations = [] } = {}) {
   if (!Array.isArray(operations) || !operations.some(op => normalizePointer(op?.path) === '/时空/本轮经过分钟')) {
@@ -811,7 +815,7 @@ export function normalizeElapsedMinutesOperations({ baseline, state, operations 
   nonElapsedOps.splice(insertPos, 0, {
     op: 'replace',
     path: '/stat_data/时空/本轮经过分钟',
-    value: elapsedMinutes,
+    value: Math.min(STORED_ELAPSED_MINUTES_LIMIT, elapsedMinutes),
   })
   return {
     operations: nonElapsedOps,
@@ -857,24 +861,15 @@ export function createLinweiMvuController() {
       const signals = []
 
       // 唯一可信入口是宿主绑定本轮的行为记录；从前态重算，重生成不叠加。
-      const receipt = ctx.playerAction?.data?.economy
-      const delivery = receipt?.kind === 'delivery'
+      const action = ctx.playerAction?.data?.economy
+      const receipt = ['trade', 'shop', 'gift'].includes(action?.kind) ? action : null
       const orderOnly = ['trade', 'shop'].includes(receipt?.kind) && !ctx.playerAction.message?.trim()
-      let timeRes
-      if (delivery) {
-        timeRes = {
-          nextTime: receipt.endTime,
-          nextDay: receipt.endDay,
-          daysAdded: receipt.endDay - ctx.baseline.时空.累计天数,
-        }
-        set['/时空/主角位置'] = receipt.destination
-        ctx = { ...ctx, state: { ...ctx.state, 时空: { ...ctx.state.时空, 主角位置: receipt.destination } } }
-      } else if (orderOnly) {
-        timeRes = { nextTime: ctx.baseline.时空.当前时间, nextDay: ctx.baseline.时空.累计天数, daysAdded: 0 }
-      } else {
-        timeRes = advanceTimeAndDay(ctx)
-      }
-      const wallet = walletAfter(ctx.baseline, receipt, timeRes.nextDay)
+      const timeRes = orderOnly
+        ? { nextTime: ctx.baseline.时空.当前时间, nextDay: ctx.baseline.时空.累计天数, daysAdded: 0 }
+        : advanceTimeAndDay(ctx)
+      const wallet = walletAfter(ctx.baseline, receipt)
+      const baselineDay = Math.max(1, Math.floor(Number(ctx.baseline.时空.累计天数) || 1))
+      settlePayroll(wallet, baselineDay, Number(timeRes.nextDay) || baselineDay, ctx.turn)
       // 仅消费本轮操作。非空提议直接清空会被宿主判作 no-effect，保留轮次标记至下一轮。
       const proposal = path => [...(ctx.toolOperations || []), ...(ctx.llmOperations || [])]
         .findLast(op => normalizePointer(op.path) === path && typeof op.value === 'string')?.value

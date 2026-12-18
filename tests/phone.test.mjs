@@ -767,8 +767,13 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   let nextGenerateImpl = async params => {
     generateCalls.push(params)
     // 模拟宿主 generateCandidates 内部同步/异步触发 candidateSection，验证不会与 phone:candidates 锁死锁
-    const sec = candidateSections.get('linwei-phone-recent')
-    const secText = sec ? await sec.text({ gameId: params.gameId, turn: 2 }) : ''
+    const sec = candidateSections.get('linwei-choice-context')
+    const secText = sec ? await sec.text({
+      gameId: params.gameId, turn: 2, source: 'background',
+      settledReply: { textVersion: 'v2', variables: {
+        stat_data: { 时空: { 累计天数: 2, 星期: '周二', 当前时间: '18:25', 主角位置: '公司楼下' } },
+      } },
+    }) : ''
     assert.ok(secText.includes('刚出地铁口'), 'generateCandidates 执行期间 candidateSection 应能正常读取手机状态不死锁')
     return {
       ok: true,
@@ -800,7 +805,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
         localHandles.set(name, fn)
       },
       async getTurnState() {
-        return { turn: 2, textVersion: 'v2' }
+        return { turn: 2, textVersion: 'v2', settled: true }
       },
       async getTurn({ turn }) {
         return {
@@ -886,7 +891,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   for (const [k, v] of mounted.candidateSections) candidateSections.set(k, v)
 
   assert.ok(handles.has('linwei-mvu-controller/phone:candidates'), '应注册 phone:candidates handler')
-  assert.ok(candidateSections.has('linwei-phone-recent'), '应注册 linwei-phone-recent candidateSection')
+  assert.ok(candidateSections.has('linwei-choice-context'), '应注册 linwei-choice-context candidateSection')
 
   const okRes = await handles.get('linwei-mvu-controller/phone:candidates')({ gameId, count: 3 })
   assert.equal(okRes.ok, true)
@@ -923,7 +928,7 @@ test('随身手机微信候选项：phone:candidates 透传微信 guidance + tra
   assert.ok(unsupportedRes.error.includes('不支持'))
 
   // 7. 无微信消息的新局：candidateSection 返回空字符串
-  const emptySecText = await candidateSections.get('linwei-phone-recent').text({ gameId: 'game-no-wechat', turn: 1 })
+  const emptySecText = await candidateSections.get('linwei-choice-context').text({ gameId: 'game-no-wechat', turn: 1 })
   assert.equal(emptySecText, '')
 
   // 8. client.js 语法、候选项按钮 / 悬浮胶囊类名，以及跨重挂载缓存 & 生成/展开收起/重新生成状态机校验
@@ -1237,7 +1242,7 @@ test('随身手机就地内嵌卡片：开头/中段锚点、流式 publishStrea
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
@@ -1517,7 +1522,7 @@ test('随身手机开场白自动对齐：第 1 号保持空微信原初始态�
       tools.set(def.name, def)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionEntry = def
+      if (def.name === 'linwei-turn-context') turnSectionEntry = def
     },
     handle(name, fn) {
       handlers.set(name, fn)
@@ -1826,7 +1831,7 @@ test('前台工具支持 sender: "player"（陈言微信/照片/朋友圈、同�
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     on(event, fn) {
       events.set(event, fn)
@@ -2133,7 +2138,7 @@ test('回归：重生成 Turn 6 时 turnSection(turn=7, storyTurn=6) + onTimelin
       handlers.set(name, fn)
     },
     turnSection(def) {
-      if (def.name === 'linwei-phone-inbox') turnSectionFn = def.text
+      if (def.name === 'linwei-turn-context') turnSectionFn = def.text
     },
     onTimelineChanged(fn) {
       const prev = timelineChangedFn
@@ -2462,7 +2467,7 @@ test('随身手机宿主集成（纯正文投影）：多轮收发、重生成�
       tools,
       handlers,
       runTurnSection: async payload => {
-        const sec = turnSections.find(s => s.name === 'linwei-phone-inbox')
+        const sec = turnSections.find(s => s.name === 'linwei-turn-context')
         return sec ? sec.text(payload) : ''
       },
       triggerTurnSettled: async payload => {
@@ -2706,7 +2711,7 @@ test('回归（chat-mxq5d9no-5loiyy 真实场景复现）：热推改开场白�
       tools,
       handlers,
       runTurnSection: async payload => {
-        const sec = turnSections.find(s => s.name === 'linwei-phone-inbox')
+        const sec = turnSections.find(s => s.name === 'linwei-turn-context')
         return sec ? sec.text(payload) : ''
       },
       triggerTurnSettled: async payload => {
@@ -2783,7 +2788,7 @@ test('位置结算只读取本局当前版本的玩家输入和成功微信，�
     async list() { return [] },
     async publishState() {},
   } })
-  const start = input => hooks.get('linwei-phone-inbox').text({ gameId, turn: 6, storyTurn: 5, input })
+  const start = input => hooks.get('linwei-turn-context').text({ gameId, turn: 6, storyTurn: 5, input })
   const send = async args => JSON.parse(await hooks.get('phone_wechat').execute(args, { gameId }))
   const section = overrides => hooks.get('linwei-location').text({ gameId, turn: 5, textVersion: head.textVersion, ...overrides })
   const input = '我刚在卧室醒来，还没出门。明天想去书店。'

@@ -295,7 +295,7 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
           ? h('div', { className: 'lw-homescreen' },
               h('div', { className: 'lw-lock-clock' },
                 h('div', { className: 'lw-lock-time' }, clockShort),
-                h('div', { className: 'lw-lock-date' }, `第${context.day || 1}天 · ${context.weekday || '周一'} · 林微${status.label}`)),
+                h('div', { className: 'lw-lock-date' }, `${gameDateLabel(context.day || 1)} · ${context.weekday || '周一'} · 林微${status.label}`)),
               h('div', { className: 'lw-app-grid' },
                 h('button', { type: 'button', className: 'lw-app-icon-btn', onClick: () => setApp('wechat') },
                   h('span', { className: 'lw-app-tile is-wx' }, '💬'),
@@ -395,17 +395,46 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
 }
 
 const statusTabGroups = [
-  { id: 'status', label: '状态', tabs: [['overview', '概览'], ['space', '时空作息'], ['relation', '关系周期']] },
-  { id: 'daily', label: '日常', tabs: [['memory', '日程穿搭'], ['phone', '微信'], ['gift', '物品']] },
-  { id: 'economy', label: '经济', tabs: [['work', '打工'], ['shop', '网购'], ['trade', '股市']] },
+  { id: 'linwei', label: '林微' },
+  { id: 'hero', label: '陈言', tabs: [['shop', '网购'], ['gift', '物品']] },
+  { id: 'relationship', label: '关系' },
+  { id: 'agenda', label: '日程' },
+  { id: 'phone', label: '微信' },
 ]
+
+const legacyStatusPages = new Map([
+  ['overview', ['relationship', 'relationship']],
+  ['memory', ['agenda', 'agenda']],
+  ['space', ['relationship', 'relationship']],
+  ['relation', ['relationship', 'relationship']],
+  ['agenda', ['agenda', 'agenda']],
+  ['phone', ['phone', 'phone']],
+  ['gift', ['hero', 'gift']],
+  ['work', ['hero', 'shop']],
+  ['delivery', ['hero', 'shop']],
+  ['shop', ['hero', 'shop']],
+  ['trade', ['hero', 'shop']],
+])
+
+function resolveStatusPage(group, tabs) {
+  const selected = tabs[group]
+  if (group === 'relationship' && (selected === 'agenda' || selected === 'phone')) {
+    return legacyStatusPages.get(selected)
+  }
+  const current = statusTabGroups.find(item => item.id === group)
+  if (current) {
+    return [group, current.tabs?.some(([id]) => id === selected) ? selected : current.tabs?.[0][0] || group]
+  }
+  const formerDefault = { status: 'overview', daily: 'memory', economy: 'shop' }
+  return legacyStatusPages.get(selected) || legacyStatusPages.get(group) || legacyStatusPages.get(formerDefault[group]) || ['linwei', 'linwei']
+}
 
 function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const economyDrafts = useRef({})
-  const [groupId, setGroupId] = useState('status')
+  const [activeGroup, setActiveGroup] = useState('linwei')
   const [selectedTabs, setSelectedTabs] = useState({})
+  const [groupId, tab] = resolveStatusPage(activeGroup, selectedTabs)
   const group = statusTabGroups.find(item => item.id === groupId)
-  const tab = selectedTabs[groupId] || group.tabs[0][0]
   const [payload, setPayload] = useState(null)
   const [apptPayload, setApptPayload] = useState(null)
   const [turnBusy, setTurnBusy] = useState(false)
@@ -472,8 +501,7 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
 
   const draftKey = JSON.stringify([gameId, payload?.turn, payload?.textVersion])
   if (economyDrafts.current.key !== draftKey) {
-    const market = economyDrafts.current.gameId === gameId ? economyDrafts.current.market : {}
-    economyDrafts.current = { key: draftKey, gameId, market }
+    economyDrafts.current = { key: draftKey }
   }
   if (!gameId) return null
 
@@ -492,9 +520,8 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const day = str(ts.累计天数, '1')
   const weekday = str(ts.星期, '周一')
   const clock = str(ts.当前时间, '12:00')
-  const slot = str(ts.时段, '午后')
-  const heroLoc = str(ts.主角位置, '客厅画架')
-  const linweiLoc = str(ts.林微位置, '客厅画架')
+  const heroLoc = str(ts.主角位置)
+  const linweiLoc = str(ts.林微位置)
   const presence = str(ts.林微在场状态 || sch.林微在场状态, ts.是否同处一室 === false ? '各自独处' : '同处一室')
   const stageIdx = Number(rel.阶段索引) || 1
   const stageName = str(rel.关系阶段, '陌生合租')
@@ -511,12 +538,19 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       ? apptPayload.allAppointments.filter(item => item && item.status === 'completed')
       : []
   const tasks = getStageTasks(stageIdx, rel.当前阶段任务, day)
-  const doneCount = tasks.filter(x => x.done).length
 
   const phone = payload?.phone || { messages: [], moments: [], unreadFromLinwei: 0 }
   const context = payload?.context || { day: Number(day) || 1, weekday, clock, gameTime: `第${day}天 ${clock}`, presence }
   const isLatest = payload ? payload.isLatest !== false : true
   const unread = phone.unreadFromLinwei || 0
+  const overview = renderStatusOverview({
+    clock: str(ts.当前时间),
+    date: [ts.累计天数 != null ? gameDateLabel(Number(day)) : '', ts.星期].filter(Boolean).join(' · '),
+    slot: ts.时段,
+    heroLoc, linweiLoc,
+    aff: rel.好感度 == null ? null : aff,
+    cap: rel.阶段好感上限 == null ? null : cap,
+  })
 
   if (!isLatest && !histOpen) {
     return h('div', { className: 'lw-panel-root' },
@@ -525,38 +559,73 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
         className: 'lw-hist-bar',
         onClick: () => setHistOpen(true),
       },
-        h('span', null, `第 ${day} 天 ${clock} · 阶段 ${stageIdx}/4 ${stageName} · ♥ ${aff}/${cap}`),
-        h('span', null, '展开历史状态 ▾')))
+        overview,
+        h('span', { className: 'lw-hist-expand' }, '展开历史状态 ▾')))
   }
 
-  const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
-  const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
-  const quietSensation = !sensation || sensation === '平稳'
   const unreadBadge = unread > 0 ? h('span', { className: 'lw-tab-dot', 'aria-label': `${unread} 条未读微信` }, String(unread)) : null
+  const selectGroup = id => {
+    if ((activeGroup !== groupId && group.tabs) || (id === 'relationship' && selectedTabs.relationship)) {
+      setSelectedTabs(previous => {
+        const next = { ...previous }
+        if (activeGroup !== groupId && group.tabs) next[groupId] = tab
+        if (id === 'relationship') delete next.relationship
+        return next
+      })
+    }
+    setActiveGroup(id)
+  }
+  const selectTab = id => {
+    setSelectedTabs(previous => ({ ...previous, [groupId]: id }))
+    setActiveGroup(groupId)
+  }
+  const tabButton = ([id, label]) => h('button', {
+    key: id,
+    type: 'button',
+    role: 'tab',
+    'aria-selected': tab === id,
+    className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+    onClick: () => selectTab(id),
+  }, label)
+
+  let content
+  if (groupId === 'linwei') {
+    content = renderLinweiTab({ outfit: ext.当前衣着简述, cyclePhase, cycleDay, sensation })
+  } else if (groupId === 'hero') {
+    content = ts.当前时间
+      ? h(EconomyTab, {
+          key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
+          cache: economyDrafts.current,
+          ui, gameId, payload, kind: tab, isLatest, turnBusy,
+        })
+      : h('div', { role: 'status' }, '等待本局时空初始化…')
+  } else if (tab === 'agenda') {
+    content = renderAgendaTab({ scenes, pendingAppointments, completedAppointments,
+      heroRoutine: apptPayload?.heroRoutine, paydays: apptPayload?.paydays })
+  } else if (tab === 'phone') {
+    content = h(SlenderPhone, {
+      ui,
+      gameId,
+      phone,
+      context,
+      isLatest,
+      turn: payload?.turn ?? turn ?? 0,
+      textVersion: payload?.textVersion || '',
+      onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
+        ...(prev || {}),
+        phone: nextPhone,
+        context: nextCtx || context,
+      })),
+    })
+  } else {
+    content = renderRelationshipTab({
+      slot: ts.时段, heroLoc, linweiLoc, presence, stageIdx, stageName, aff, cap, tasks,
+    })
+  }
 
   return h('div', { className: 'lw-panel-root' },
     h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '林微状态与微信' },
-      // Header
-      h('div', { className: 'lw-hero' },
-        h('div', { className: 'lw-clock-col' },
-          h('div', { className: 'lw-clock-row' },
-            h('span', { className: 'lw-clock' }, clock),
-            h('span', { className: 'lw-date-meta' }, `第 ${day} 天 · ${weekday}`),
-            h('span', { className: 'lw-pill lw-pill-violet' }, slot)),
-          h('div', { className: 'lw-pill-row' },
-            h('span', { className: `lw-pill ${presCls}` }, presence),
-            h('span', { className: `lw-pill${cycCls}` }, `${cyclePhase} · 第 ${cycleDay}/28 天`))),
-        h('div', { className: 'lw-rel-col' },
-          h('div', { className: 'lw-rel-top' },
-            h('span', { className: 'lw-pill lw-pill-rose' }, `阶段 ${stageIdx}/4 · ${stageName}`)),
-          h('div', null,
-            h('div', { className: 'lw-aff-meta' },
-              h('span', null, '♥ 好感度'),
-              h('span', { className: 'lw-aff-val' }, `${aff} / ${cap}${aff >= cap && cap < 100 ? '（已达上限）' : ''}`)),
-            h('div', { className: 'lw-bar-track' },
-              h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
-              cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
-
+      overview,
       h('div', { className: 'lw-tabs' },
         h('div', { className: 'lw-tabs-primary', role: 'group', 'aria-label': '林微面板分类' },
           statusTabGroups.map(({ id, label }) => h('button', {
@@ -564,69 +633,14 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
             type: 'button',
             'aria-pressed': groupId === id,
             className: 'lw-tab-btn' + (groupId === id ? ' active' : ''),
-            onClick: () => setGroupId(id),
-          }, label, id === 'daily' && groupId !== 'daily' ? unreadBadge : null))),
-        h('div', { className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label },
-          group.tabs.map(([id, label]) => h('button', {
-            key: id,
-            type: 'button',
-            role: 'tab',
-            'aria-selected': tab === id,
-            className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
-            onClick: () => setSelectedTabs(previous => ({ ...previous, [groupId]: id })),
-          }, label, id === 'phone' ? unreadBadge : null)))),
-
-      // Tab Panes
-      h('div', { className: 'lw-body' },
-        tab === 'overview'
-          ? renderOverviewTab({
-              ext,
-              day,
-              clock,
-              heroLoc,
-              linweiLoc,
-              presence,
-              tasks,
-              doneCount,
-              pendingAppointments, scenes,
-              completedAppointments,
-            })
-          : tab === 'space'
-            ? renderSpaceTab({
-                day,
-                clock,
-                heroLoc,
-                linweiLoc,
-                presence,
-                pendingAppointments, scenes,
-                completedAppointments,
-              })
-            : tab === 'relation'
-              ? renderRelationTab({ stageIdx, cap, tasks, cyclePhase, cycleDay, sensation, quietSensation })
-              : tab === 'memory'
-                ? renderMemoryTab({ day, clock, ext, pendingAppointments, scenes, completedAppointments })
-                : ['work', 'shop', 'trade', 'gift'].includes(tab)
-                  ? data.时空?.当前时间
-                    ? h(EconomyTab, {
-                        key: [gameId, payload.turn, payload.textVersion, day, clock, tab].join('/'),
-                        cache: economyDrafts.current, pendingAppointments,
-                        ui, gameId, payload, kind: tab === 'work' ? 'delivery' : tab, isLatest, turnBusy,
-                      })
-                    : h('div', { role: 'status' }, '等待本局时空初始化…')
-                  : h(SlenderPhone, {
-                    ui,
-                    gameId,
-                    phone,
-                    context,
-                    isLatest,
-                    turn: payload?.turn ?? turn ?? 0,
-                    textVersion: payload?.textVersion || '',
-                    onUpdate: (nextPhone, nextCtx) => setPayload(prev => ({
-                      ...(prev || {}),
-                      phone: nextPhone,
-                      context: nextCtx || context,
-                    })),
-                  }))))
+            onClick: () => selectGroup(id),
+          }, label, id === 'phone' ? unreadBadge : null))),
+        groupId === 'hero' && ts.当前时间 && renderWalletSummary(data.经济 || legacyWallet),
+        group.tabs && h('div', {
+          className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label,
+          style: { '--lw-tab-count': group.tabs.length },
+        }, group.tabs.map(tabButton))),
+      h('div', { className: 'lw-body' }, content)))
 }
 
 function createLinweiClientPlugin() {
@@ -673,8 +687,7 @@ function createLinweiClientPlugin() {
       AppointmentList,
       scheduleDays,
       renderScheduleItemRow,
-      renderSpaceTab,
-      renderMemoryTab,
+      renderLinweiTab,
       UnifiedStatusBar,
       EconomyTab,
       SlenderPhone,

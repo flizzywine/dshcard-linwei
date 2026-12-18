@@ -1,10 +1,10 @@
-import { market, marketSeed } from './market.mjs'
 // 《同居女友（林微）》随身手机模块（纯正文投影架构 · Single Source of Truth）
 // - 正文（当前对话分支的 transcript + 附着于各楼层的 inline media）是微信与朋友圈的唯一数据源；
 // - 右侧随身手机 UI 是当前分支的实时只读投影视图：重生成、回退、切版本、分叉、热推均天然 100% 一致；
 // - 玩家从手机 UI 发出的微信/朋友圈一律直接送入主对话正文，由前台 AI 结合当前剧情与时间自然决定林微是否立即回复或稍后再回；
 // - 仅持久化极简 UI 偏好（0 Token 点赞、已读红点消除、随手拍相册），不维护任何离线滞留队列或平行快照树。
 
+import { wechatCandidateRequest } from "./context.mjs"
 import {
   resolvePresenceStatus,
   detectLinweiOpeningPreset,
@@ -688,6 +688,10 @@ function buildNaturalPlayerSyncGuide() {
  * 2. 有未读消息/未看朋友圈时追加提醒，由前台 AI 结合当前剧情与时间自行决定是否回复；
  * 3. 普通轮次满 3 轮冷却且各自独处/生活节点时轻柔注入自主互动提示；其余 0 Token 静默。
  */
+function unreadPlayerMessages(state) {
+  return state.messages.filter(msg => msg.sender === "chenyan" && msg.status === "unread")
+}
+
 export function buildPhoneTurnReminder(
   currentState,
   ctxInfo = extractLinweiPhoneContext(null),
@@ -857,11 +861,12 @@ export function buildWechatCandidateGuidance(phoneState, context, count = 3) {
   return lines.join('\n')
 }
 
-export function buildPhoneCandidateSection(phoneState, context) {
+export function buildPhoneCandidateSection(phoneState, context, { alreadyShown = [] } = {}) {
   const state = sanitizePhoneState(phoneState)
   if (!state.messages.length) return ''
   const ctxInfo = context || extractLinweiPhoneContext(null)
-  const recentLines = formatWechatHistoryLines(state.messages, state.unreadFromLinwei, 3)
+  const recent = state.messages.slice(-3).filter(msg => !alreadyShown.includes(msg.id))
+  const recentLines = formatWechatHistoryLines(recent, state.unreadFromLinwei, 3)
   if (!recentLines.length) return ''
   const unreadHint =
     state.unreadFromLinwei > 0 ? `（林微有 ${state.unreadFromLinwei} 条未读微信）` : ''
@@ -1980,80 +1985,59 @@ export function registerLinweiPhoneModule(ctx) {
   }
 
   // 2. 动态上下文提醒（手机互动模式二选一 + 未读提醒 + 3 轮冷却主动互动提示；其余 0 Token 静默）
-  if (typeof tavern.turnSection === "function") {
-    tavern.settlementSection?.({
-      name: 'linwei-location',
-      async text({ gameId, turn, textVersion }) {
-        if (!gameId || !textVersion || turn < 2) return ''
-        return withGameLock(gameId, async () => {
-          const active = activeTurns.get(gameId)
-          const meta = turnInputMeta.get(gameId)
-          if (!active?.fromTurnSection || active.targetTurn !== turn || meta?.turn !== turn) return ''
-          const head = await readTurnHead(gameId)
-          if (head.turn !== turn || head.textVersion !== textVersion) return ''
-          if (active.settlementVersion && active.settlementVersion !== textVersion) return ''
-          active.settlementVersion = textVersion
-          return buildLocationEvidence(meta.input, active.toolMedia)
-        })
-      },
-    })
-    tavern.turnSection({
-      name: "linwei-phone-inbox",
-      position: "after",
-      async text({ gameId, turn, storyTurn, input }) {
-        if (!gameId) return ""
-        return withGameLock(gameId, async () => {
-          const head = await readTurnHead(gameId)
-          const activeTurn = resolveActiveTurn({ storyTurn, turn, headTurn: head.turn })
-          const trimmed = String(input || "").trim()
-          const parsedAction = parsePlayerPhoneInput(trimmed)
-          const isPhoneTurn =
-            Boolean(parsedAction) || trimmed.startsWith("[手机微信]") || trimmed.startsWith("[手机朋友圈]")
-          const context = await readCurrentContext(gameId, activeTurn)
-
-          // 为本轮（新生成或重生成）重置干净的内存临时缓冲，严格从 1..activeTurn-1 正文投影起步
-          await clearStreamingMediaSafe(gameId, activeTurn)
-          const buffer = {
-            baseTurn: Math.max(0, activeTurn - 1),
-            targetTurn: activeTurn,
-            stagedAtTurn: head.turn,
-            stagedAtKey: head.textVersion || null,
-            fromTurnSection: true,
-            userAction: parsedAction || null,
-            toolMedia: [],
-          }
-          activeTurns.set(gameId, buffer)
-
-          const { state: turnStartState } = await projectPhoneState(gameId, {
-            turnOverride: Math.max(0, activeTurn - 1),
-            explicitActiveBuffer: buffer,
-          })
-
-          turnInputMeta.set(gameId, { turn: activeTurn, isPhoneTurn, input: trimmed })
-          await publishPhone(gameId, turnStartState, context, "turn-start", activeTurn)
-          return buildPhoneTurnReminder(turnStartState, context, input, activeTurn)
-        })
-      },
+  async function settlementEvidence({ gameId, turn, textVersion }) {
+    if (!gameId || !textVersion || turn < 2) return ""
+    return withGameLock(gameId, async () => {
+      const active = activeTurns.get(gameId)
+      const meta = turnInputMeta.get(gameId)
+      if (!active?.fromTurnSection || active.targetTurn !== turn || meta?.turn !== turn) return ""
+      const head = await readTurnHead(gameId)
+      if (head.turn !== turn || head.textVersion !== textVersion) return ""
+      if (active.settlementVersion && active.settlementVersion !== textVersion) return ""
+      active.settlementVersion = textVersion
+      return buildLocationEvidence(meta.input, active.toolMedia)
     })
   }
 
-  // 2.5 主对话原生候选项的极简微信参考（无微信时 0 Token 返回空字符串）
-  if (typeof tavern.candidateSection === "function") {
-    try {
-      tavern.candidateSection({
-        name: "linwei-phone-recent",
-        async text({ gameId, turn } = {}) {
-          if (!gameId) return ""
-          return withGameLock(gameId, async () => {
-            const requestedTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : null
-            const { state, head } = await projectPhoneState(gameId, { turnOverride: requestedTurn })
-            if (!state?.messages?.length) return ""
-            const context = await readCurrentContext(gameId, requestedTurn || head.turn)
-            return buildPhoneCandidateSection(state, context)
-          })
-        },
+  async function beginTurn({ gameId, activeTurn, baseTurn, head, stat, input, foregroundCandidates }) {
+    return withGameLock(gameId, async () => {
+      const trimmed = String(input || "").trim()
+      const parsedAction = parsePlayerPhoneInput(trimmed)
+      const isPhoneTurn =
+        Boolean(parsedAction) || trimmed.startsWith("[手机微信]") || trimmed.startsWith("[手机朋友圈]")
+      const context = extractLinweiPhoneContext(stat ?? await readOpeningFallback(gameId))
+
+      // 新写和重写都从轮初分支投影，当前玩家动作只放在本轮缓冲。
+      await clearStreamingMediaSafe(gameId, activeTurn)
+      const buffer = {
+        baseTurn,
+        targetTurn: activeTurn,
+        stagedAtTurn: head.turn,
+        stagedAtKey: head.textVersion || null,
+        fromTurnSection: true,
+        userAction: parsedAction || null,
+        toolMedia: [],
+      }
+      activeTurns.set(gameId, buffer)
+      const { state } = await projectPhoneState(gameId, {
+        turnOverride: baseTurn,
+        explicitActiveBuffer: buffer,
       })
-    } catch {}
+      turnInputMeta.set(gameId, { turn: activeTurn, isPhoneTurn, input: trimmed })
+      await publishPhone(gameId, state, context, "turn-start", activeTurn)
+      const body = buildPhoneTurnReminder(state, context, input, activeTurn)
+      const candidate = foregroundCandidates ? buildPhoneCandidateSection(state, context, {
+        alreadyShown: unreadPlayerMessages(state).slice(-6).map(msg => msg.id),
+      }) : ""
+      return { body, candidate }
+    })
+  }
+
+  function candidateReference({ gameId, turn, stat }) {
+    return withGameLock(gameId, async () => {
+      const { state } = await projectPhoneState(gameId, { turnOverride: turn, excludeActiveBuffer: true })
+      return buildPhoneCandidateSection(state, extractLinweiPhoneContext(stat))
+    })
   }
 
   // 3. 时间线回退 / 重生成 / 切版本 / 结算同步
@@ -2113,7 +2097,6 @@ export function registerLinweiPhoneModule(ctx) {
     if (!gameId) return
     return withGameLock(gameId, async () => {
       const head = await readTurnHead(gameId)
-      await marketSeed({ readGameData, flushGameData }, gameId)
       const settledTurn = Number(turn) > 0 ? Math.floor(Number(turn)) : head.turn
       const resolvedTextVersion =
         normalizeTextVersion(textVersion) || (head.turn === settledTurn ? head.textVersion : null)
@@ -2201,7 +2184,6 @@ export function registerLinweiPhoneModule(ctx) {
           phone: state,
           context,
           ...(head.turn === 1 && resolvedTurn === 1 && !variables ? { openingPending: true } : {}),
-          quotes: statData?.时空?.当前时间 ? market(statData, await marketSeed({ readGameData, flushGameData }, gameId), true) : [],
           statData,
           turn: resolvedTurn || head.turn,
           latestTurn: head.turn,
@@ -2281,13 +2263,9 @@ export function registerLinweiPhoneModule(ctx) {
           const ctxInfo = await readCurrentContext(gameId, loaded.head.turn)
           return { state: loaded.state, context: ctxInfo }
         })
-        const guidance = buildWechatCandidateGuidance(state, context, targetCount)
-        const raw = await tavern.generateCandidates({
-          gameId,
-          guidance,
-          count: targetCount,
-          transient: true,
-        })
+        const raw = await tavern.generateCandidates(wechatCandidateRequest({
+          gameId, count: targetCount, guidance: buildWechatCandidateGuidance(state, context, targetCount),
+        }))
         const candidates = sanitizeWechatCandidates(raw?.candidates || raw?.choices, targetCount)
         if (!candidates.length) {
           return { ok: false, error: "未能生成有效的微信候选项，请稍后重试" }
@@ -2420,4 +2398,6 @@ export function registerLinweiPhoneModule(ctx) {
       })
     })
   }
+
+  return { beginTurn, candidateReference, settlementEvidence }
 }

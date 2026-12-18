@@ -243,17 +243,20 @@ function renderPhoneWechatView({
                         album.length === 0
                           ? h('div', { className: 'lw-empty', style: { margin: '2px 0', padding: '10px 8px' } }, '相册还是空的，点右上角「+ 拍一张」留住眼前画面吧。')
                           : h('div', { className: 'lw-album-grid' },
-                              album.map(item => h('button', {
-                                key: item.id,
-                                type: 'button',
-                                title: item.location ? `${item.location} · ${item.time}` : item.time,
-                                className: 'lw-album-item' + (selectedAlbumId === item.id ? ' is-selected' : ''),
-                                onClick: () => setSelectedAlbumId(prev => (prev === item.id ? '' : item.id)),
-                              },
-                                h('div', { className: 'lw-album-thumb' }, item.caption),
-                                h('div', { className: 'lw-album-meta' },
-                                  h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
-                                  h('span', null, item.time))))),
+                              album.map(item => {
+                                const time = displayGameTime(item.time)
+                                return h('button', {
+                                  key: item.id,
+                                  type: 'button',
+                                  title: [item.location, time].filter(Boolean).join(' · '),
+                                  className: 'lw-album-item' + (selectedAlbumId === item.id ? ' is-selected' : ''),
+                                  onClick: () => setSelectedAlbumId(prev => (prev === item.id ? '' : item.id)),
+                                },
+                                  h('div', { className: 'lw-album-thumb' }, item.caption),
+                                  h('div', { className: 'lw-album-meta' },
+                                    h('span', { className: 'lw-album-src' }, item.source === 'linwei' ? '微' : '我'),
+                                    h('span', null, time)))
+                              })),
                         selectedAlbumItem
                           ? h('div', { className: 'lw-album-bar' },
                               h('button', {
