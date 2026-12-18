@@ -291,7 +291,7 @@ test('随手拍回车只预览，重拍保留配文，取消不发送，确认�
 
 test('经济页签本地取消不发送，余额不足拦截，提交防双击且失败重试复用请求号', async () => {
   let mod, cursor = 0
-  const hooks = [], buttons = [], fields = [], calls = []
+  const hooks = [], buttons = [], fields = [], calls = [], staged = []
   const react = {
     createElement(type, props, ...children) {
       if (type === 'button') buttons.push({ ...props, text: children[0] })
@@ -314,11 +314,17 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   const props = {
     gameId: 'one', kind: 'shop', isLatest: true, cache: {},
     payload: { turn: 1, textVersion: 'abc', statData: { 时空: { 当前时间: '12:00', 累计天数: 1 } } },
-    ui: { async submitAction(input) {
-      calls.push(input)
-      if (calls.length === 1) throw Error('网络中断')
-      return { ok: true }
-    } },
+    ui: {
+      async submitAction(input) {
+        calls.push(input)
+        if (calls.length === 1) throw Error('网络中断')
+        return { ok: true }
+      },
+      stageAction(input) {
+        staged.push(input)
+        return true
+      },
+    },
   }
   const render = () => {
     cursor = buttons.length = fields.length = 0
@@ -364,31 +370,38 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   button('30日').onClick()
   button('卖出').onClick()
   button('全卖').onClick()
-  assert.ok(button('确认卖出安泰银行').disabled)
+  assert.ok(button('将卖出单加入输入框').disabled)
   button('买入').onClick()
   fill('买入预算', '100')
   assert.equal(field('交易股数').value, '0.83')
   props.payload.quotes[0].price = 12100
   assert.equal(field('买入预算').value, '')
-  assert.ok(button('确认买入安泰银行').disabled)
+  assert.ok(button('将买入单加入输入框').disabled)
   props.payload.quotes[0].price = 12000
   fill('买入预算', '500.01')
-  assert.ok(button('确认买入安泰银行').disabled)
+  assert.ok(button('将买入单加入输入框').disabled)
   fill('交易股数', '0.01')
   assert.equal(field('买入预算').value, '1.20')
   fill('买入预算', '.01')
-  assert.ok(button('确认买入安泰银行').disabled)
+  assert.ok(button('将买入单加入输入框').disabled)
   button('全部').onClick()
   assert.equal(field('买入预算').value, '499.20')
   assert.equal(button('全部')['aria-pressed'], true)
   hooks.length = 0 // 切页后同一版本保留股数与金额
   assert.equal(field('交易股数').value, '4.16')
   assert.equal(calls.length, 3)
-  const buy = button('确认买入安泰银行').onClick
-  await Promise.all([buy(), buy()])
-  assert.equal(calls.length, 4)
-  assert.equal(calls[3].payload.lots, 41600)
-  assert.equal(calls[3].payload.price, 12000)
+  assert.equal(staged.length, 0)
+  const stage = props.ui.stageAction
+  delete props.ui.stageAction
+  assert.equal(button('将买入单加入输入框').disabled, true)
+  props.ui.stageAction = stage
+  await button('将买入单加入输入框').onClick()
+  await button('将买入单加入输入框').onClick()
+  assert.equal(calls.length, 3) // 股票从输入框发送，持仓面板不调用 submitAction
+  assert.equal(staged[0].requestId, staged[1].requestId)
+  assert.equal(staged[0].payload.lots, 41600)
+  assert.equal(staged[0].payload.price, 12000)
+  assert.match(staged[0].label, /安泰银行 · 4\.16 股 × ¥120 · 实付 ¥499\.20/)
 
   // 旧记录只有名称，打开面板应定位到原来的编号，保留万分位。
   hooks.length = 0
@@ -400,13 +413,14 @@ test('经济页签本地取消不发送，余额不足拦截，提交防双击�
   button('卖出').onClick()
   fill('目标到账', '1')
   assert.equal(Number(field('交易股数').value) > 0, true)
-  assert.equal(button('确认卖出金鼎传媒').disabled, false)
+  assert.equal(button('将卖出单加入输入框').disabled, false)
   fill('交易股数', '36.7086')
-  assert.ok(button('确认卖出金鼎传媒').disabled)
+  assert.ok(button('将卖出单加入输入框').disabled)
   button('全卖').onClick()
   assert.equal(field('交易股数').value, '36.7085')
-  await button('确认卖出金鼎传媒').onClick()
-  assert.equal(calls[4].payload.coin, 4)
-  assert.equal(calls[4].payload.lots, 367085)
+  await button('将卖出单加入输入框').onClick()
+  assert.equal(calls.length, 3)
+  assert.equal(staged[2].payload.coin, 4)
+  assert.equal(staged[2].payload.lots, 367085)
   assert.equal(book.records[0].name, '跳糖')
 })

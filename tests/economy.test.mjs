@@ -269,6 +269,7 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   const clear = sell(30,{clearDust:true})
   assert.match(clear.prompt,/到账 ¥0/)
   assert.match(clear.prompt,/成交后持有 0 股，已清仓。/)
+  assert.match(clear.prompt,/本次卖出已实现亏损 ¥0\.01/)
   assert.match(clear.prompt,/本次操作 1 分钟.*持有时长未提供/)
   const after = tick(baseline,clear).set['/经济']
   assert.equal(after.余额分,28782)

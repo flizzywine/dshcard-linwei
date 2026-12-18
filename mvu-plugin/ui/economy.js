@@ -65,7 +65,8 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   } catch (err) {
     warning = err.message
   }
-  const locked = turnBusy || !isLatest || !!status || !ui.submitAction
+  const canAct = trading ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
+  const locked = turnBusy || !isLatest || !!status || !canAct
   const button = (label, onClick, options = {}) => h('button', {
     type: 'button', onClick, disabled: locked, ...options,
   }, label)
@@ -83,20 +84,30 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
   const confirm = async () => {
     if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
     pending.current = true
-    setStatus('正在提交…')
+    setStatus(trading ? '正在加入…' : '正在提交…')
     setError('')
     try {
       const key = JSON.stringify(draft)
       if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
       cache.requests ||= {}
       cache.requests[kind] = request.current
-      const result = await ui.submitAction({
+      const action = {
         gameId, name: economyAction, requestId: request.current.id,
         payload: {
           ...draft, turn: payload.turn, textVersion: payload.textVersion || null,
           day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
         },
-      })
+      }
+      if (trading) {
+        const label = (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
+          ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
+          (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
+        if (!ui.stageAction({ ...action, label })) throw Error('交易单未加入输入框')
+        pending.current = false
+        setStatus('')
+        return
+      }
+      const result = await ui.submitAction(action)
       if (!result?.ok) throw Error('提交未确认，请检查正文')
       setStatus('已提交，等待结算')
     } catch (err) {
@@ -187,9 +198,9 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
           h('strong', null, quote ? yuan(Math.abs(quote.delta)) : '—')),
         quote && row('成交后余额 ' + yuan(quote.balance), '余 ' + units(quote.position.lots) + ' 股 · ' + quote.minutes + ' 分钟'),
         draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
-        ((input && error) || warning || (!buy && !heldLots)) &&
-          h('div', { role: 'alert' }, (input && error) || warning || '暂无可卖持仓'),
-        button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
+        (!canAct || (input && error) || warning || (!buy && !heldLots)) &&
+          h('div', { role: 'alert' }, !canAct ? '更新酒馆后可将交易加入输入框' : (input && error) || warning || '暂无可卖持仓'),
+        button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '将零到账清仓加入输入框' : '将' + (buy?'买入':'卖出') + '单加入输入框'), confirm,
           { className: 'lw-confirm', disabled: locked || !quote })),
       row(selected.name, selected.profile),
       group(['分时','近7日','30日'], range, setRange),

@@ -15,8 +15,14 @@ export function tradeReceiptPaths({ data }) {
     tradeBookPath + '/positions/' + receipt.coin + '/lots']
 }
 
-function parseTradeChange(change) {
-  try { return JSON.parse(change?.after) } catch { return null }
+function parseTradeValue(value) {
+  try { return JSON.parse(value) } catch { return null }
+}
+
+function realizedSaleProfit(delta, costBefore, costAfter) {
+  if (![delta, costBefore, costAfter].every(Number.isSafeInteger) || costAfter < 0 || costBefore < costAfter) return null
+  const profit = delta - (costBefore - costAfter)
+  return Number.isSafeInteger(profit) ? profit : null
 }
 
 export function summarizeTradeReceipt({ changes, playerAction }) {
@@ -24,8 +30,8 @@ export function summarizeTradeReceipt({ changes, playerAction }) {
   const coveredPaths = [...byPath.keys()].filter(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/'))
   if (!coveredPaths.some(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/records'))) return null
   const values = playerAction?.name === economyAction ? playerAction.values : null
-  const addedBook = parseTradeChange(byPath.get(tradeBookPath))
-  const addedRecord = parseTradeChange(byPath.get(latestTradePath))
+  const addedBook = parseTradeValue(byPath.get(tradeBookPath)?.after)
+  const addedRecord = parseTradeValue(byPath.get(latestTradePath)?.after)
   const trade = values ? Object.fromEntries(tradeFields.map(field => [field, values[latestTradePath + '/' + field]]))
     : addedBook?.records?.[0] || addedRecord
   if (!trade || typeof trade.name !== 'string' || !trade.name || !['buy','sell'].includes(trade.side) ||
@@ -36,7 +42,7 @@ export function summarizeTradeReceipt({ changes, playerAction }) {
   const lines = [(selling ? '卖出' : '买入') + trade.name + ' ' + units(trade.lots) + ' 股',
     '每股 ' + money(trade.price), (selling ? '到账 ' : '实付 ') + money(Math.abs(trade.delta))]
   const balance = byPath.get(tradeBalancePath)
-  const balanceAfter = values?.[tradeBalancePath] ?? parseTradeChange(balance)
+  const balanceAfter = values?.[tradeBalancePath] ?? parseTradeValue(balance?.after)
   if (Number.isSafeInteger(balanceAfter) && balance) {
     lines.push('余额 ' + money(balanceAfter))
     coveredPaths.push(tradeBalancePath)
@@ -44,15 +50,12 @@ export function summarizeTradeReceipt({ changes, playerAction }) {
 
   const positionPath = Number.isInteger(trade.coin) ? tradeBookPath + '/positions/' + trade.coin
     : Object.keys(values || {}).find(path => path.startsWith(tradeBookPath + '/positions/') && path.endsWith('/lots'))?.slice(0, -5)
-  const remaining = values?.[positionPath + '/lots'] ?? parseTradeChange(byPath.get(positionPath + '/lots'))
+  const remaining = values?.[positionPath + '/lots'] ?? parseTradeValue(byPath.get(positionPath + '/lots')?.after)
     ?? addedBook?.positions?.[trade.coin]?.lots
   if (Number.isSafeInteger(remaining)) lines.push(remaining ? '持仓 ' + units(remaining) + ' 股' : '已清仓')
   const cost = byPath.get(positionPath + '/cost')
-  if (selling && /^\d+$/.test(cost?.before) && /^\d+$/.test(cost?.after)) {
-    const removedCost = Number(cost.before) - Number(cost.after)
-    if (Number.isSafeInteger(removedCost) && removedCost >= 0)
-      lines.push('本次盈亏 ' + money(trade.delta - removedCost))
-  }
+  const profit = selling ? realizedSaleProfit(trade.delta, parseTradeValue(cost?.before), parseTradeValue(cost?.after)) : null
+  if (profit !== null) lines.push('本次盈亏 ' + money(profit))
   return { text: lines.join(' · '), coveredPaths }
 }
 export const products = [
@@ -163,14 +166,16 @@ export function prepareEconomy({ payload, state, quotes }) {
     const text = '我以每股' + yuan(trade.price) + direction + units(trade.lots) + '股' + trade.name + '。'
     const profile = quotes[receipt.coin].profile
     const remaining = units(receipt.position.lots)
+    const profit = buy ? null : realizedSaleProfit(delta, stat.经济?.交易?.positions?.[trade.coin]?.cost, receipt.position.cost)
     const prompt = [
       '【股票已成交，只读】' + direction + ' ' + trade.name,
       '成交股数 ' + units(trade.lots) + ' 股，每股成交价 ' + yuan(trade.price) + '。',
       (buy ? '实付 ' : '到账 ') + yuan(Math.abs(delta)) + '，账户现金 ' + yuan(balance - delta) + ' → ' + yuan(balance) + '。',
       '成交后持有 ' + remaining + ' 股' + (receipt.position.lots ? '。' : '，已清仓。'),
+      profit !== null && '本次卖出已实现' + (profit < 0 ? '亏损 ' : '收益 ') + yuan(Math.abs(profit)) + '。',
       '成交在第' + trade.day + '天 ' + trade.clock + '，本次操作 ' + minutes + ' 分钟，结束在第' + endDay + '天 ' + endTime + '。持有时长未提供。',
       profile && '公司业务 ' + profile.split(' · ')[0] + '。',
-      '接着写陈言眼前的场景。角色可以略过数字，只回应自己看见或获知的事。需要写成交数字时按上方单位和余额前后值写，部分资金买入不要写成全仓。操作分钟只描述这次操作，勿用来推算持有时间。以结束时刻收笔，行情和账目由程序处理。',
+      '承接玩家随这笔交易说的话或做的事，再延续眼前场景。角色可以略过数字，只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额和盈亏，部分资金买入不要写成全仓。操作分钟只描述本次操作。以结束时刻收笔，行情和账目由程序处理。',
     ].filter(Boolean).join('\n')
     return { text, data: { economy: receipt }, prompt }
   }

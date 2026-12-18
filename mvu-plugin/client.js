@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = '578906457ab3'
+    const CLIENT_REVISION = '30a6a338b235'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -26,8 +26,14 @@ window.__ModuleLoader__.load({
         tradeBookPath + '/positions/' + receipt.coin + '/lots']
     }
 
-    function parseTradeChange(change) {
-      try { return JSON.parse(change?.after) } catch { return null }
+    function parseTradeValue(value) {
+      try { return JSON.parse(value) } catch { return null }
+    }
+
+    function realizedSaleProfit(delta, costBefore, costAfter) {
+      if (![delta, costBefore, costAfter].every(Number.isSafeInteger) || costAfter < 0 || costBefore < costAfter) return null
+      const profit = delta - (costBefore - costAfter)
+      return Number.isSafeInteger(profit) ? profit : null
     }
 
     function summarizeTradeReceipt({ changes, playerAction }) {
@@ -35,8 +41,8 @@ window.__ModuleLoader__.load({
       const coveredPaths = [...byPath.keys()].filter(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/'))
       if (!coveredPaths.some(path => path === tradeBookPath || path.startsWith(tradeBookPath + '/records'))) return null
       const values = playerAction?.name === economyAction ? playerAction.values : null
-      const addedBook = parseTradeChange(byPath.get(tradeBookPath))
-      const addedRecord = parseTradeChange(byPath.get(latestTradePath))
+      const addedBook = parseTradeValue(byPath.get(tradeBookPath)?.after)
+      const addedRecord = parseTradeValue(byPath.get(latestTradePath)?.after)
       const trade = values ? Object.fromEntries(tradeFields.map(field => [field, values[latestTradePath + '/' + field]]))
         : addedBook?.records?.[0] || addedRecord
       if (!trade || typeof trade.name !== 'string' || !trade.name || !['buy','sell'].includes(trade.side) ||
@@ -47,7 +53,7 @@ window.__ModuleLoader__.load({
       const lines = [(selling ? '卖出' : '买入') + trade.name + ' ' + units(trade.lots) + ' 股',
         '每股 ' + money(trade.price), (selling ? '到账 ' : '实付 ') + money(Math.abs(trade.delta))]
       const balance = byPath.get(tradeBalancePath)
-      const balanceAfter = values?.[tradeBalancePath] ?? parseTradeChange(balance)
+      const balanceAfter = values?.[tradeBalancePath] ?? parseTradeValue(balance?.after)
       if (Number.isSafeInteger(balanceAfter) && balance) {
         lines.push('余额 ' + money(balanceAfter))
         coveredPaths.push(tradeBalancePath)
@@ -55,15 +61,12 @@ window.__ModuleLoader__.load({
 
       const positionPath = Number.isInteger(trade.coin) ? tradeBookPath + '/positions/' + trade.coin
         : Object.keys(values || {}).find(path => path.startsWith(tradeBookPath + '/positions/') && path.endsWith('/lots'))?.slice(0, -5)
-      const remaining = values?.[positionPath + '/lots'] ?? parseTradeChange(byPath.get(positionPath + '/lots'))
+      const remaining = values?.[positionPath + '/lots'] ?? parseTradeValue(byPath.get(positionPath + '/lots')?.after)
         ?? addedBook?.positions?.[trade.coin]?.lots
       if (Number.isSafeInteger(remaining)) lines.push(remaining ? '持仓 ' + units(remaining) + ' 股' : '已清仓')
       const cost = byPath.get(positionPath + '/cost')
-      if (selling && /^\d+$/.test(cost?.before) && /^\d+$/.test(cost?.after)) {
-        const removedCost = Number(cost.before) - Number(cost.after)
-        if (Number.isSafeInteger(removedCost) && removedCost >= 0)
-          lines.push('本次盈亏 ' + money(trade.delta - removedCost))
-      }
+      const profit = selling ? realizedSaleProfit(trade.delta, parseTradeValue(cost?.before), parseTradeValue(cost?.after)) : null
+      if (profit !== null) lines.push('本次盈亏 ' + money(profit))
       return { text: lines.join(' · '), coveredPaths }
     }
     const products = [
@@ -174,14 +177,16 @@ window.__ModuleLoader__.load({
         const text = '我以每股' + yuan(trade.price) + direction + units(trade.lots) + '股' + trade.name + '。'
         const profile = quotes[receipt.coin].profile
         const remaining = units(receipt.position.lots)
+        const profit = buy ? null : realizedSaleProfit(delta, stat.经济?.交易?.positions?.[trade.coin]?.cost, receipt.position.cost)
         const prompt = [
           '【股票已成交，只读】' + direction + ' ' + trade.name,
           '成交股数 ' + units(trade.lots) + ' 股，每股成交价 ' + yuan(trade.price) + '。',
           (buy ? '实付 ' : '到账 ') + yuan(Math.abs(delta)) + '，账户现金 ' + yuan(balance - delta) + ' → ' + yuan(balance) + '。',
           '成交后持有 ' + remaining + ' 股' + (receipt.position.lots ? '。' : '，已清仓。'),
+          profit !== null && '本次卖出已实现' + (profit < 0 ? '亏损 ' : '收益 ') + yuan(Math.abs(profit)) + '。',
           '成交在第' + trade.day + '天 ' + trade.clock + '，本次操作 ' + minutes + ' 分钟，结束在第' + endDay + '天 ' + endTime + '。持有时长未提供。',
           profile && '公司业务 ' + profile.split(' · ')[0] + '。',
-          '接着写陈言眼前的场景。角色可以略过数字，只回应自己看见或获知的事。需要写成交数字时按上方单位和余额前后值写，部分资金买入不要写成全仓。操作分钟只描述这次操作，勿用来推算持有时间。以结束时刻收笔，行情和账目由程序处理。',
+          '承接玩家随这笔交易说的话或做的事，再延续眼前场景。角色可以略过数字，只回应自己看见或获知的事。需要写数字时沿用上面的股数、金额和盈亏，部分资金买入不要写成全仓。操作分钟只描述本次操作。以结束时刻收笔，行情和账目由程序处理。',
         ].filter(Boolean).join('\n')
         return { text, data: { economy: receipt }, prompt }
       }
@@ -2636,7 +2641,8 @@ window.__ModuleLoader__.load({
       } catch (err) {
         warning = err.message
       }
-      const locked = turnBusy || !isLatest || !!status || !ui.submitAction
+      const canAct = trading ? typeof ui.stageAction === 'function' : typeof ui.submitAction === 'function'
+      const locked = turnBusy || !isLatest || !!status || !canAct
       const button = (label, onClick, options = {}) => h('button', {
         type: 'button', onClick, disabled: locked, ...options,
       }, label)
@@ -2654,20 +2660,30 @@ window.__ModuleLoader__.load({
       const confirm = async () => {
         if (pending.current || locked || !quote || (!quote.delta && !gifting && !draft.clearDust) || quote.balance < 0) return
         pending.current = true
-        setStatus('正在提交…')
+        setStatus(trading ? '正在加入…' : '正在提交…')
         setError('')
         try {
           const key = JSON.stringify(draft)
           if (request.current?.key !== key) request.current = { key, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') }
           cache.requests ||= {}
           cache.requests[kind] = request.current
-          const result = await ui.submitAction({
+          const action = {
             gameId, name: economyAction, requestId: request.current.id,
             payload: {
               ...draft, turn: payload.turn, textVersion: payload.textVersion || null,
               day: stat.时空.累计天数, clock: stat.时空.当前时间, balance: wallet.余额分,
             },
-          })
+          }
+          if (trading) {
+            const label = (draft.clearDust ? '零到账清仓 ' : buy ? '买入 ' : '卖出 ') + selected.name +
+              ' · ' + units(draft.lots) + ' 股 × ' + yuan(draft.price) + ' · ' +
+              (buy ? '实付 ' : '到账 ') + yuan(Math.abs(quote.delta))
+            if (!ui.stageAction({ ...action, label })) throw Error('交易单未加入输入框')
+            pending.current = false
+            setStatus('')
+            return
+          }
+          const result = await ui.submitAction(action)
           if (!result?.ok) throw Error('提交未确认，请检查正文')
           setStatus('已提交，等待结算')
         } catch (err) {
@@ -2758,9 +2774,9 @@ window.__ModuleLoader__.load({
               h('strong', null, quote ? yuan(Math.abs(quote.delta)) : '—')),
             quote && row('成交后余额 ' + yuan(quote.balance), '余 ' + units(quote.position.lots) + ' 股 · ' + quote.minutes + ' 分钟'),
             draft.clearDust && h('div', { role: 'alert' }, '整仓不足一分，清理后到账 ¥0，持仓归零'),
-            ((input && error) || warning || (!buy && !heldLots)) &&
-              h('div', { role: 'alert' }, (input && error) || warning || '暂无可卖持仓'),
-            button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '确认零到账清仓' : '确认' + (buy?'买入':'卖出') + selected.name), confirm,
+            (!canAct || (input && error) || warning || (!buy && !heldLots)) &&
+              h('div', { role: 'alert' }, !canAct ? '更新酒馆后可将交易加入输入框' : (input && error) || warning || '暂无可卖持仓'),
+            button(status || (turnBusy ? '等待本轮结算' : draft.clearDust ? '将零到账清仓加入输入框' : '将' + (buy?'买入':'卖出') + '单加入输入框'), confirm,
               { className: 'lw-confirm', disabled: locked || !quote })),
           row(selected.name, selected.profile),
           group(['分时','近7日','30日'], range, setRange),
