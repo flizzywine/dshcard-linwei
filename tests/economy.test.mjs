@@ -155,8 +155,9 @@ test('旧局交易锁价，拒绝过期、超支、超卖、非定点和零分�
     assert.throws(() => prepare(patch))
   const action = prepare({})
   assert.equal(action.text, '我以每股¥2.89买入73.41股金鼎传媒。')
-  assert.match(action.prompt, /股市全年开放，全天可交易/)
-  assert.match(action.prompt, /实付¥212.16，可用资金¥287.84/)
+  assert.match(action.prompt, /成交股数 73\.41 股，每股成交价 ¥2\.89/)
+  assert.match(action.prompt, /实付 ¥212\.16，账户现金 ¥500 → ¥287\.84/)
+  assert.match(action.prompt, /成交在第1天 23:59，本次操作 5 分钟，结束在第2天 00:04。持有时长未提供/)
   assert.doesNotMatch(action.prompt, /模拟|虚构|游戏|钱包|币|枚/)
   assert.equal(action.data.economy.trade.coin, 0)
   const result = tick(stat, action)
@@ -219,7 +220,8 @@ test('新局从五十万元按比例买入，成交提示和程序账本共用�
     quotes: [{ name:'安泰银行', price, open:price }],
   })
   assert.equal(action.data.economy.delta, -12_499_882)
-  assert.match(action.prompt, /实付¥124,998\.82，可用资金¥375,001\.18/)
+  assert.match(action.prompt, /实付 ¥124,998\.82，账户现金 ¥500,000 → ¥375,001\.18/)
+  assert.match(action.prompt, /部分资金买入不要写成全仓/)
   assert.equal(tick(stat, action).set['/经济'].余额分, 37_500_118)
 })
 
@@ -265,8 +267,9 @@ test('历史四位成交按凭据重放，拒绝制造尾仓，零到账仅允�
   assert.throws(() => sell(30), /确认/)
   assert.throws(() => sell(29,{clearDust:true}))
   const clear = sell(30,{clearDust:true})
-  assert.match(clear.prompt,/到账¥0/)
-  assert.match(clear.prompt,/该股已全部卖完，持仓为零。本次操作耗时1分钟，不代表持有时间/)
+  assert.match(clear.prompt,/到账 ¥0/)
+  assert.match(clear.prompt,/成交后持有 0 股，已清仓。/)
+  assert.match(clear.prompt,/本次操作 1 分钟.*持有时长未提供/)
   const after = tick(baseline,clear).set['/经济']
   assert.equal(after.余额分,28782)
   assert.deepEqual(after.交易.positions[0],{lots:0,cost:0})

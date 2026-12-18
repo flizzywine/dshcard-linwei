@@ -158,15 +158,21 @@ export function prepareEconomy({ payload, state, quotes }) {
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
     const receipt = quoteTrade(stat, payload, quotes)
     const { trade, delta, balance, endTime, endDay, minutes } = receipt
-    const text = '我以每股' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '股' + trade.name + '。'
+    const buy = trade.side === 'buy'
+    const direction = buy ? '买入' : '卖出'
+    const text = '我以每股' + yuan(trade.price) + direction + units(trade.lots) + '股' + trade.name + '。'
     const profile = quotes[receipt.coin].profile
-    return { text, data: { economy: receipt }, prompt: '【股票已成交，只读】' + text +
-      (profile ? trade.name + '：' + profile + '。' : '') +
-      '股市全年开放，全天可交易，支持小数股，下一轮可卖。' +
-      (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，可用资金' + yuan(balance) +
-      (receipt.position.lots ? '，持有该股' + units(receipt.position.lots) + '股。' : '，该股已全部卖完，持仓为零。') +
-      '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' +
-      '正文沿用陈言眼前的场景，可从手机上的成交提示写起，行情规则只在相关时自然带出。' }
+    const remaining = units(receipt.position.lots)
+    const prompt = [
+      '【股票已成交，只读】' + direction + ' ' + trade.name,
+      '成交股数 ' + units(trade.lots) + ' 股，每股成交价 ' + yuan(trade.price) + '。',
+      (buy ? '实付 ' : '到账 ') + yuan(Math.abs(delta)) + '，账户现金 ' + yuan(balance - delta) + ' → ' + yuan(balance) + '。',
+      '成交后持有 ' + remaining + ' 股' + (receipt.position.lots ? '。' : '，已清仓。'),
+      '成交在第' + trade.day + '天 ' + trade.clock + '，本次操作 ' + minutes + ' 分钟，结束在第' + endDay + '天 ' + endTime + '。持有时长未提供。',
+      profile && '公司业务 ' + profile.split(' · ')[0] + '。',
+      '接着写陈言眼前的场景。角色可以略过数字，只回应自己看见或获知的事。需要写成交数字时按上方单位和余额前后值写，部分资金买入不要写成全仓。操作分钟只描述这次操作，勿用来推算持有时间。以结束时刻收笔，行情和账目由程序处理。',
+    ].filter(Boolean).join('\n')
+    return { text, data: { economy: receipt }, prompt }
   }
   const receipt = quoteEconomy(stat, payload)
   const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt
