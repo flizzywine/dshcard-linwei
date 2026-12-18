@@ -123,10 +123,10 @@ function EconomyTab({ cache = {}, pendingAppointments = [], ui, gameId, payload,
     }
     return h('div', { className: 'lw-econ lw-market' },
       h('div', { className: 'lw-cash' },
-        h('div', null, '总资产', h('strong', null, yuan(value + wallet.余额分)), '可用 ' + yuan(wallet.余额分)),
+        h('div', null, '总资产', h('strong', null, yuan(value + wallet.余额分)), '可用资金 ' + yuan(wallet.余额分)),
         h('div', null, '持仓 ' + yuan(value), h('div', { style: tone(today) }, '今日 ' + yuan(today)),
           h('div', { style: tone(profit) }, '累计 ' + yuan(profit)))),
-      h('strong', null, '游戏虚构股市 · 全年24小时交易'),
+      h('strong', null, '全年开放 · 全天可交易'),
       row('小数股 · 次轮可卖', '较零点 · ' + stat.时空.当前时间),
       h('div', { className: 'lw-tickers' }, quotes.map(({ name, price, open }, i) =>
         button([name + (positions[i].lots ? ' •' : ''), h('strong', { key: 'p' }, yuan(price)), h('span', { key: 'd', style: tone(price-open) },

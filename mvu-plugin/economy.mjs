@@ -103,12 +103,15 @@ export function prepareEconomy({ payload, state, quotes }) {
     if (Object.keys(payload).some(key => !fields.includes(key))) throw Error('交易参数无效')
     const receipt = quoteTrade(stat, payload, quotes)
     const { trade, delta, balance, endTime, endDay, minutes } = receipt
-    const text = '我在游戏的虚构股市里，以每股' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '股' + trade.name + '。'
-    return { text, data: { economy: receipt }, prompt: '【虚构股票交易已成交，只读】' + text +
-      (quotes[receipt.coin].profile || '') + '。全年24小时交易，支持小数股，下一轮可卖。' +
-      (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，余额' + yuan(balance) +
+    const text = '我以每股' + yuan(trade.price) + (trade.side === 'buy' ? '买入' : '卖出') + units(trade.lots) + '股' + trade.name + '。'
+    const profile = quotes[receipt.coin].profile
+    return { text, data: { economy: receipt }, prompt: '【股票已成交，只读】' + text +
+      (profile ? trade.name + '：' + profile + '。' : '') +
+      '股市全年开放，全天可交易，支持小数股，下一轮可卖。' +
+      (trade.side === 'sell' ? '到账' : '实付') + yuan(Math.abs(delta)) + '，可用资金' + yuan(balance) +
       (receipt.position.lots ? '，持有该股' + units(receipt.position.lots) + '股。' : '，该股已全部卖完，持仓为零。') +
-      '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' }
+      '本次操作耗时' + minutes + '分钟，不代表持有时间。止于第' + endDay + '天' + endTime + '。程序已结算，不再推进时间、推算行情或修改账目。' +
+      '正文沿用陈言眼前的场景，可从手机上的成交提示写起，行情规则只在相关时自然带出。' }
   }
   const receipt = quoteEconomy(stat, payload)
   const { orders, items, minutes, delta, balance, endTime, endDay, destination } = receipt

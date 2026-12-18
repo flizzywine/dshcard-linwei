@@ -2547,6 +2547,8 @@ test('第 5、6 个经济测试开场沿用原有周五时空，旧开场顺序�
   const greetings = buildMvuCard().data.alternate_greetings
   const init = i => JSON.parse(greetings[i].match(/<initvar>([\s\S]+?)<\/initvar>/)[1])
   assert.match(greetings[2], /^\[日程测试\]/)
+  assert.match(greetings[4], /点进股市。可用资金还剩五百块.*全年开放，全天可交易/)
+  assert.doesNotMatch(greetings[4], /模拟钱包|虚构股市|炒股游戏/)
   for (const [i, original, title, clock] of [[3,2,'[打工测试]','17:50'],[4,1,'[炒股测试]','11:35']]) {
     assert.ok(greetings[i].startsWith(title))
     const stat = init(i)
