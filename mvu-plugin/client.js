@@ -1,13 +1,13 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // 由 build-mvu.mjs 按顺序拼装自 mvu-plugin/ui/（styles.js, helpers.js, status-tabs.js, phone-wechat.js, phone-moments.js, inline-cards.js, economy.js, entry.js）。
-// 《同居女友（林微）· MVU》右侧栏「酒馆状态」一体化 9 页签状态栏（概览 / 时空作息 / 关系周期 / 日程穿搭 / 随身手机 / 打工 / 网购 / 股市 / 物品）
+// 《同居女友（林微）· MVU》右侧栏「酒馆状态」两级导航（状态 / 日常 / 经济）
 window.__ModuleLoader__.load({
   id: 'linwei-mvu-controller',
   factory: require => {
     const React = require('react')
     const { useState, useEffect, useRef } = React
     const h = React.createElement
-    const CLIENT_REVISION = 'c1629027d520'
+    const CLIENT_REVISION = '40d523d02769'
 
     // 纯函数。构建时同源嵌入右栏供预览，只有宿主 prepare 的结果能进入 tick。
     const economyAction = 'linwei-economy'
@@ -623,18 +623,26 @@ window.__ModuleLoader__.load({
     .lw-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f472b6, #a855f7); transition: width 240ms ease; }
     .lw-bar-cap-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: #f59e0b; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }
 
-    /* 5 Tabs */
     .lw-tabs {
-      display: grid;
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      gap: 3px;
-      padding: 5px 6px;
+      padding: 6px 8px 3px;
       border-bottom: 1px solid var(--border);
       background: var(--bg-sub);
     }
+    .lw-tabs-primary, .lw-tabs-secondary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+    }
+    .lw-tabs-primary {
+      padding: 2px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-card);
+    }
+    .lw-tabs-secondary { margin-top: 3px; }
     .lw-tab-btn {
-      grid-column: span 4;
-      position: relative;
+      min-width: 0;
+      min-height: 28px;
       appearance: none;
       border: 1px solid transparent;
       background: transparent;
@@ -722,7 +730,9 @@ window.__ModuleLoader__.load({
     .lw-checkout { position: sticky; bottom: 0; padding: 9px 0 3px; background: var(--bg-card); border-top: 1px solid var(--border); }
     .lw-econ [role=alert] { color: var(--rose); }
     .lw-tab-btn:hover { background: var(--bg-hover); color: var(--ink); }
-    .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+    .lw-tabs-primary .lw-tab-btn { font-size: 12px; }
+    .lw-tabs-primary .lw-tab-btn.active { background: var(--rose-soft); border-color: var(--rose-border); color: var(--rose); }
+    .lw-tabs-secondary .lw-tab-btn.active { color: var(--rose); box-shadow: inset 0 -2px var(--rose-border); }
     .lw-tab-dot {
       display: inline-grid;
       place-items: center;
@@ -3412,9 +3422,18 @@ window.__ModuleLoader__.load({
             }, h('i')))))
     }
 
+    const statusTabGroups = [
+      { id: 'status', label: '状态', tabs: [['overview', '概览'], ['space', '时空作息'], ['relation', '关系周期']] },
+      { id: 'daily', label: '日常', tabs: [['memory', '日程穿搭'], ['phone', '微信'], ['gift', '物品']] },
+      { id: 'economy', label: '经济', tabs: [['work', '打工'], ['shop', '网购'], ['trade', '股市']] },
+    ]
+
     function UnifiedStatusBar({ ui, gameId, turn, settled }) {
       const economyDrafts = useRef({})
-      const [tab, setTab] = useState('overview')
+      const [groupId, setGroupId] = useState('status')
+      const [selectedTabs, setSelectedTabs] = useState({})
+      const group = statusTabGroups.find(item => item.id === groupId)
+      const tab = selectedTabs[groupId] || group.tabs[0][0]
       const [payload, setPayload] = useState(null)
       const [apptPayload, setApptPayload] = useState(null)
       const [turnBusy, setTurnBusy] = useState(false)
@@ -3541,9 +3560,10 @@ window.__ModuleLoader__.load({
       const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
       const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
       const quietSensation = !sensation || sensation === '平稳'
+      const unreadBadge = unread > 0 ? h('span', { className: 'lw-tab-dot', 'aria-label': `${unread} 条未读微信` }, String(unread)) : null
 
       return h('div', { className: 'lw-panel-root' },
-        h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '同居女友状态与随身手机' },
+        h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '林微状态与微信' },
           // Header
           h('div', { className: 'lw-hero' },
             h('div', { className: 'lw-clock-col' },
@@ -3565,26 +3585,24 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
                   cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-          // 9 Tabs
-          h('div', { className: 'lw-tabs', role: 'tablist' },
-            [
-              ['overview', '概览'],
-              ['space', '时空作息'],
-              ['relation', '关系周期'],
-              ['memory', '日程穿搭'],
-              ['phone', '随身手机'],
-              ['work', '打工'],
-              ['shop', '网购'],
-              ['trade', '股市'],
-              ['gift', '物品'],
-            ].map(([id, label]) => h('button', {
-              key: id,
-              type: 'button',
-              role: 'tab',
-              'aria-selected': tab === id,
-              className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
-              onClick: () => setTab(id),
-            }, label, id === 'phone' && unread > 0 ? h('span', { className: 'lw-tab-dot' }, String(unread)) : null))),
+          h('div', { className: 'lw-tabs' },
+            h('div', { className: 'lw-tabs-primary', role: 'group', 'aria-label': '林微面板分类' },
+              statusTabGroups.map(({ id, label }) => h('button', {
+                key: id,
+                type: 'button',
+                'aria-pressed': groupId === id,
+                className: 'lw-tab-btn' + (groupId === id ? ' active' : ''),
+                onClick: () => setGroupId(id),
+              }, label, id === 'daily' && groupId !== 'daily' ? unreadBadge : null))),
+            h('div', { className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label },
+              group.tabs.map(([id, label]) => h('button', {
+                key: id,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': tab === id,
+                className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+                onClick: () => setSelectedTabs(previous => ({ ...previous, [groupId]: id })),
+              }, label, id === 'phone' ? unreadBadge : null)))),
 
           // Tab Panes
           h('div', { className: 'lw-body' },
@@ -3653,7 +3671,7 @@ window.__ModuleLoader__.load({
             try {
               ui.registerStatusSection({
                 id: VIEW_ID,
-                title: '林微状态与手机',
+                title: '林微状态与微信',
                 render({ gameId }) {
                   if (!gameId) return null
                   return h(UnifiedStatusBar, { key: gameId, ui, gameId })

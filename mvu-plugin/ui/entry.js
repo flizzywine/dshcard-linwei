@@ -394,9 +394,18 @@ function SlenderPhone({ ui, gameId, phone, context, isLatest, turn, textVersion,
         }, h('i')))))
 }
 
+const statusTabGroups = [
+  { id: 'status', label: '状态', tabs: [['overview', '概览'], ['space', '时空作息'], ['relation', '关系周期']] },
+  { id: 'daily', label: '日常', tabs: [['memory', '日程穿搭'], ['phone', '微信'], ['gift', '物品']] },
+  { id: 'economy', label: '经济', tabs: [['work', '打工'], ['shop', '网购'], ['trade', '股市']] },
+]
+
 function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const economyDrafts = useRef({})
-  const [tab, setTab] = useState('overview')
+  const [groupId, setGroupId] = useState('status')
+  const [selectedTabs, setSelectedTabs] = useState({})
+  const group = statusTabGroups.find(item => item.id === groupId)
+  const tab = selectedTabs[groupId] || group.tabs[0][0]
   const [payload, setPayload] = useState(null)
   const [apptPayload, setApptPayload] = useState(null)
   const [turnBusy, setTurnBusy] = useState(false)
@@ -523,9 +532,10 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
   const presCls = presence === '同处一室' ? 'lw-pill-emerald' : presence === '各自独处' ? 'lw-pill-amber' : 'lw-pill-violet'
   const cycCls = cyclePhase === '生理期' ? ' lw-pill-rose' : cyclePhase === '经前敏感' ? ' lw-pill-amber' : ''
   const quietSensation = !sensation || sensation === '平稳'
+  const unreadBadge = unread > 0 ? h('span', { className: 'lw-tab-dot', 'aria-label': `${unread} 条未读微信` }, String(unread)) : null
 
   return h('div', { className: 'lw-panel-root' },
-    h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '同居女友状态与随身手机' },
+    h('div', { className: 'lw-panel', 'data-linwei-client': CLIENT_REVISION, role: 'region', 'aria-label': '林微状态与微信' },
       // Header
       h('div', { className: 'lw-hero' },
         h('div', { className: 'lw-clock-col' },
@@ -547,26 +557,24 @@ function UnifiedStatusBar({ ui, gameId, turn, settled }) {
               h('div', { className: 'lw-bar-fill', style: { width: `${Math.min(100, aff)}%` } }),
               cap < 100 ? h('div', { className: 'lw-bar-cap-mark', style: { left: `${cap}%` } }) : null)))),
 
-      // 9 Tabs
-      h('div', { className: 'lw-tabs', role: 'tablist' },
-        [
-          ['overview', '概览'],
-          ['space', '时空作息'],
-          ['relation', '关系周期'],
-          ['memory', '日程穿搭'],
-          ['phone', '随身手机'],
-          ['work', '打工'],
-          ['shop', '网购'],
-          ['trade', '股市'],
-          ['gift', '物品'],
-        ].map(([id, label]) => h('button', {
-          key: id,
-          type: 'button',
-          role: 'tab',
-          'aria-selected': tab === id,
-          className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
-          onClick: () => setTab(id),
-        }, label, id === 'phone' && unread > 0 ? h('span', { className: 'lw-tab-dot' }, String(unread)) : null))),
+      h('div', { className: 'lw-tabs' },
+        h('div', { className: 'lw-tabs-primary', role: 'group', 'aria-label': '林微面板分类' },
+          statusTabGroups.map(({ id, label }) => h('button', {
+            key: id,
+            type: 'button',
+            'aria-pressed': groupId === id,
+            className: 'lw-tab-btn' + (groupId === id ? ' active' : ''),
+            onClick: () => setGroupId(id),
+          }, label, id === 'daily' && groupId !== 'daily' ? unreadBadge : null))),
+        h('div', { className: 'lw-tabs-secondary', role: 'tablist', 'aria-label': group.label },
+          group.tabs.map(([id, label]) => h('button', {
+            key: id,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': tab === id,
+            className: 'lw-tab-btn' + (tab === id ? ' active' : ''),
+            onClick: () => setSelectedTabs(previous => ({ ...previous, [groupId]: id })),
+          }, label, id === 'phone' ? unreadBadge : null)))),
 
       // Tab Panes
       h('div', { className: 'lw-body' },
@@ -635,7 +643,7 @@ function createLinweiClientPlugin() {
         try {
           ui.registerStatusSection({
             id: VIEW_ID,
-            title: '林微状态与手机',
+            title: '林微状态与微信',
             render({ gameId }) {
               if (!gameId) return null
               return h(UnifiedStatusBar, { key: gameId, ui, gameId })

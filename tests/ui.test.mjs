@@ -75,7 +75,7 @@ test('mvu-plugin/client.js 语法校验、ModuleLoader 面板注册与 package.j
 
   assert.equal(statusSections.length, 1, '应仅通过 registerStatusSection 常驻右侧栏酒馆状态页')
   assert.equal(statusSections[0].id, 'linwei-status-bar')
-  assert.equal(statusSections[0].title, '林微状态与手机')
+  assert.equal(statusSections[0].title, '林微状态与微信')
   assert.equal(typeof statusSections[0].render, 'function')
 
   // 校验一体化 8 页签与细长竖屏拟真手机样式（width: min(320px, 100%), height: 576px）
